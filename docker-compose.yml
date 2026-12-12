@@ -1,5 +1,229 @@
-# Local stack. S0-003 adds the application services; for now only the hook runner.
+# Local stack: the whole product environment with only Docker installed.
+# Setup: cp .env.example .env && docker compose up -d   (see README)
+# Host ports bind to BIND_ADDRESS (default 127.0.0.1) so default credentials are not exposed on the LAN.
+
+x-backend: &backend
+  build:
+    context: ./backend
+    target: dev
+  image: builders-api:local
+
 services:
+  web:
+    build:
+      context: ./frontend
+      target: dev
+    image: builders-web:local
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-5173}:5173"
+    environment:
+      VITE_API_PROXY_TARGET: ${VITE_API_PROXY_TARGET:-http://api:8000}
+      OPENAPI_URL: ${OPENAPI_URL:-http://api:8000/openapi.json}
+      WATCH_POLLING: ${WATCH_POLLING:-true}
+      CHOKIDAR_USEPOLLING: ${WATCH_POLLING:-true}
+    volumes:
+      - "./frontend:/srv/frontend"
+      - "web-node-modules:/srv/frontend/node_modules"
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:5173/').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 40s
+
+  api:
+    <<: *backend
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8000}:8000"
+    env_file: .env
+    environment:
+      WATCHFILES_FORCE_POLLING: ${WATCH_POLLING:-true}
+    volumes:
+      - "./backend:/srv/backend"
+      - "./api:/srv/api:ro"
+      - "./vercel.json:/srv/vercel.json:ro"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      postgres-test:
+        condition: service_healthy
+      redis-http:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-builders}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-builders}
+      POSTGRES_DB: ${POSTGRES_DB:-builders}
+    volumes:
+      - "postgres-data:/var/lib/postgresql/data"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Separate server for tests: tmpfs, so every stack start begins empty and dev data is never touched.
+  postgres-test:
+    image: postgres:16-alpine
+    command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"]
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-builders}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-builders}
+      POSTGRES_DB: builders_test
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d builders_test"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Upstash-compatible REST proxy in front of redis (what the app talks to, as on Vercel).
+  redis-http:
+    image: hiett/serverless-redis-http:0.0.10
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${REDIS_HTTP_PORT:-8079}:80"
+    environment:
+      SRH_MODE: env
+      SRH_TOKEN: ${UPSTASH_REDIS_REST_TOKEN:-local-redis-token}
+      SRH_CONNECTION_STRING: redis://redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://127.0.0.1:80/"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  qstash:
+    image: public.ecr.aws/upstash/qstash:v2.44.2
+    command: ["qstash", "dev", "-port=8080"]
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${QSTASH_PORT:-8088}:8080"
+    healthcheck:
+      # the image ships bash but no wget/curl: plain TCP connect
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  cron:
+    <<: *backend
+    command: ["python", "-m", "devtools.cron_runner"]
+    env_file: .env
+    volumes:
+      - "./backend:/srv/backend"
+      - "./vercel.json:/srv/vercel.json:ro"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(time.time()-os.path.getmtime('/tmp/cron-heartbeat')>90)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # S3 stand-in (DR-0001: Chainguard's free MinIO image; only the `latest` tag is available).
+  minio:
+    build:
+      dockerfile_inline: |
+        FROM cgr.dev/chainguard/minio:latest
+        COPY --from=busybox:1.37-musl /bin/busybox /busybox
+    image: builders-minio:local
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MINIO_PORT:-9000}:9000"
+      - "${BIND_ADDRESS:-127.0.0.1}:${MINIO_CONSOLE_PORT:-9001}:9001"
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-builders}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-builders-local-secret}
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:${WEB_PORT:-5173}
+    volumes:
+      - "minio-data:/data"
+    healthcheck:
+      test: ["CMD", "/busybox", "wget", "-q", "-O-", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # One-shot: creates the bucket if missing (idempotent).
+  minio-init:
+    <<: *backend
+    command: ["python", "-m", "devtools.init_storage"]
+    restart: "no"
+    env_file: .env
+    volumes:
+      - "./backend:/srv/backend"
+    depends_on:
+      minio:
+        condition: service_healthy
+
+  mailpit:
+    image: axllent/mailpit:v1.35.0
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MAILPIT_UI_PORT:-8025}:8025"
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Path-based issuers: /google (Apple sign-in is deferred).
+  mock-oidc:
+    build:
+      dockerfile_inline: |
+        FROM ghcr.io/navikt/mock-oauth2-server:2.3.0
+        COPY --from=busybox:1.37-musl /bin/busybox /busybox
+    image: builders-mock-oidc:local
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MOCK_OIDC_PORT:-8090}:8080"
+    environment:
+      SERVER_PORT: "8080"
+      JSON_CONFIG: '{"interactiveLogin":true}'
+    healthcheck:
+      test: ["CMD", "/busybox", "wget", "-q", "-O-", "http://127.0.0.1:8080/google/.well-known/openid-configuration"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+
+  # Optional: docker compose --profile stripe up stripe-cli
+  stripe-cli:
+    image: stripe/stripe-cli:v1.56.3
+    profiles: ["stripe"]
+    command: ["listen", "--forward-to", "api:8000/api/webhooks/stripe"]
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY:-} # env var, not argv, so `docker inspect` args do not show it
+    depends_on:
+      api:
+        condition: service_healthy
+
   tools:
     build: ./tools
     image: builders-tools:local
@@ -12,5 +236,8 @@ services:
       - "tools-node-modules:/repo/frontend/node_modules"
 
 volumes:
+  postgres-data: {}
+  minio-data: {}
+  web-node-modules: {}
   tools-cache: {}
   tools-node-modules: {}

@@ -3,7 +3,13 @@
 useDefault = true
 
 # Allowlist documented local-only dummy values by EXACT regex (never by path).
-# S0-003 adds entries here for dev-server keys it puts in .env.example, e.g.:
-# [[allowlists]]
-# description = "QStash local dev server key (public, local only)"
-# regexes = ['''^exact-value$''']
+# These are the public default credentials of the QStash dev server ("User 1"),
+# the same for everyone who runs `qstash dev`; they are not secrets.
+[[allowlists]]
+description = "QStash local dev server credentials (public, local only)"
+regexTarget = "line"
+regexes = [
+  '''(?m)^QSTASH_TOKEN=eyJVc2VySUQiOiJkZWZhdWx0VXNlciIsIlBhc3N3b3JkIjoiZGVmYXVsdFBhc3N3b3JkIn0=[ \t]*\r?$''',
+  '''(?m)^QSTASH_CURRENT_SIGNING_KEY=sig_7kYjw48mhY7kAjqNGcy6cr29RJ6r[ \t]*\r?$''',
+  '''(?m)^QSTASH_NEXT_SIGNING_KEY=sig_5ZB6DVzB1wjE8S6rZ7eenA8Pdnhs[ \t]*\r?$''',
+]

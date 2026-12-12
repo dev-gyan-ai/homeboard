@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | Groundwork |
 | Size | L |
@@ -222,10 +222,78 @@ VITE_API_PROXY_TARGET=http://api:8000  OPENAPI_URL=http://api:8000/openapi.json
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+### Step 1 (backend-dev, infrastructure): done 2026-12-11
+Files: `docker-compose.yml`, `vercel.json`, `.env.example`, `.gitleaks.toml`, `Makefile`, `README.md`, `backend/{Dockerfile,.dockerignore,pyproject.toml,uv.lock}`, `backend/app/{__init__,main}.py`, `backend/devtools/{__init__,cron_runner,smoke,init_storage}.py` + `cron.local.json`, `backend/tests/devtools/test_cron_runner.py`, `frontend/{Dockerfile,.dockerignore,docker-entrypoint.sh}`.
+
+Pinned images: `postgres:16-alpine`, `redis:7-alpine`, `hiett/serverless-redis-http:0.0.10`, `public.ecr.aws/upstash/qstash:v2.44.2`, `axllent/mailpit:v1.35.0`, `ghcr.io/navikt/mock-oauth2-server:2.3.0`, `stripe/stripe-cli:v1.56.3`, `busybox:1.37-musl` (overlay), `cgr.dev/chainguard/minio:latest` (DR-0001; the only unpinned image). QStash "User 1" keys copied from the v2.44.2 startup output into `.env.example`.
+
+Image facts found while verifying: `redis-http` ships `wget` (no overlay); `qstash` has bash but no wget/curl (healthcheck is a bash `/dev/tcp` connect, no overlay); `minio` and `mock-oidc` get the busybox overlay and their healthchecks pass.
+
+Deviations:
+- **AC8 (Apple deferred, human decision 2026-12-11):** `.env.example` has only `GOOGLE_OIDC_*` (+ `MOCK_OIDC_INTERNAL_URL`); no `APPLE_OIDC_*`. The smoke `mock-oidc` check covers the Google discovery document only. mock-oidc is path-based, so `/apple` can be added later without compose changes.
+- **`lock-api` / `lock-web`:** the S0-002 README/Makefile image `ghcr.io/astral-sh/uv:0.13.14-python3.12-bookworm-slim` does not exist. Both targets now run in the already pinned `tools` image (`docker compose run --rm tools sh -c "cd backend && uv lock"`, same for `frontend` with `npm install --package-lock-only`). This also removes every container path from the Makefile, so the Git Bash path-conversion problem (S0-002 advisory A1) cannot occur; the README note was reworded. Needs `.env` to exist (A7, now stated in README step 1 and in `.env.example`).
+- **`frontend/docker-entrypoint.sh`:** the image copies it to `/usr/local/bin/` and runs it with `sh` (instead of executing `/srv/frontend/docker-entrypoint.sh` from the bind mount), so it needs no executable bit on a Windows checkout and survives the bind mount.
+- **Dockerfiles:** `USER app`/`node` is set before `uv sync`/`npm ci` so the venv and `node_modules` are owned by uid 1000 (same intent as the design).
+- **Compose:** `api`, `cron` and `minio-init` share one build via a YAML anchor and `image: builders-api:local`. `api`/`cron`/`minio-init` use `env_file: .env`, so `.env` must exist for any compose command (documented).
+- **`pyproject.toml`:** the dev group also holds `ruff`, `mypy` (needed by the S0-002 hooks and the CLAUDE.md commands) and `psycopg[binary]` (smoke Postgres check). `migrate = []` is an empty placeholder group for S0-004. `uvicorn[standard]` is used so `--reload` uses watchfiles.
+- README "Time to first run" holds a `TIME_CHECK_PLACEHOLDER` to be replaced in step 3 with the measured time (AC11).
+- Stray empty directories `backend;C`, `Builders_Management;R`, `Builders_Management;W` (from an earlier Git Bash path mishap, not from this ticket) exist next to or inside the repo; `backend;C` is untracked and empty. Not touched.
+
+What frontend-dev must provide (step 2): `frontend/package.json` (scripts `dev`, `build`; Node 22), a committed `frontend/package-lock.json` (generate with `make lock-web`; `npm ci` must pass), `index.html`, `src/main.ts`, `vite.config.ts` with `server: {host: true, port: 5173, strictPort: true, proxy: {"/api": {target: process.env.VITE_API_PROXY_TARGET ?? "http://api:8000", changeOrigin: false}}, watch: {usePolling: process.env.WATCH_POLLING === "true"}}`. `npm run dev` must serve `/` with HTTP 200 on 5173 (the healthcheck and `smoke` fetch `/`). The `web` image build (`docker compose build web`) fails until `package.json` and `package-lock.json` exist.
+
+### Step 2 (frontend-dev, placeholder Vite app): done 2026-12-11
+Files: `frontend/{package.json,package-lock.json,index.html,tsconfig.json,vite.config.ts,eslint.config.js,.prettierrc.json,.prettierignore}`, `frontend/src/main.ts`; removed `frontend/.gitkeep`. Vanilla TypeScript, no React (S0-005 replaces it). The page shows "HomeBoard — local stack is running" and fetches `/api/health` through the Vite proxy to show the API status.
+- `vite.config.ts` server block exactly as specified. `build` script is `tsc --noEmit && vite build`.
+- Dev dependencies: vite, typescript, @types/node, plus eslint, @eslint/js, typescript-eslint and prettier. These are required because `tools/hooks/frontend.sh` runs `npx --no-install eslint|prettier`, which fail without them once a lockfile exists. Flat `eslint.config.js` (recommended JS + TS rules), prettier printWidth 100.
+- Lockfile generated with `docker compose run --rm tools sh -c "cd frontend && npm install --package-lock-only"`.
+- Untracked files are skipped by `pre-commit run --all-files`; the eslint/prettier hooks were run with `--files` and pass.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Step 2 (2026-12-11, frontend-dev):
+- `docker compose build web`: OK (`npm ci` against the lockfile passes in the image). `docker compose up -d web`: healthy within ~10 s. Host `curl http://localhost:5173/` is 200; `curl http://localhost:5173/api/health` is 200 `{"status":"ok"}` (proxy to api works); `docker compose exec web id -u` prints 1000.
+- AC5 web half: editing `frontend/src/main.ts` on the host was served by the running dev server within 3 s with no rebuild (polling on). Edit reverted.
+- `docker compose run --rm web npm run build` OK; `npx tsc --noEmit` and `npx eslint --max-warnings=0 .` clean.
+- `pre-commit run --all-files` green. `pre-commit run --files frontend/...` (eslint, prettier, check-json, gitleaks included): all passed.
+
+Step 1 (2026-12-11, Windows 11, Docker Desktop 29.9.3, Compose v5.7.0):
+- `docker compose run --rm --no-deps api ruff format .` / `ruff check . --fix` / `mypy app devtools`: clean (mypy: 6 source files, no issues).
+- `docker compose run --rm --no-deps api pytest -q`: 6 passed (AC9 cron runner tests).
+- `docker compose config --services`: `stripe-cli` absent; `--profile stripe` lists it (AC2). `docker compose --env-file .env.example config -q`: exit 0 (AC8).
+- `docker compose up -d api cron minio-init mailpit mock-oidc qstash` (pulls in postgres, postgres-test, redis, redis-http, minio): all healthy; `minio-init` exited 0 ("bucket builders-local created").
+- `docker compose run --rm --no-deps api python -m devtools.smoke`: 10/11 PASS (postgres, postgres-test, redis-http, minio, minio-console, mailpit, mock-oidc, api, qstash, cron); `web` FAIL as expected (no frontend yet).
+- Host `curl`: `:8000/api/health`, `:8025/`, `:9001/`, `:8090/google/.well-known/openid-configuration` all 200.
+- `docker compose exec api id -u` prints 1000. Editing `app/main.py` made uvicorn log "WatchFiles detected changes ... Reloading" (AC5, api half).
+- `docker compose run --rm tools sh tools/hooks/selftest.sh`: all checks passed. `pre-commit run --all-files`: green (new files are untracked, so also ran `pre-commit run --files <new files>`: green, including gitleaks, ruff, mypy). `gitleaks dir` over the working tree: no leaks (allowlist is exact per-line regexes).
+- `make` is not installed on this host, so Makefile recipes were run as their plain commands.
+
+### Step 3 (backend-dev, 2026-12-11): evidence per acceptance criterion
+Fix found in step 3: the smoke `web` check got 403 from Vite (it rejects the unknown `Host: web`). `check_web` in `backend/devtools/smoke.py` now sends `Host: localhost:5173`. No change to frontend code.
+
+| AC | Evidence |
+|---|---|
+| AC1 | `docker compose up -d` with `.env` copied from `.env.example`: `docker compose ps` shows api, cron, mailpit, minio, mock-oidc, postgres, postgres-test, qstash, redis, redis-http and web `healthy`; `minio-init` exited 0 (one-shot). Full smoke: `11/11 checks passed`. |
+| AC2 | `docker compose config --services` omits `stripe-cli`; with `--profile stripe` it is listed. |
+| AC3 | `curl` from the host: `:5173/` 200, `:8000/api/health` 200, `:8025/` 200, `:9001/` 200, `:8090/google/.well-known/openid-configuration` 200. |
+| AC4 | Smoke prints PASS/FAIL per service, 11 of 11 pass. With `docker compose stop mailpit` it printed `FAIL mailpit gaierror: [Errno -2] Name or service not known`, `9/11 checks passed` (web was failing then, before the Host fix), and exited 1. Mailpit was started again. Covers Postgres query, Redis PING via REST, MinIO put/get/delete, Mailpit send and search, QStash publish with api callback, cron tick reaching the api. |
+| AC5 | `docker compose exec api id -u` = 1000, `exec web id -u` = 1000, `exec cron id -u` = 1000. Multi-stage Dockerfiles (`base`/`dev`/`prod`, `base`/`deps`/`dev`/`build`). api reload on edit of `app/main.py` shown in step 1; web reload shown by frontend-dev. |
+| AC6 | Created table `persist_probe` (row 42) in `postgres` and object `marker.txt` in MinIO; `docker compose down` then `up -d`: row `42` and `marker.txt` (`b'hi'`) still there. `docker compose down -v --remove-orphans` then `up -d`: `to_regclass('persist_probe')` is NULL and the bucket has 0 objects. |
+| AC7 | Smoke: `current_database()` = `builders` via `DATABASE_URL` and `builders_test` via `TEST_DATABASE_URL` (separate server). `postgres-test` runs on tmpfs (`inspect` shows `Tmpfs` on `/var/lib/postgresql/data`), publishes no host port, and holds only `builders_test`; the dev table `persist_probe` never appeared there. The pytest guard that refuses non-test databases arrives with S0-004 (no DB tests exist yet). |
+| AC8 | `docker compose --env-file .env.example config -q` exits 0. Only Google OIDC variables, per the deferral (see deviation above). |
+| AC9 | `backend/tests/devtools/test_cron_runner.py`: 6 tests pass (merge of `vercel.json` and local extras, empty/missing files, invalid schedule, once-per-minute in UTC, not-due skipped, UTC evaluation). The `cron` container loaded `/srv/vercel.json` and fired `/api/cron/_smoke` every minute with 200. |
+| AC10 | README "Port already in use" lists every `*_PORT` variable and the two follow-ups (`GOOGLE_OIDC_ISSUER`, `S3_PUBLIC_ENDPOINT_URL`). |
+| AC11 | From a clean state (project containers, volumes and the four `builders-*` images removed; base images already pulled): `docker compose build --no-cache` 21 s, `up -d` to HTTP 200 on :5173 20 s, total 41 s. Recorded in README "Time to first run". |
+
+Final checks after all changes: `ruff format` (7 files unchanged), `ruff check` clean, `mypy app devtools` clean, `pytest` 6 passed; `selftest.sh` all checks passed; `pre-commit run --all-files` green; `pre-commit run --files <untracked files incl. frontend>` green. `backend/.gitkeep` removed with `git rm` (staged deletion; `frontend/.gitkeep` deletion is from frontend-dev).
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-12): APPROVE.** See [docs/reviews/S0-003-review-1.md](../reviews/S0-003-review-1.md). 0 blocking, 10 advisory.
+- Re-verified in Docker: smoke 11/11 PASS, pytest 6 passed, all 11 services healthy, api/web uid 1000, `uv lock --check` clean, the `prod` backend stage builds and runs non-root, and the smoke receivers are absent unless `APP_ENV=local`. Published ports bind to 127.0.0.1.
+- Advisory items: the gitleaks allowlist regexes are unanchored (verified: a fake token on the same line as `QSTASH_TOKEN=` is suppressed), so anchor them `^...$`. The placeholder `fetch("/api/health")` must go in S0-005 (rule 5). Pass the Stripe key via `STRIPE_API_KEY` env, not argv. Drop the uv cache from images (171 MB dev). Linux hosts with uid != 1000 can't write to the bind mounts. AC8 text still names `APPLE_OIDC_ISSUER` (PM to amend). Use `hmac.compare_digest` for cron auth in S0-004. Scope mypy `ignore_missing_imports`. `--forwarded-allow-ips=*` in the prod stage. The README calls the placeholder "React".
+
+Orchestrator follow-up (2026-12-12): A1 fixed (allowlist regexes now `(?m)^…[ \t]*\r?$`; `.env.example` scans clean and a probe token on a QStash line is caught as `github-pat`). A3 fixed (`stripe-cli` takes the key from the `STRIPE_API_KEY` env var, not argv). Carried forward: A2 → S0-005 replaces the hand-written `fetch` with the generated client; A7 → S0-004 uses `hmac.compare_digest` for cron auth; A6 → product-manager to drop `APPLE_OIDC_ISSUER` from AC8 text. A4, A5, A8, A9, A10 left as backlog advisories.
