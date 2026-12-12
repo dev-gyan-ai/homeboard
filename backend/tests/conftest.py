@@ -29,6 +29,8 @@ os.environ.update(
         "RESEND_API_KEY": "",
         # .env may enable the local shortcut; it is refused outside APP_ENV=local.
         "DEV_LOGIN": "false",
+        # .env raises the sign-up limit for the local e2e suite; refused outside APP_ENV=local.
+        "SIGNUP_MAX_PER_IP": "10",
         "MAGIC_LINK_TTL_MINUTES": "30",
     }
 )

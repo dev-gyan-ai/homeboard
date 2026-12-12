@@ -21,6 +21,7 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
         "JOBS_BACKEND",
         "JOBS_CALLBACK_BASE_URL",
         "DEV_LOGIN",
+        "SIGNUP_MAX_PER_IP",
         "MAGIC_LINK_TTL_MINUTES",
         # S0-008: the local .env enables the mock provider; MOCK_OIDC_INTERNAL_URL is refused
         # outside local/test, so it must not leak into the preview/staging/production cases.
@@ -243,3 +244,45 @@ def test_magic_link_ttl_configurable(clean_env: pytest.MonkeyPatch) -> None:
         clean_env.setenv("MAGIC_LINK_TTL_MINUTES", bad)
         with pytest.raises(SettingsError, match="MAGIC_LINK_TTL_MINUTES"):
             load_settings()
+
+
+# --- chore: SIGNUP_MAX_PER_IP (raised only for the local e2e stack) ----------------------
+
+
+def test_signup_max_per_ip_defaults_to_10(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    for env in ("local", "test", "preview", "staging", "production"):
+        clean_env.setenv("APP_ENV", env)
+        assert load_settings().signup_max_per_ip == 10, env
+
+
+def test_signup_max_per_ip_override_allowed_locally(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    clean_env.setenv("APP_ENV", "local")
+    clean_env.setenv("SIGNUP_MAX_PER_IP", "100")
+    assert load_settings().signup_max_per_ip == 100
+
+
+@pytest.mark.parametrize("env", ["test", "preview", "staging", "production"])
+@pytest.mark.parametrize("value", ["100", "11", "9", "1"])
+def test_signup_max_per_ip_refused_outside_local(
+    clean_env: pytest.MonkeyPatch, env: str, value: str
+) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    clean_env.setenv("APP_ENV", env)
+    clean_env.setenv("SIGNUP_MAX_PER_IP", value)
+    with pytest.raises(SettingsError, match="SIGNUP_MAX_PER_IP may differ from 10 only"):
+        load_settings()
+    clean_env.setenv("SIGNUP_MAX_PER_IP", "10")  # the explicit default is accepted everywhere
+    assert load_settings().signup_max_per_ip == 10
+
+
+@pytest.mark.parametrize("value", ["0", "-5", "abc", "1e3", "\u0661\u0661", ""])
+def test_signup_max_per_ip_rejects_invalid_values(
+    clean_env: pytest.MonkeyPatch, value: str
+) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    clean_env.setenv("APP_ENV", "local")
+    clean_env.setenv("SIGNUP_MAX_PER_IP", value)
+    with pytest.raises(SettingsError, match="SIGNUP_MAX_PER_IP"):
+        load_settings()

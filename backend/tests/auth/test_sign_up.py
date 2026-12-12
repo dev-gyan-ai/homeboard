@@ -1,8 +1,9 @@
 import pytest
+from fastapi import FastAPI
 from httpx import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.modules.auth.schemas import SignUpResponse
 from tests.auth.helpers import SIGN_UP_BODY, count_users, token_from
 from tests.factories import make_user
@@ -205,3 +206,26 @@ async def test_verification_email_token_is_not_in_any_response(
     response = await client.post("/api/v1/auth/sign-up", json=SIGN_UP_BODY)
     token = token_from(outbox.outbox[0])
     assert token not in response.text
+
+
+async def test_sign_up_rate_limit_uses_the_setting(
+    app: FastAPI, client: ApiClient, settings: Settings
+) -> None:
+    # A local stack may raise (or lower) the limit; the check reads the setting, not a constant.
+    app.dependency_overrides[get_settings] = lambda: settings.model_copy(
+        update={"app_env": "local", "signup_max_per_ip": 3}
+    )
+    for n in range(3):
+        response = await client.post(
+            "/api/v1/auth/sign-up",
+            json={**SIGN_UP_BODY, "email": f"setting{n}@example.com"},
+            headers=ip("10.7.7.7"),
+        )
+        assert response.status_code == 200, n
+    blocked = await client.post(
+        "/api/v1/auth/sign-up",
+        json={**SIGN_UP_BODY, "email": "fourth@example.com"},
+        headers=ip("10.7.7.7"),
+    )
+    assert blocked.status_code == 429
+    assert blocked.json()["error"]["code"] == "rate_limited"
