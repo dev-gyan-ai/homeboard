@@ -1,0 +1,2 @@
+# Lint the Vercel entry point with the backend's ruff settings.
+extend = "../backend/pyproject.toml"

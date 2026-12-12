@@ -1,52 +1,47 @@
-"""Placeholder FastAPI app for the local stack (S0-003). S0-004 replaces it.
+"""ASGI entry point: `app.main:app` (also imported by api/index.py on Vercel)."""
 
-The two smoke receivers exist only when APP_ENV == "local". They write through the
-Upstash REST proxy (redis-http), so the smoke check also exercises that service.
-"""
+from fastapi import APIRouter, FastAPI
+from fastapi.routing import APIRoute
 
-import os
-import time
-from typing import Any
-
-import httpx
-from fastapi import FastAPI, Header, HTTPException
-from pydantic import BaseModel
-
-app = FastAPI(title="Builders Management API")
+from app import __version__
+from app.core.config import Settings, get_settings
+from app.core.errors import COMMON_ERROR_RESPONSES, register_exception_handlers
+from app.core.logging import configure_logging
+from app.core.middleware import RequestContextMiddleware
+from app.core.sentry import init_sentry
+from app.dev.router import router as dev_router
+from app.modules.system.router import router as system_router
 
 
-@app.get("/api/health")
-def health() -> dict[str, str]:
-    return {"status": "ok"}
+def _operation_id(route: APIRoute) -> str:
+    return f"{route.tags[0]}_{route.name}" if route.tags else route.name
 
 
-def _redis(*command: str) -> Any:
-    """Run one Redis command through the Upstash REST API."""
-    response = httpx.post(
-        os.environ["UPSTASH_REDIS_REST_URL"],
-        json=list(command),
-        headers={"Authorization": f"Bearer {os.environ['UPSTASH_REDIS_REST_TOKEN']}"},
-        timeout=5,
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings)
+    init_sentry(settings)
+    docs = settings.app_env in ("local", "test")
+    app = FastAPI(
+        title="Builders API",
+        version=__version__,
+        openapi_url="/openapi.json" if docs else None,
+        docs_url="/docs" if docs else None,
+        redoc_url=None,
+        separate_input_output_schemas=False,
+        generate_unique_id_function=_operation_id,
     )
-    response.raise_for_status()
-    return response.json().get("result")
+    app.add_middleware(RequestContextMiddleware)
+    register_exception_handlers(app)
+
+    api = APIRouter(prefix="/api", responses=COMMON_ERROR_RESPONSES)
+    api.include_router(system_router)  # /api/health (unversioned ops endpoint)
+    v1 = APIRouter(prefix="/v1")  # domain module routers are included here
+    api.include_router(v1)
+    if settings.app_env == "local":
+        api.include_router(dev_router)
+    app.include_router(api)
+    return app
 
 
-class SmokeJob(BaseModel):
-    nonce: str
-
-
-if os.environ.get("APP_ENV") == "local":
-
-    @app.post("/api/jobs/_smoke", include_in_schema=False)
-    def smoke_job(body: SmokeJob) -> dict[str, bool]:
-        _redis("SET", f"smoke:qstash:{body.nonce}", "1", "EX", "300")
-        return {"ok": True}
-
-    @app.get("/api/cron/_smoke", include_in_schema=False)
-    def smoke_cron(authorization: str | None = Header(default=None)) -> dict[str, bool]:
-        secret = os.environ.get("CRON_SECRET")
-        if not secret or authorization != f"Bearer {secret}":
-            raise HTTPException(status_code=401, detail="Unauthorized")
-        _redis("SET", "smoke:cron:last", str(int(time.time())), "EX", "300")
-        return {"ok": True}
+app = create_app()

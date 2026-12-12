@@ -17,13 +17,15 @@ WORKDIR /srv/backend
 FROM base AS dev
 USER app
 COPY --chown=app:app pyproject.toml uv.lock ./
-RUN uv sync --frozen --all-groups --no-install-project
+RUN uv sync --frozen --no-cache --all-groups --no-install-project
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload", "--reload-dir", "app", "--no-access-log"]
 
-# Portable container host (not used by Vercel). migrations/ and alembic.ini arrive with S0-004.
+# Portable container host (not used by Vercel).
 FROM base AS prod
 USER app
 COPY --chown=app:app pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --group migrate --no-install-project
+RUN uv sync --frozen --no-cache --no-dev --group migrate --no-install-project
 COPY --chown=app:app app ./app
+COPY --chown=app:app migrations ./migrations
+COPY --chown=app:app alembic.ini ./
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers", "--forwarded-allow-ips=*", "--no-access-log"]
