@@ -39,6 +39,7 @@ Things we deliberately avoid, to keep the bundle lean:
 
 ## Consequences
 - Runtime dependencies added: `argon2-cffi` (already named in §4), `authlib` (already named), `PyJWT[crypto]`, `email-validator` (via `pydantic[email]`), `jinja2` (already named in §3). No dev dependencies added.
+- Note (S0-008, 2026-12-12): authlib 1.9 pulls in `joserfc` as a transitive dependency. That's fine: we never import it, and all JWT work stays on PyJWT (option 2 rejected `joserfc` only as a direct dependency). authlib is pinned to `>=1.9.11,<1.10` because `oidc.py` filters a 1.9-specific httpx deprecation warning.
 - Bundle size should be checked once in S0-011. `cryptography` is the largest of these and is needed either way.
 - Changes to `tech-stack.md`, applied only after acceptance:
   - §4 "Social login rules" row: append "authlib handles the OAuth client; PyJWT handles all JWT signing and verification".

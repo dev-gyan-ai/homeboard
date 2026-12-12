@@ -8,6 +8,7 @@ import { AuthCard } from "./AuthCard";
 import { useSignUp } from "./hooks";
 import { signUpSchema, type SignUpValues } from "./schemas";
 import { applyServerErrors, formErrorMessage } from "./serverErrors";
+import { SocialButtons } from "./SocialButtons";
 import { TextField } from "./TextField";
 
 const linkClass =
@@ -53,6 +54,7 @@ export function SignUpForm({
 
   return (
     <AuthCard title="Create your account" description="Start managing your projects.">
+      <SocialButtons redirect={redirect} />
       <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
         {formError ? (
           <Alert variant="destructive">

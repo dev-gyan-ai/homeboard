@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -118,10 +119,36 @@ class DevLoginRequest(BaseModel):
     user_id: UUID
 
 
+# --- Social sign-in and sign-in methods (S0-008) ----------------------------------------------
+
+ProviderName = Literal["google", "apple"]
+
+
 class AuthConfigResponse(BaseModel):
-    providers: list[Literal["google", "apple"]] = Field(
-        default_factory=list, description="Social sign-in providers configured here (S0-008)."
+    providers: list[ProviderName] = Field(
+        description="Social sign-in providers that are configured; render a button for each.",
     )
     dev_login: bool = Field(
-        default=False, description="The local 'Log in as...' shortcut is available."
+        default=False, description="The local 'Log in as...' shortcut is available (S0-009)."
     )
+
+
+class IdentityOut(BaseModel):
+    id: UUID
+    provider: ProviderName
+    email: str | None = Field(description="The email the provider reported at the last sign-in.")
+    created_at: datetime
+
+
+class SignInMethodsResponse(BaseModel):
+    has_password: bool
+    identities: list[IdentityOut]
+
+
+class SetPasswordRequest(BaseModel):
+    current_password: Annotated[str, Field(min_length=1, max_length=1024)] | None = Field(
+        default=None,
+        repr=False,
+        description="Required when the account already has a password.",
+    )
+    new_password: NewPassword = Field(repr=False)

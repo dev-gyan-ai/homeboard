@@ -154,6 +154,27 @@ def check_mock_oidc() -> str:
     return "google discovery document"
 
 
+def check_mock_oidc_issuer() -> str:
+    """Discovery through the app's back-channel rewrite must report exactly GOOGLE_OIDC_ISSUER,
+    or every ID token would fail the strict `iss` check (S0-008)."""
+    import asyncio
+
+    from app.core.config import get_settings
+    from app.modules.auth import oidc
+
+    settings = get_settings()
+    config = oidc.enabled_providers(settings).get("google")
+    if config is None:
+        raise AssertionError("GOOGLE_OIDC_ISSUER / GOOGLE_OIDC_CLIENT_ID are not set")
+
+    async def _issuer() -> str:
+        async with oidc.OidcClient(config, oidc.default_transport(settings, config)) as client:
+            return (await client.metadata()).issuer  # raises issuer_mismatch on any difference
+
+    issuer = asyncio.run(_issuer())
+    return f"issuer {issuer} matches GOOGLE_OIDC_ISSUER"
+
+
 CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("postgres", check_postgres),
     ("postgres-test", check_postgres_test),
@@ -162,6 +183,7 @@ CHECKS: list[tuple[str, Callable[[], str]]] = [
     ("minio-console", check_minio_console),
     ("mailpit", check_mailpit),
     ("mock-oidc", check_mock_oidc),
+    ("mock-oidc-issuer", check_mock_oidc_issuer),
     ("api", check_api),
     ("web", check_web),
     ("qstash", check_qstash),

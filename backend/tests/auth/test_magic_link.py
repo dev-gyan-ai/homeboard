@@ -500,7 +500,10 @@ async def test_parallel_requests_send_at_most_five(settings: Settings) -> None:
 async def test_auth_config_reports_dev_login_off_in_test(client: ApiClient) -> None:
     response = await client.get("/api/v1/auth/config")
     assert response.status_code == 200
-    assert response.json() == {"providers": [], "dev_login": False}
+    body = response.json()
+    # `providers` depends on the environment's Google settings (S0-008, tests/auth/oidc).
+    assert set(body) == {"providers", "dev_login"}
+    assert body["dev_login"] is False
 
 
 async def test_limited_ip_does_not_charge_email_quota(

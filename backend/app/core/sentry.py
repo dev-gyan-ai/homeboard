@@ -39,9 +39,39 @@ def _scrub(value: Any) -> Any:
     return value
 
 
+def _without_query(url: Any) -> Any:
+    return url.split("?", 1)[0].split("#", 1)[0] if isinstance(url, str) else url
+
+
+def _drop_query_strings(event: Any) -> None:
+    """Query strings can carry one-time codes (the OIDC callback's `code` and `state`, emailed
+    links), and the denylist above only matches key names, so they are dropped everywhere:
+    from the request and from the URLs of HTTP breadcrumbs."""
+    if not isinstance(event, dict):
+        return
+    request = event.get("request")
+    if isinstance(request, dict):
+        request.pop("query_string", None)
+        if "url" in request:
+            request["url"] = _without_query(request["url"])
+    breadcrumbs = event.get("breadcrumbs")
+    values = breadcrumbs.get("values") if isinstance(breadcrumbs, dict) else breadcrumbs
+    if isinstance(values, list):
+        for crumb in values:
+            data = crumb.get("data") if isinstance(crumb, dict) else None
+            if isinstance(data, dict):
+                data.pop("http.query", None)
+                data.pop("http.fragment", None)
+                if "url" in data:
+                    data["url"] = _without_query(data["url"])
+
+
 def scrub_event(event: Any, hint: Any) -> Any:
-    """`before_send`: mask the value of any key that looks like a credential."""
-    return _scrub(event)
+    """`before_send`: mask the value of any key that looks like a credential, and drop query
+    strings."""
+    scrubbed = _scrub(event)
+    _drop_query_strings(scrubbed)
+    return scrubbed
 
 
 def init_sentry(settings: Settings, transport: Callable[..., Any] | Any = None) -> bool:
@@ -61,6 +91,7 @@ def init_sentry(settings: Settings, transport: Callable[..., Any] | Any = None) 
             recursive=True,
         ),
         before_send=scrub_event,
+        before_send_transaction=scrub_event,  # performance events carry the request too
         traces_sample_rate=settings.sentry_traces_sample_rate,
         **extra,
     )

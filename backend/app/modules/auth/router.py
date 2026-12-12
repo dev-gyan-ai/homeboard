@@ -22,6 +22,7 @@ from app.modules.auth.cookies import (
     ensure_csrf_cookie,
     set_session_cookies,
 )
+from app.modules.auth.oidc import enabled_providers
 from app.modules.auth.schemas import (
     AcceptedResponse,
     AuthConfigResponse,
@@ -251,5 +252,9 @@ async def consume_magic_link(
 
 @router.get("/config")
 async def get_config(settings: SettingsDep) -> AuthConfigResponse:
-    """What the sign-in screen may offer. `providers` is filled in by S0-008."""
-    return AuthConfigResponse(providers=[], dev_login=settings.dev_login_enabled)
+    """Public. What the sign-in screen may offer: one button per configured social provider
+    (S0-008) and whether the local 'Log in as...' shortcut is on (S0-009)."""
+    return AuthConfigResponse(
+        providers=[config.name for config in enabled_providers(settings).values()],
+        dev_login=settings.dev_login_enabled,
+    )

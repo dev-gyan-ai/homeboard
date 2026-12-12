@@ -19,6 +19,16 @@ export function NavLinks({ onNavigate, label }: { onNavigate?: () => void; label
             Home
           </Link>
         </li>
+        <li>
+          <Link
+            to="/settings/account"
+            className={linkClass}
+            activeProps={{ className: cn(linkClass, "bg-accent") }}
+            onClick={onNavigate}
+          >
+            Account settings
+          </Link>
+        </li>
         {import.meta.env.DEV && (
           <>
             <li>

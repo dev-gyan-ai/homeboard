@@ -135,6 +135,8 @@ GLOBAL_TABLES: dict[str, str] = {
     "auth_sessions": _PERSON_LEVEL,
     "refresh_tokens": _PERSON_LEVEL,
     "auth_tokens": _PERSON_LEVEL,
+    # S0-008: a user's linked Google/Apple identity (provider + subject); keyed by user_id.
+    "auth_identities": "person-level sign-in identity (user-owned), not owned by an organization",
 }
 
 _AUTH = "person-level authentication; no organization data"
@@ -162,7 +164,7 @@ GLOBAL_ROUTES: dict[str, str] = {
         "person-level magic-link sign-in (single-use token); sets the session, no organization data"
     ),
     "GET /api/v1/auth/config": (
-        "public auth feature flags (e.g. whether dev-login is on); static, no tenant data"
+        "public auth feature flags (social providers, dev-login); static, no tenant data"
     ),
     # Mounted only when APP_ENV=local (app/main.py); never served in a deployed env. It lists
     # users across organizations (with org names) on purpose, so a developer can pick one to
@@ -175,6 +177,24 @@ GLOBAL_ROUTES: dict[str, str] = {
         "local-only dev-login; signs in as a chosen seed user, never mounted outside APP_ENV=local"
     ),
     "GET /api/v1/auth/me": "returns only the caller's own user and memberships",
+    # S0-008: social sign-in and the caller's own sign-in methods. auth_identities is user-owned
+    # (GLOBAL_TABLES); every route below reads or changes only the signed-in user's own rows.
+    "GET /api/v1/auth/oidc/{provider}/start": (
+        "person-level social sign-in/link start; redirects to the provider, no organization data"
+    ),
+    "GET /api/v1/auth/oidc/{provider}/callback": (
+        "person-level social sign-in/link callback; signs in or links the caller's own identity, "
+        "no organization data"
+    ),
+    "GET /api/v1/auth/sign-in-methods": (
+        "returns only the caller's own password flag and linked identities"
+    ),
+    "DELETE /api/v1/auth/identities/{identity_id}": (
+        "unlinks one of the caller's own identities; 404 for anyone else's "
+        "(tests/auth/oidc/test_sign_in_methods.py::test_cannot_see_or_unlink_other_users_identity)"
+    ),
+    "PUT /api/v1/auth/password": "sets or changes the caller's own password",
+    "DELETE /api/v1/auth/password": "removes the caller's own password",
     "POST /api/v1/organizations": "creates a new tenant; no foreign record",
     "POST /api/v1/organizations/{organization_id}/activate": (
         "membership-checked selector; 404 for non-members; returns no data "
