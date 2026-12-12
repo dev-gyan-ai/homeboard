@@ -22,7 +22,7 @@ describe("BuilderShell (AC9)", () => {
     renderRoute("/");
     await user.click(await screen.findByRole("button", { name: "Open menu" }));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByRole("link", { name: "Home" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("link", { name: "Dashboard" })).toBeInTheDocument();
   });
 
   it("closes the sheet after navigating", async () => {

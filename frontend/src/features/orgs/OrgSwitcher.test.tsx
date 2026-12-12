@@ -99,7 +99,7 @@ describe("OrgSwitcher (AC10)", () => {
   it("shows no switcher with a single membership", async () => {
     stubApi({ "GET /api/health": health });
     renderRoute("/");
-    await screen.findByRole("heading", { name: "Home" });
+    await screen.findByRole("heading", { name: "Dashboard" });
     expect(screen.queryByRole("button", { name: /Switch company/ })).not.toBeInTheDocument();
   });
 

@@ -47,7 +47,7 @@ describe("_builder guard: picking the active organization (AC5)", () => {
       me: meWith([membership(orgA)]),
       currentOrgs: "fetch",
     });
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
     expect(banner().getByText(orgA.name)).toBeInTheDocument();
     expect(getActiveOrgId()).toBe(orgA.id);
@@ -80,7 +80,7 @@ describe("_builder guard: picking the active organization (AC5)", () => {
     expect(pick).toHaveTextContent("Project Manager");
     await user.click(pick);
 
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
     expect(router.state.location.search).toEqual({ tab: 2 });
     expect(stub.count(`POST /api/v1/organizations/${orgB.id}/activate`)).toBe(1);
@@ -98,7 +98,7 @@ describe("_builder guard: picking the active organization (AC5)", () => {
       me: meWith([membership(orgA), membership(orgB)], orgA.id),
       currentOrgs: "fetch",
     });
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
     expect(banner().getByText(orgB.name)).toBeInTheDocument();
   });
@@ -112,7 +112,7 @@ describe("_builder guard: picking the active organization (AC5)", () => {
       me: meWith([membership(orgA), membership(orgB)], orgB.id),
       currentOrgs: "fetch",
     });
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(banner().getByText(orgB.name)).toBeInTheDocument();
     expect(getActiveOrgId()).toBe(orgB.id);
   });
@@ -124,7 +124,7 @@ describe("_builder guard: picking the active organization (AC5)", () => {
       "GET /api/v1/organizations/current": currentFor(orgA),
     });
     renderRoute("/", { me: meWith([membership(orgA)]), currentOrgs: "fetch" });
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(getActiveOrgId()).toBe(orgA.id);
   });
 
@@ -139,7 +139,7 @@ describe("_builder guard: picking the active organization (AC5)", () => {
       me: meWith([membership(orgA), membership(orgB)], orgB.id),
       currentOrgs: "fetch",
     });
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(banner().getByText(orgA.name)).toBeInTheDocument();
     expect(getActiveOrgId()).toBe(orgA.id);
     expect(stub.count("GET /api/v1/auth/me")).toBe(1);
