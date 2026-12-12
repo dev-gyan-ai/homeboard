@@ -37,10 +37,15 @@ NUMBER_PATTERN = r"^[A-Za-z0-9\-_/. ]+$"
 SEARCH_MAX = 100
 _NUMBER_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_/. ")
 _FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cs"})  # control characters and lone surrogates
+# Bidi embedding/override (U+202A-U+202E) and isolate (U+2066-U+2069) controls: they can make
+# text display differently from what is stored (spoofing in lists, PDFs and emails).
+_BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 
 
 def has_control_chars(value: str) -> bool:
-    return any(unicodedata.category(c) in _FORBIDDEN_CATEGORIES for c in value)
+    return any(
+        c in _BIDI_CONTROLS or unicodedata.category(c) in _FORBIDDEN_CATEGORIES for c in value
+    )
 
 
 def _strip(value: object) -> object:

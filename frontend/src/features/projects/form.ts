@@ -27,11 +27,20 @@ export const MESSAGES = {
 
 const NUMBER_RE = /^[A-Za-z0-9\-_/. ]+$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-/** Control characters (Unicode Cc) and lone surrogates, which the backend rejects (`text_invalid`). */
+/**
+ * Control characters (Unicode Cc), lone surrogates and bidi embedding/override/isolate controls
+ * (U+202A–U+202E, U+2066–U+2069), which the backend rejects (`text_invalid`).
+ */
 export function hasControlChars(value: string): boolean {
   for (const char of value) {
     const code = char.codePointAt(0) ?? 0;
-    if (code < 0x20 || (code >= 0x7f && code <= 0x9f) || (code >= 0xd800 && code <= 0xdfff)) {
+    if (
+      code < 0x20 ||
+      (code >= 0x7f && code <= 0x9f) ||
+      (code >= 0xd800 && code <= 0xdfff) ||
+      (code >= 0x202a && code <= 0x202e) ||
+      (code >= 0x2066 && code <= 0x2069)
+    ) {
       return true;
     }
   }
@@ -182,14 +191,15 @@ function addressOf(values: ProjectFormOutput) {
 }
 
 /**
- * The POST body. Blank optional fields are left out; contract fields are sent only when the
- * role may see money (AC9: the form hides them otherwise).
+ * The POST body. Blank optional fields are left out; the contract value is sent only when the
+ * role may see money (AC9: the form hides it otherwise). The contract type isn't a financial
+ * figure, so anyone who can create or edit a project may set it.
  */
 export function createBody(values: ProjectFormOutput, canSeeMoney: boolean): ProjectCreateBody {
   const body: ProjectCreateBody = { name: values.name };
   if (values.number) body.number = values.number;
   if (ADDRESS_FIELDS.some((field) => values[field] !== "")) body.address = addressOf(values);
-  if (canSeeMoney && values.contract_type) body.contract_type = values.contract_type;
+  if (values.contract_type) body.contract_type = values.contract_type;
   if (canSeeMoney && values.contract_value) body.contract_value = values.contract_value;
   if (values.start_date) body.start_date = values.start_date;
   if (values.projected_completion_date) {
@@ -216,7 +226,7 @@ export function updateBody(
   if (dirty.name) body.name = values.name;
   if (dirty.number) body.number = values.number;
   if (ADDRESS_FIELDS.some((field) => dirty[field])) body.address = addressOf(values);
-  if (canSeeMoney && dirty.contract_type) body.contract_type = values.contract_type || null;
+  if (dirty.contract_type) body.contract_type = values.contract_type || null;
   if (canSeeMoney && dirty.contract_value) body.contract_value = orNull(values.contract_value);
   if (dirty.start_date) body.start_date = orNull(values.start_date);
   if (dirty.projected_completion_date) {

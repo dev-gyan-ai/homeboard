@@ -190,6 +190,18 @@ Path params are named `id` here (the harness fills `{id}`). Unknown, foreign, ar
 - **Not built:** a status-history display. `status_changed_at` is in the API, but no screen in this ticket needs it.
 - **No API gaps found.**
 
+**Review round 1 fixes (2026-12-12).** Not committed.
+
+- **B1 (blocking):** `service.py` gets `_cursor_datetime()`, used by `_parse_cursor`: it parses the cursor timestamp, requires an offset and converts it to UTC **inside** the `try`, catching `ValueError` and `OverflowError`, so `["0001-01-01T00:00:00+14:00", uuid]` and `["9999-12-31T23:59:59-14:00", uuid]` are 422 `invalid_cursor` instead of a 500 from asyncpg. After conversion every value is in years 1–9999 UTC, inside Postgres's `timestamptz` range; year 0, year 10000, `infinity`, non-strings and naive values are rejected. The helper stays in the projects module (`core/pagination.py` is untouched; another ticket changes it), and its docstring tells later keyset lists to reuse the pattern (A7 stays a follow-up for a shared core helper).
+- **A1 (orchestrator decision):** `contract_type` is not a financial figure; only `contract_value` is. The API is unchanged. The Overview shows the contract type to every role that can see the project (Field included). The create/edit form shows the contract type to everyone with `projects.manage` and sends it regardless of `financials.view`; the contract value field and its body key stay gated by `financials.view`.
+- **A2:** long unbroken words no longer overflow at 375 px: `min-w-0` plus `[overflow-wrap:anywhere]` on the name link text (`ProjectsList.tsx`, the link is also `min-w-0 max-w-full`), the address line (`ProjectAddress.tsx`, also `max-w-full`), team names (`ProjectPeopleCell.tsx`), the Overview `Fact` value and the project header `h1`. Verified in a real browser by the new Playwright spec `e2e/tests/projects.spec.ts` (desktop and 375×812 mobile projects).
+- **A3:** `add_team_member_rows` now adds only current builder-side members of `ctx`'s organization (`orgs.service.list_team_members`); any other id (another organization's user, a Client or Sub, an unknown id) is ignored and not in the returned list. Callers still validate picked people with `get_team_member` for a proper error.
+- **A4:** bidi embedding/override and isolate controls (U+202A–U+202E, U+2066–U+2069) are rejected like other control characters (422 `text_invalid` on name and address parts, `number_invalid` on the number, `search_invalid` on `q`). The frontend's `hasControlChars` mirrors it.
+- **A5:** `test_cursor_pagination` now gives the rows explicit, distinct `created_at` values that disagree with id order, plus one tie, so both halves of the `(created_at, id)` keyset comparison are exercised across page boundaries.
+- **A6 (accepted by the orchestrator):** the Office empty-state wording stays ("No projects yet. The owner or a project manager can create the first one."), because Office can't create projects (frontend Deviation 3).
+- **A7:** left as a follow-up (a shared datetime-cursor helper in `core/pagination.py`, in a later core-owning ticket).
+- **E2E fix found on the way:** `e2e/tests/sprint1-shell.spec.ts` still expected the S1-001 "Coming soon" placeholder on `/projects` and on a fake project id, which this ticket replaced. It now checks the real Projects page (heading, "Create your first project", no sideways scroll) and leaves the project screens to `projects.spec.ts`.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
@@ -234,7 +246,26 @@ Path params are named `id` here (the harness fills `{id}`). Unknown, foreign, ar
 | AC12 | `ProjectsPage.test.tsx` cards below `md` with 44 px links, cards when `matchMedia` is missing; `ProjectFormDialog.test.tsx` "is one column of 44 px fields with native date pickers and a decimal keypad" (full-screen sheet below `md`) |
 | AC13 | `ProjectsPage.test.tsx` Owner "Create your first project" opens the dialog, Field "You haven't been added to any projects yet.", Office "No projects yet", only-closed projects offer "Show closed projects", no search matches offer "Clear filters" |
 
+**Review round 1 fixes (2026-12-12), all run in Docker from the worktree (compose project `hb-s1008`):**
+- Backend: `ruff check .` clean; `ruff format --check .` 188 files already formatted; `mypy app` no issues (89 files); `mypy --explicit-package-bases -p tests.tenancy` no issues (14 files); `pytest` (full) **948 passed** (was 938).
+- Frontend: `npm test` **413 passed / 42 files**; `npm run lint`, `npm run typecheck`, `npm run format:check` clean; `npm run check:api` "API client is up to date" (no API change). E2E `npm run typecheck` clean.
+- E2E (after clearing `rl:local:*` in Redis): `playwright test tests/projects.spec.ts` **2 passed** (desktop-chromium and mobile-chromium 375×812). With the A2 class fix reverted, the mobile run fails (the page scrolls 996 px sideways), so the spec catches the bug. The whole suite with `--workers 1`: **6 passed** (projects, signup-create-org, sprint1-shell on both projects). With the default 6 workers, `signup-create-org` can time out at 5 s on a cold Vite dev server on this Windows host; it passes on a rerun or serially. Note: the worktree's `web` container had to be restarted once because Vite served a stale pre-bundled dependency (504 "Outdated Optimize Dep").
+
+| Finding | Tests |
+|---|---|
+| B1 | `test_projects_api.py::test_cursor_pagination` through the real route: `["0001-01-01T00:00:00+14:00", uuid]`, `["9999-12-31T23:59:59-14:00", uuid]`, `+00:01` at year 1, no offset, year 10000, year 0, a negative year, `infinity`, `""`, a number and null as the timestamp, and a non-UUID id are all 422 `invalid_cursor` |
+| A1 | `overview/ProjectOverview.test.tsx` "Field sees the contract type but never the contract value (AC9)"; `ProjectFormDialog.test.tsx` "a role that manages projects but can't see money gets no contract value" (selects Cost-plus; POST body `{name, contract_type}`); `form.test.ts` create and update bodies without `financials.view` carry `contract_type` but never `contract_value` |
+| A2 | `e2e/tests/projects.spec.ts`: sign up, create a project with a 120-character unbroken name and a 200-character unbroken street; no horizontal overflow in the create sheet, on the list (cards at 375 px, table on desktop) or on the project page (page scroll width, element bounds, and text spilling out of `li`/`dd`/`h1`/`a`) |
+| A3 | `test_projects_interface.py::test_team_rows_only_take_org_teammates` (another org's user, a Client, a Sub and an unknown id are ignored; only the Field teammate is added; `people.team` unchanged) |
+| A4 | `test_projects_api.py::test_bidi_controls_rejected[U+202A..U+2069]` (9 characters × name, number, street, city, state, postal code on create and PATCH, plus `q`; nothing saved); `form.test.ts` "rejects control characters like the API does" |
+| A5 | `test_projects_api.py::test_cursor_pagination` (distinct `created_at` out of id order, plus a tie broken by id, across 2-row pages) |
+
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (code-reviewer, 2026-12-12): CHANGES REQUESTED.** [Review file](../reviews/S1-008-review-1.md). 1 blocking finding and 7 advisories.
+- **B1:** a crafted list cursor whose timestamp overflows when converted to UTC (`["0001-01-01T00:00:00+14:00", uuid]`) gives a 500 instead of 422 `invalid_cursor` (`service.py` `_parse_cursor`). Fix: convert to UTC inside the `try`, catch `OverflowError`, and add a test.
+- Advisories: `contract_type` is returned to Field while the UI hides it (PM to decide whether it's financial); long unbroken tokens overflow the cards at 375 px, and no browser check was done; `add_team_member_rows` trusts `user_ids`; bidi control characters are accepted; the cursor test never varies `created_at`; the Office empty-state wording needs PM sign-off; a shared datetime-cursor helper in core.
+- Checks: backend 938 passed, ruff and mypy clean, single Alembic head; frontend 413 passed, lint, typecheck and `check:api` clean.

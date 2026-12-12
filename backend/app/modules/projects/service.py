@@ -38,6 +38,7 @@ from app.core.pagination import DEFAULT_LIMIT, InvalidCursorError, decode_cursor
 from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
 from app.modules.audit import service as audit
+from app.modules.orgs import service as orgs
 from app.modules.projects import service_people
 from app.modules.projects.models import (
     NUMBER_UNIQUE_INDEX,
@@ -507,20 +508,39 @@ def _like_pattern(q: str) -> str:
     return f"%{escaped}%"
 
 
+def _cursor_datetime(value: object) -> datetime:
+    """A cursor's timestamp as an aware UTC datetime, or `InvalidCursorError` (422).
+
+    The value must be an ISO 8601 string with a UTC offset. It is normalised to UTC here, inside
+    the `try`: an extreme value such as `0001-01-01T00:00:00+14:00` parses but overflows on
+    conversion, and left to asyncpg it would fail while binding the query (a 500). After the
+    conversion the value lies in years 1 to 9999 UTC, well inside Postgres's `timestamptz` range
+    (4713 BC to 294276 AD); anything Python can't represent (year 0, year 10000, `infinity`)
+    already fails `fromisoformat`. Later keyset lists over a timestamp column should reuse this
+    pattern (or a shared core helper once one exists)."""
+    if not isinstance(value, str):
+        raise InvalidCursorError
+    try:
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None or parsed.utcoffset() is None:
+            raise InvalidCursorError
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        raise InvalidCursorError from None
+
+
 def _parse_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
     values = decode_cursor(cursor, arity=2)
     if values is None:
         return None
     created, project_id = values
-    if not isinstance(created, str) or not isinstance(project_id, str):
+    if not isinstance(project_id, str):
         raise InvalidCursorError
+    created_at = _cursor_datetime(created)
     try:
-        created_at = datetime.fromisoformat(created)
         parsed_id = UUID(project_id)
     except ValueError:
         raise InvalidCursorError from None
-    if created_at.tzinfo is None:
-        raise InvalidCursorError
     return created_at, parsed_id
 
 
@@ -619,8 +639,12 @@ async def add_team_member_rows(
     commit: bool = True,
 ) -> list[UUID]:
     """Insert team rows that don't exist yet; returns the user ids actually added. The project
-    must be a live project of `ctx`'s organization (else `NotFoundError`). Callers validate that
-    each user is a teammate (`orgs.service.get_team_member`) and check permissions."""
+    must be a live project of `ctx`'s organization (else `NotFoundError`). Only current
+    builder-side members of `ctx`'s organization (`orgs.service.list_team_members`) can be
+    added: any other id (another organization's user, a Client or Sub, a removed member, an
+    unknown id) is ignored, so it never appears in the returned list. Callers still validate a
+    picked person (`orgs.service.get_team_member`) to give a proper error, and check
+    permissions."""
     ids = list(dict.fromkeys(user_ids))
     live = await db.scalar(
         select(
@@ -633,6 +657,9 @@ async def add_team_member_rows(
     )
     if not live:
         raise NotFoundError(PROJECT_NOT_FOUND)
+    if ids:
+        teammates = {member.user_id for member in await orgs.list_team_members(db, ctx)}
+        ids = [user_id for user_id in ids if user_id in teammates]
     if not ids:
         return []
     stmt = (

@@ -239,32 +239,33 @@ export function ProjectFormDialog({
                 />
               </div>
             </fieldset>
-            {canSeeMoney ? (
-              <fieldset className="flex min-w-0 flex-col gap-4">
-                <legend className="mb-2 text-sm font-medium">Contract</legend>
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                  <div className="flex min-w-0 flex-col gap-2">
-                    <Label htmlFor={contractTypeId}>Contract type</Label>
-                    <select
-                      id={contractTypeId}
-                      className={selectClass}
-                      aria-invalid={typeError ? true : undefined}
-                      aria-describedby={typeError ? contractTypeError : undefined}
-                      {...form.register("contract_type")}
-                    >
-                      <option value="">Not set</option>
-                      {CONTRACT_TYPES.map((type) => (
-                        <option key={type} value={type}>
-                          {CONTRACT_TYPE_LABELS[type]}
-                        </option>
-                      ))}
-                    </select>
-                    {typeError ? (
-                      <p id={contractTypeError} className="text-sm text-destructive">
-                        {typeError}
-                      </p>
-                    ) : null}
-                  </div>
+            {/* Contract type is shown to everyone who can edit; the value needs financials.view. */}
+            <fieldset className="flex min-w-0 flex-col gap-4">
+              <legend className="mb-2 text-sm font-medium">Contract</legend>
+              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-2">
+                  <Label htmlFor={contractTypeId}>Contract type</Label>
+                  <select
+                    id={contractTypeId}
+                    className={selectClass}
+                    aria-invalid={typeError ? true : undefined}
+                    aria-describedby={typeError ? contractTypeError : undefined}
+                    {...form.register("contract_type")}
+                  >
+                    <option value="">Not set</option>
+                    {CONTRACT_TYPES.map((type) => (
+                      <option key={type} value={type}>
+                        {CONTRACT_TYPE_LABELS[type]}
+                      </option>
+                    ))}
+                  </select>
+                  {typeError ? (
+                    <p id={contractTypeError} className="text-sm text-destructive">
+                      {typeError}
+                    </p>
+                  ) : null}
+                </div>
+                {canSeeMoney ? (
                   <Field
                     form={form}
                     name="contract_value"
@@ -272,9 +273,9 @@ export function ProjectFormDialog({
                     hint="For example 125000.00"
                     inputProps={{ inputMode: "decimal", autoComplete: "off" }}
                   />
-                </div>
-              </fieldset>
-            ) : null}
+                ) : null}
+              </div>
+            </fieldset>
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <Field
                 form={form}

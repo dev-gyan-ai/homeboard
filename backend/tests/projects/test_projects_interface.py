@@ -1,6 +1,7 @@
 """S1-008 AC11: the projects service interface other modules use (files, dashboard, people)."""
 
 from datetime import date
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
@@ -105,6 +106,27 @@ async def test_team_row_helpers(crew: Crew) -> None:
     await service.archive_project(crew.db, owner, project.id)
     with pytest.raises(NotFoundError):
         await service.add_team_member_rows(crew.db, owner, project.id, [crew.field.id])
+
+
+async def test_team_rows_only_take_org_teammates(crew: Crew, settings: Settings) -> None:
+    """Ids that aren't current builder-side members of the organization are ignored."""
+    owner = await crew.ctx("owner")
+    project = await crew.create()
+    outsider = await make_user(crew.db, settings, name="Out Sider")
+    await make_org(crew.db, outsider, name="Other")
+    added = await service.add_team_member_rows(
+        crew.db,
+        owner,
+        project.id,
+        [outsider.id, crew.client_user.id, crew.sub_user.id, uuid4(), crew.field.id],
+    )
+    assert added == [crew.field.id]
+    ids = await service.list_team_user_ids(crew.db, owner, project.id)
+    assert set(ids) == {crew.owner.id, crew.field.id}
+    assert await service.add_team_member_rows(crew.db, owner, project.id, [outsider.id]) == []
+    assert not await service.is_team_member(crew.db, owner, project.id, outsider.id)
+    out = await service.get_project(crew.db, owner, project.id)
+    assert sorted(p.name for p in out.people.team) == ["Fran Field", "Olive Owner"]
 
 
 async def test_other_org_ctx_cannot_see(crew: Crew, settings: Settings) -> None:
