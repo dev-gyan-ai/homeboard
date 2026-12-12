@@ -1,5 +1,5 @@
 # Multi-stage frontend image. Build context: ./frontend
-FROM node:22.24.0-bookworm-slim AS base
+FROM public.ecr.aws/docker/library/node:22.24.0-bookworm-slim AS base
 WORKDIR /srv/frontend
 RUN chown node:node /srv/frontend
 

@@ -216,5 +216,6 @@ jobs:
         with:
           targets: tools
           cache-export: tools
+          runtime-images: "false" # only the tools image runs
       - name: gitleaks over the full git history
         run: make secrets-scan
