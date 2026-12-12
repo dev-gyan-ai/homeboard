@@ -39,7 +39,7 @@ from app.core.pagination import (
     decode_cursor,
     encode_cursor,
 )
-from app.core.permissions import Perm, Role
+from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
 from app.modules.contacts import service as contacts
 from app.modules.contacts.schemas import ContactSummary
@@ -729,22 +729,6 @@ async def _list_items(db: AsyncSession, ctx: TenantContext, page: list[Lead]) ->
 
 # --- System function (no user) ----------------------------------------------------------------
 
-_NO_USER = UUID(int=0)
-
-
-def _system_read_context(organization_id: UUID) -> TenantContext:
-    """A read-only context (only `app.access`, nil user/session/membership ids) used solely to
-    ask the contacts interface whether a contact belongs to `organization_id`. It never reaches
-    a write or an audit row. (The contacts module has no system read function for this yet.)"""
-    return TenantContext(
-        organization_id=organization_id,
-        user_id=_NO_USER,
-        session_id=_NO_USER,
-        membership_id=_NO_USER,
-        role=Role.FIELD,
-        permissions=frozenset({Perm.APP_ACCESS.value}),
-    )
-
 
 async def system_create_inbound_lead(
     db: AsyncSession,
@@ -763,12 +747,13 @@ async def system_create_inbound_lead(
     (New, source Website form, origin public_form, unseen, no author), its one primary contact
     link and a creation history row. With `commit=False` the caller commits.
 
-    Defensive check (review A3): the contact must belong to `organization_id`, otherwise
-    `NotFoundError` and nothing is written, so a caller bug can't create a cross-tenant link."""
-    found = await contacts.get_contact_summaries(
-        db, _system_read_context(organization_id), [contact_id]
-    )
-    if contact_id not in found:
+    Defensive check (review A3, S1-003 review A6): the contact must be an active contact of
+    `organization_id` (`contacts.service.system_contact_in_organization`, a no-user read; no
+    TenantContext is built here), otherwise `NotFoundError` and nothing is written, so a caller
+    bug can't create a cross-tenant link."""
+    if not await contacts.system_contact_in_organization(
+        db, organization_id=organization_id, contact_id=contact_id
+    ):
         raise NotFoundError("Contact not found.")
     lead = Lead(
         organization_id=organization_id,

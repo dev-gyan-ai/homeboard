@@ -5,6 +5,8 @@ Endpoint-facing functions need `contacts.manage`. The interface functions other 
 `create_linked_contact`, `get_or_create_by_email`) need only `app.access`; the calling module
 enforces its own permission (leads, projects). Client and Sub contexts have no `app.access`, so
 they can never call them. Every query filters on `ctx.organization_id`.
+The no-user system functions for the public lead form (S1-006), `system_get_or_create_by_email`
+and `system_contact_in_organization`, take a server-resolved `organization_id` instead.
 
 Validation errors from the interface functions (`BusinessRuleError`, 422) carry
 `details[].field` paths **without** the `body.` prefix and named after the contact's own fields
@@ -526,6 +528,23 @@ async def get_or_create_by_email(
         type=type,
         commit=commit,
     )
+
+
+async def system_contact_in_organization(
+    db: AsyncSession, *, organization_id: UUID, contact_id: UUID
+) -> bool:
+    """No-user check for system paths (S1-006 public lead form, through
+    `leads.service.system_create_inbound_lead`): True only when `contact_id` is a non-archived
+    contact of `organization_id`. `organization_id` MUST be resolved on the server. Reveals
+    nothing beyond that yes/no."""
+    found = await db.scalar(
+        select(Contact.id).where(
+            Contact.organization_id == organization_id,
+            Contact.id == contact_id,
+            Contact.deleted_at.is_(None),
+        )
+    )
+    return found is not None
 
 
 async def system_get_or_create_by_email(

@@ -1,4 +1,5 @@
-"""Local-only smoke receivers (mounted only when APP_ENV == "local", hidden from OpenAPI)."""
+"""Local-only smoke receivers and e2e helpers (mounted only when APP_ENV == "local", hidden from
+OpenAPI)."""
 
 import hmac
 import time
@@ -9,7 +10,11 @@ from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
+from app.core.db import DbSession
 from app.core.errors import UnauthenticatedError
+from app.core.permissions import Perm, require_permission
+from app.core.tenancy import TenantContext
+from app.modules.leads.lead_forms import core as lead_forms_core
 
 router = APIRouter(tags=["dev"], include_in_schema=False)
 
@@ -53,3 +58,17 @@ def smoke_cron(
         raise UnauthenticatedError("Unauthorized")
     _redis(settings, "SET", "smoke:cron:last", str(int(time.time())), "EX", "300")
     return {"ok": True}
+
+
+class DevLeadFormKey(BaseModel):
+    public_key: str
+
+
+@router.get("/dev/lead-form")
+async def dev_lead_form_key(
+    ctx: Annotated[TenantContext, require_permission(Perm.LEADS_MANAGE)], db: DbSession
+) -> DevLeadFormKey:
+    """Local-only (S1-006 e2e): the active organization's public lead form key, so Playwright can
+    open `/f/{key}`. The builder-facing way to get the link is S1-007's settings screen."""
+    form = await lead_forms_core.ensure_lead_form(db, ctx)
+    return DevLeadFormKey(public_key=form.public_key)

@@ -90,6 +90,8 @@ async def test_every_unsafe_v1_route_is_csrf_protected(app: FastAPI) -> None:
         for path, operations in app.openapi()["paths"].items():
             if not path.startswith("/api/v1/"):
                 continue
+            if path.startswith("/api/v1/public/"):
+                continue  # cookie-less public routes, deliberately outside CSRF (S1-001, S1-006)
             for method in operations:
                 if method.upper() in {"GET", "HEAD", "OPTIONS"}:
                     continue

@@ -91,7 +91,9 @@ async def test_public_routes_are_mounted_without_csrf_or_tenant(
     class Ping(BaseModel):
         ok: bool
 
-    @public_router.post("/lead-forms/{public_key}")
+    before = list(public_router.routes)
+
+    @public_router.post("/lead-forms/{public_key}/wiring-probe")
     async def wiring_probe(public_key: str) -> Ping:
         return Ping(ok=True)
 
@@ -99,7 +101,8 @@ async def test_public_routes_are_mounted_without_csrf_or_tenant(
         app = main.create_app(settings)
         routes = app_routes(app)
         public = {k: r for k, r in routes.items() if "/v1/public/" in k}
-        assert set(public) == {"POST /api/v1/public/lead-forms/{public_key}"}
+        # S1-006 serves its own public routes here too; the probe must be among them.
+        assert "POST /api/v1/public/lead-forms/{public_key}/wiring-probe" in public
         for route in public.values():
             assert route.path.startswith("/api/v1/public/")
             assert not route_uses_tenant_context(route, {verify_csrf})
@@ -109,12 +112,12 @@ async def test_public_routes_are_mounted_without_csrf_or_tenant(
         assert v1
         assert all(route_uses_tenant_context(r, {verify_csrf}) for r in v1)
         async with ApiClient(app, auto_csrf=False) as c:
-            response = await c.post("/api/v1/public/lead-forms/abc")
+            response = await c.post("/api/v1/public/lead-forms/abc/wiring-probe")
         assert response.status_code == 200
         assert response.json() == {"ok": True}
     finally:
         public_router.routes.pop()
-    assert public_router.routes == []
+    assert public_router.routes == before
 
 
 def test_every_v1_public_router_entry_is_an_apirouter() -> None:

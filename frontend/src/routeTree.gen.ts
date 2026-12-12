@@ -23,6 +23,7 @@ import { Route as AuthSignUpRouteImport } from './routes/_auth/sign-up'
 import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email'
 import { Route as BuilderIndexRouteImport } from './routes/_builder/index'
 import { Route as AuthMagicRouteImport } from './routes/auth.magic'
+import { Route as FPublicKeyRouteImport } from './routes/f/$publicKey'
 import { Route as PortalIndexRouteImport } from './routes/portal/index'
 import { Route as SubIndexRouteImport } from './routes/sub/index'
 import { Route as AccountOnboardingCompanyRouteImport } from './routes/_account/onboarding/company'
@@ -109,6 +110,11 @@ const BuilderIndexRoute = BuilderIndexRouteImport.update({
 const AuthMagicRoute = AuthMagicRouteImport.update({
   id: '/auth/magic',
   path: '/auth/magic',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FPublicKeyRoute = FPublicKeyRouteImport.update({
+  id: '/f/$publicKey',
+  path: '/f/$publicKey',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PortalIndexRoute = PortalIndexRouteImport.update({
@@ -224,6 +230,7 @@ export interface FileRoutesByFullPath {
   '/sign-up': typeof AuthSignUpRoute
   '/verify-email': typeof AuthVerifyEmailRoute
   '/auth/magic': typeof AuthMagicRoute
+  '/f/$publicKey': typeof FPublicKeyRoute
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
@@ -254,6 +261,7 @@ export interface FileRoutesByTo {
   '/sign-up': typeof AuthSignUpRoute
   '/verify-email': typeof AuthVerifyEmailRoute
   '/auth/magic': typeof AuthMagicRoute
+  '/f/$publicKey': typeof FPublicKeyRoute
   '/portal': typeof PortalIndexRoute
   '/sub': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
@@ -288,6 +296,7 @@ export interface FileRoutesById {
   '/_auth/sign-up': typeof AuthSignUpRoute
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
   '/auth/magic': typeof AuthMagicRoute
+  '/f/$publicKey': typeof FPublicKeyRoute
   '/_builder/': typeof BuilderIndexRoute
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
@@ -323,6 +332,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/verify-email'
     | '/auth/magic'
+    | '/f/$publicKey'
     | '/portal/'
     | '/sub/'
     | '/onboarding/company'
@@ -353,6 +363,7 @@ export interface FileRouteTypes {
     | '/sign-up'
     | '/verify-email'
     | '/auth/magic'
+    | '/f/$publicKey'
     | '/portal'
     | '/sub'
     | '/onboarding/company'
@@ -386,6 +397,7 @@ export interface FileRouteTypes {
     | '/_auth/sign-up'
     | '/_auth/verify-email'
     | '/auth/magic'
+    | '/f/$publicKey'
     | '/_builder/'
     | '/portal/'
     | '/sub/'
@@ -415,6 +427,7 @@ export interface RootRouteChildren {
   PortalRoute: typeof PortalRouteWithChildren
   SubRoute: typeof SubRouteWithChildren
   AuthMagicRoute: typeof AuthMagicRoute
+  FPublicKeyRoute: typeof FPublicKeyRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -515,6 +528,13 @@ declare module '@tanstack/react-router' {
       path: '/auth/magic'
       fullPath: '/auth/magic'
       preLoaderRoute: typeof AuthMagicRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/f/$publicKey': {
+      id: '/f/$publicKey'
+      path: '/f/$publicKey'
+      fullPath: '/f/$publicKey'
+      preLoaderRoute: typeof FPublicKeyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/portal/': {
@@ -769,6 +789,7 @@ const rootRouteChildren: RootRouteChildren = {
   PortalRoute: PortalRouteWithChildren,
   SubRoute: SubRouteWithChildren,
   AuthMagicRoute: AuthMagicRoute,
+  FPublicKeyRoute: FPublicKeyRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
