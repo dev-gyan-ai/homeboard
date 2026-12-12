@@ -22,6 +22,12 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
         "JOBS_CALLBACK_BASE_URL",
         "DEV_LOGIN",
         "MAGIC_LINK_TTL_MINUTES",
+        # S0-008: the local .env enables the mock provider; MOCK_OIDC_INTERNAL_URL is refused
+        # outside local/test, so it must not leak into the preview/staging/production cases.
+        "GOOGLE_OIDC_ISSUER",
+        "GOOGLE_OIDC_CLIENT_ID",
+        "GOOGLE_OIDC_CLIENT_SECRET",
+        "MOCK_OIDC_INTERNAL_URL",
     ):
         monkeypatch.delenv(name, raising=False)
     # the other required variables

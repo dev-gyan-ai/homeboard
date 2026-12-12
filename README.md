@@ -61,6 +61,16 @@ Your edits show up without a rebuild: `backend/` and `frontend/` are bind-mounte
 
 `docker compose down` keeps your data (the `postgres` and `minio` volumes); `make reset` deletes it.
 
+### Signing in with Google locally
+
+"Continue with Google" goes to the `mock-oidc` container instead of Google. On its login page, the **username** becomes the account's stable ID (`sub`), so reuse it to sign in as the same person again, and paste the identity into **claims**:
+
+```json
+{"email":"jane@example.com","email_verified":true,"name":"Jane Builder"}
+```
+
+Use `example.com` addresses (`.test` and `.local` are rejected as email domains). `"email_verified":false` with the address of an existing password account shows the "sign in with your password first" message. Real Google needs only different `GOOGLE_OIDC_ISSUER`, `GOOGLE_OIDC_CLIENT_ID` and `GOOGLE_OIDC_CLIENT_SECRET` values (and an unset `MOCK_OIDC_INTERNAL_URL`); register `{APP_BASE_URL}/api/v1/auth/oidc/google/callback` as the redirect URI. Keep that callback path stable.
+
 ### Port already in use
 
 If `docker compose up` fails with "port is already allocated", set another host port in `.env` and run `docker compose up -d` again. The variables are `WEB_PORT`, `API_PORT`, `POSTGRES_PORT`, `REDIS_HTTP_PORT`, `QSTASH_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`, `MAILPIT_UI_PORT` and `MOCK_OIDC_PORT`. Containers talk to each other on fixed internal ports, so only the host side changes. Two follow-ups: if you change `MOCK_OIDC_PORT`, also change the port inside `GOOGLE_OIDC_ISSUER`; if you change `MINIO_PORT`, also change `S3_PUBLIC_ENDPOINT_URL`.

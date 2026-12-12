@@ -78,6 +78,14 @@ class Settings(BaseSettings):
     qstash_current_signing_key: str | None = None
     qstash_next_signing_key: str | None = None
 
+    # --- Social sign-in (S0-008). A provider is on only when its issuer AND client ID are set;
+    # no OIDC variable is required anywhere (previews leave them unset: no buttons). ---
+    google_oidc_issuer: str | None = None
+    google_oidc_client_id: str | None = None
+    google_oidc_client_secret: str | None = Field(default=None, repr=False, validate_default=True)
+    # local/test only: how the backend reaches the mock OIDC server (back-channel host rewrite)
+    mock_oidc_internal_url: str | None = Field(default=None, validate_default=True)
+
     @field_validator("secret_key")
     @classmethod
     def _no_public_secret_in_deployments(cls, value: str, info: ValidationInfo) -> str:
@@ -139,6 +147,10 @@ class Settings(BaseSettings):
         "qstash_token",
         "qstash_current_signing_key",
         "qstash_next_signing_key",
+        "google_oidc_issuer",
+        "google_oidc_client_id",
+        "google_oidc_client_secret",
+        "mock_oidc_internal_url",
         mode="before",
     )
     @classmethod
@@ -160,6 +172,27 @@ class Settings(BaseSettings):
     def dev_login_enabled(self) -> bool:
         """The dev-login shortcut is live: the flag is on AND the environment is local."""
         return self.dev_login and self.app_env == "local"
+    @field_validator("google_oidc_issuer")
+    @classmethod
+    def _check_oidc_issuer(cls, value: str | None) -> str | None:
+        if value is not None and not value.startswith(("https://", "http://")):
+            raise ValueError("must be an http(s) URL (compared exactly with the token's iss)")
+        return value
+
+    @field_validator("google_oidc_client_secret")
+    @classmethod
+    def _google_secret_when_enabled(cls, value: str | None, info: ValidationInfo) -> str | None:
+        enabled = info.data.get("google_oidc_issuer") and info.data.get("google_oidc_client_id")
+        if enabled and not value:
+            raise ValueError("is required when the Google issuer and client ID are set")
+        return value
+
+    @field_validator("mock_oidc_internal_url")
+    @classmethod
+    def _mock_oidc_only_locally(cls, value: str | None, info: ValidationInfo) -> str | None:
+        if value is not None and info.data.get("app_env") not in ("local", "test"):
+            raise ValueError("is only allowed when APP_ENV is local or test")
+        return value
 
     @property
     def cookie_secure(self) -> bool:
