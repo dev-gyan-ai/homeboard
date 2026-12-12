@@ -1,4 +1,5 @@
-"""Projects models (S1-008): projects, their team rows and the per-organization number counter.
+"""Projects models (S1-008): projects, their team rows and the per-organization number counter;
+project client links (S1-009).
 
 A module with several model files imports them all here, so `app/models_registry.py` never
 changes again.
@@ -154,3 +155,34 @@ class ProjectNumberSequence(Base):
         ForeignKey("organizations.id", ondelete="RESTRICT"), primary_key=True
     )
     last_value: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class ProjectClient(UUIDPk, Base):
+    """A client contact linked to a project (S1-009). A link, not a user-facing record: removing
+    it hard-deletes the row (the audit log keeps the history). Archived contacts keep their links,
+    so the project still shows their names."""
+
+    __tablename__ = "project_clients"
+    __table_args__ = (
+        UniqueConstraint(
+            "organization_id",
+            "project_id",
+            "contact_id",
+            name="uq_project_clients_organization_id_project_id_contact_id",
+        ),
+        Index("ix_project_clients_organization_id_contact_id", "organization_id", "contact_id"),
+    )
+
+    organization_id: Mapped[UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
+    )
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False
+    )
+    contact_id: Mapped[UUID] = mapped_column(
+        ForeignKey("contacts.id", ondelete="RESTRICT"), nullable=False
+    )
+    added_by_user_id: Mapped[UUID | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

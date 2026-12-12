@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M3 Projects |
 | Size | S |
@@ -129,8 +129,44 @@ async def summaries_for(db, ctx, project_ids) -> dict[UUID, ProjectPeopleSummary
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend**
+- `projects/models.py`: `ProjectClient` (`project_clients`), migration `20261212_315e1a773b1c_project_clients.py` (add-only, revises `bf61fe995742`; downgrade/upgrade checked).
+- `schemas_people.py`, `service_people.py` (`get_people`, `add_team_members`, `remove_team_member`, `add_client`, `remove_client`, `summaries_for` now with client names), `router_people.py` (the five routes in the design, `response_model_exclude_unset=True`).
+- Writes check `projects.manage` first (403), then lock the visible project row `FOR UPDATE` (404 if not visible), so all people changes on one project are serialized; the last-manager check also locks the team rows. Every add/remove writes `audit_log` (`project.team_member_added/removed {user_id}`, `project.client_added/removed {contact_id}`, entity `project`, actor = caller); re-adding someone already there writes nothing.
+- Error codes are top-level `error.code` (BusinessRuleError subclasses): `last_project_manager`, `not_a_team_member` (detail `body.user_ids.N`), `contact_not_client` (detail `body.contact_id`), `contact_archived` (from contacts).
+- Tenancy section `tests/tenancy/sections/projects_people.py`: `project_team_members` and `project_clients` with service get/delete/action and API delete (harness also runs every A/B mix of project and user/contact ids); `GET …/people`, `POST …/team`, `POST …/clients` as scoped routes with proofs in `tests/projects/test_people_isolation.py`.
+
+**Frontend** (`features/projects/people/`)
+- `api.ts` (query key `["org", orgId, "projects", projectId, "people"]`; mutations set it and invalidate `["org", orgId, "projects"]`; `peopleErrorMessage` maps codes to plain wording), `ProjectPeopleSection.tsx` (Team + Clients, role labels, "Former member" and "Archived" tags, tap-to-call/email, Add/Remove only with `projects.manage`, empty states "Only you are on this project" / "No clients yet"), `PickerSheet.tsx` (shared full-screen sheet shell, 44 px checkbox rows, sticky Done), `TeamPickerSheet.tsx` (local search, multi-select, one POST), `ClientPickerSheet.tsx` (server search `type=client`, multi-select, "Create new client" renders S1-002's `ContactForm` unmodified, then links it), `ProjectPeopleCell.tsx` + `teamNames.ts` (client names, then up to 3 team names + "+N").
+- `schema.d.ts` regenerated. `overview/ProjectOverview.test.tsx` (S1-008) gained a stub for `GET …/people`, since the Overview now renders the section.
+- E2E: `e2e/tests/project-people.spec.ts` (desktop and 375 px).
+
+**Deviations**
+1. Removing a teammate or client who is not on the project is a **404**, not an idempotent 200 as the design said for teammates. Needed for the nested-IDOR rule (A's project + B's user id must be 404) and the tenancy harness's mixed-path checks. The UI refreshes on any failed write.
+2. `add_client` uses `contacts.get_contact_summaries` (needs only `app.access`) instead of `contacts.get_contact`, which requires `contacts.manage` in S1-002. Missing/foreign contact → 404; an **archived** contact → 422 `contact_archived` (design said 404), matching the contacts module's `assert_contacts_linkable` semantics.
+3. AC7: Field (no `contacts.manage`) gets `contact_id`, `display_name`, `phone`, `is_archived` only; `email` **and `company`** are absent. Owner/PM/Office get all fields.
+4. `components/ui/sheet.tsx` has no `bottom` side; to avoid editing the shared component, the pickers use `side="right"` with class overrides: full width and height below `md`, a 28rem panel above.
+5. Team list order: current members by name, former members last.
+- Known limit (outside this ticket): removing or demoting an organization member elsewhere (S1-001 member management) can still leave a project with no current Owner/PM on its team; the AC4 rule is enforced on team removal only. Owners always see every project.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Commands (Docker, worktree `hb-s1009`): `ruff check .`, `ruff format --check .`, `mypy app` (96 files clean), `mypy --explicit-package-bases -p tests.tenancy` (clean), `pytest` → **1398 passed**; `alembic downgrade -1 && alembic upgrade head` ok. Web: `npm test` → **539 passed (54 files)**, `lint`, `typecheck`, `format:check`, `gen:api` + `check:api` ("up to date") all clean. E2E `npm run typecheck` clean. Playwright full suite (`--workers=1`, rate-limit keys cleared): 11 passed, 1 failed on the first run (`contacts.spec.ts` desktop timed out waiting for the "New contact" page, first dev-server compile; untouched by this ticket); re-run of `contacts.spec.ts` + `project-people.spec.ts`: **4 passed** (desktop and mobile).
+
+| AC | Tests |
+|---|---|
+| AC1 | `tests/projects/test_people.py::test_add_team_members_shows_name_and_role`, `::test_add_team_members_idempotent`, `::test_remove_team_member`, `::test_non_teammate_ids_422_and_nothing_saved[client,sub,unknown]`, `::test_removed_org_member_cannot_be_added`, `::test_add_team_bad_bodies_422[...]`, `::test_crafted_path_ids_422[...]`; FE `ProjectPeopleSection.test.tsx` team picker tests |
+| AC2 | `::test_add_client`, `::test_contact_on_two_projects`, `::test_two_clients_on_project`, `::test_sub_or_vendor_contact_422[sub,vendor]`, `::test_archived_or_unknown_contact_cannot_be_added`, `::test_remove_client`; FE "searches client contacts and links the picked one", "creates a new client inline and links it", "shows a plain message when the contact is not a client"; e2e `project-people.spec.ts` |
+| AC3 | `::test_field_gains_and_loses_visibility` (list, detail and people 200 → 404 after removal) |
+| AC4 | `::test_cannot_remove_last_manager`, `::test_can_remove_when_another_pm_remains`, `::test_former_member_does_not_count`, `::test_field_member_does_not_count_as_manager`, `tests/projects/test_people_concurrency.py::test_concurrent_removals_keep_one_manager`; FE toast test; e2e |
+| AC5 | `::test_team_changes_audited` (actor, org, entity project, metadata person, for all four actions); no audit on no-op re-add (`::test_add_team_members_idempotent`, `::test_add_client`) |
+| AC6 | `::test_office_field_read_only_403_on_change[office,field]`, `::test_field_can_read_people_of_assigned_project`, `::test_client_and_sub_get_403_everywhere[client,sub]`, `::test_service_rechecks_permissions`; FE "%s users see the people but no add or remove buttons" |
+| AC7 | `::test_field_sees_only_name_and_phone_of_clients` (no email/company/address/notes/contract value), `::test_builder_roles_see_full_client_details[...]`, `::test_field_not_on_project_gets_404`, `::test_people_routes_need_builder_permissions` |
+| AC8 | `tests/projects/test_people_isolation.py` (4 tests: foreign project 404 for all 7 routes with no B ids echoed and nothing changed; foreign user 422; foreign contact 404; service layer), tenancy registry `project_team_member-*` / `project_client-*` cases in `tests/tenancy/test_isolation.py` incl. mixed-path deletes |
+| AC9 | `::test_archived_contact_name_still_shown` (people, detail and list), `::test_list_summary_includes_clients_and_team`, `::test_summary_reads_many_clients_in_chunks`; FE `ProjectPeopleCell.test.tsx`, "lists team names … Archived"; e2e list check |
+| AC10 | FE team picker test (sheet `w-full`, sticky Done, `min-h-11` rows, search, Done); e2e sheet width ≥ viewport at 375 px |
+| AC11 | FE "shows the empty states with prompts to add people (AC11)"; e2e |
 
 ---
 
