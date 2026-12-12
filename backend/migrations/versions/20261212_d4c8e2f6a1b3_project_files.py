@@ -4,7 +4,7 @@ Add-only. Holds every column S1-012 (folders, sharing) and S1-013 (media) need; 
 the folder_id foreign key.
 
 Revision ID: d4c8e2f6a1b3
-Revises: 195284c450dc
+Revises: bf61fe995742
 Create Date: 2026-12-12 21:05:00
 """
 
@@ -15,7 +15,7 @@ from alembic import op
 
 revision: str = "d4c8e2f6a1b3"
 # Revises S1-008's projects migration.
-down_revision: str | None = "195284c450dc"
+down_revision: str | None = "bf61fe995742"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
