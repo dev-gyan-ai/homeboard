@@ -1,0 +1,290 @@
+# S0-010: Tenant-isolation test harness and GitHub Actions CI
+
+| Field | Value |
+|---|---|
+| Status | approved |
+| Sprint / Phase | S0 / Phase 0 Foundation |
+| MVP module | Groundwork (trust: tenant isolation) |
+| Size | M |
+| Dependencies | S0-007, S0-005 |
+| Branch | `ticket/S0-010-tenant-isolation-harness-and-ci` |
+
+---
+
+## User story
+As a **builder**, I want **the platform to be provably unable to show my data to another company**, and as a **developer**, I want **a failing build whenever that guarantee breaks**, so that **trust is protected on every future pull request**.
+
+## Context
+Roadmap Phase 0 "Tenancy: tenant-isolation test harness", "CI/CD: GitHub Actions running compose-based checks", and exit criterion 4 (a tenant-isolation test fails the build). Mission principle 6 (trust is a feature) and the Phase 1 rule "tenant-isolation tests for every new table". CI runs the exact same compose commands as a developer box. Vercel is handled in S0-011.
+
+## Acceptance criteria
+- [ ] AC1: A reusable test harness creates two organizations (A and B) with users and sample data, and provides helpers to call any endpoint as A's user against B's records.
+- [ ] AC2: An automated check discovers every route in the app and every tenant-owned table, and fails if a route or a table has not been registered as either "tenant-scoped (with isolation test)" or "explicitly global (with a reason)". Adding a new tenant table without registering it fails the test suite.
+- [ ] AC3: Isolation tests exist and pass for all tenant-scoped endpoints that exist so far (organizations, memberships, permission rows, audit log reads, if exposed). For each: reading, listing, updating and deleting B's records as A's user returns 404 (or an empty list), never B's data.
+- [ ] AC4: Proof that the harness works: given a deliberately unscoped query added in a throwaway test fixture or a documented "break it" run, then the isolation suite fails. The proof is recorded in the build notes (or kept as a permanent test of the harness itself).
+- [ ] AC5: A GitHub Actions workflow runs on every pull request and push to `main`, using the same `make` / `docker compose` commands as local: lint and type-check (backend and frontend), backend tests including the isolation suite, frontend unit tests, and the API-client freshness check (S0-005).
+- [ ] AC6: A first Playwright end-to-end test runs in CI (profile `e2e`): sign up with email and password, create an organization, and see the dashboard with the organization name. It also runs locally with `make e2e`.
+- [ ] AC7: A pull request that makes any check fail shows a failing status, and `main` branch protection requires the checks (the settings are documented, since enabling them is a human action under S0-001).
+- [ ] AC8: CI caches Docker layers so a typical run finishes in under 15 minutes. Failed runs upload test logs and Playwright traces as artifacts.
+- [ ] AC9: CI never needs real third-party secrets (all services are containers). Secrets scanning (gitleaks) runs in CI as well.
+- [ ] AC10: Edge case: the isolation suite runs even when other test files fail (it is a separate, named job or step), so the failure reason is visible.
+
+## Out of scope
+- Deployment steps and migrations on Neon (S0-011).
+- Postgres row-level security (P1).
+- Dependabot, `pip-audit`, `npm audit` (can be a follow-up).
+- Nightly `pg_dump` backup action (a later ops ticket).
+- The Gantt library spike (not in Phase 0).
+
+---
+
+## Technical approach
+*(cto-architect)*
+
+**Data / migrations:** none. The harness's self-test creates a throwaway table inside the per-test rolled-back transaction (Postgres DDL is transactional), so nothing persists and no migration is added.
+
+**Backend (module, services, endpoints, permissions, jobs):** no application code and no endpoints. Everything lives under `backend/tests/tenancy/`. The harness is generic: only one adapter file knows S0-006/S0-007 names.
+
+*Layout*
+```
+backend/tests/tenancy/
+  __init__.py
+  harness.py        # pure checks + isolation assertions (no S0-007 imports)
+  adapters.py       # the ONLY file importing auth/orgs services (S0-006/S0-007)
+  registry.py       # the one list every later ticket appends to
+  conftest.py       # fixtures: tenant_world, isolation_app
+  test_registry_coverage.py   # AC2: tables + routes all registered
+  test_isolation.py           # AC3: parametrized over registry x op x layer
+  test_harness_selftest.py    # AC4: permanent proof that a leak is caught
+```
+
+*`registry.py`: the data types and the registry*
+```python
+Op = Literal["list", "get", "update", "delete"]
+
+@dataclass(frozen=True)
+class ServiceOps:                       # each takes (ctx, session, ...) and calls the real service function
+    list: Callable[[TenantContext, AsyncSession], Awaitable[Sequence[Any]]] | None = None
+    get: Callable[[TenantContext, AsyncSession, UUID], Awaitable[Any]] | None = None
+    update: Callable[[TenantContext, AsyncSession, UUID], Awaitable[Any]] | None = None
+    delete: Callable[[TenantContext, AsyncSession, UUID], Awaitable[Any]] | None = None
+
+@dataclass(frozen=True)
+class ApiOps:                           # "METHOD /path/{id}" templates exactly as in app.routes
+    list: str | None = None             # e.g. "GET /api/v1/memberships"
+    get: str | None = None              # e.g. "GET /api/v1/memberships/{id}"
+    update: tuple[str, Callable[[], dict[str, Any]]] | None = None   # (template, valid body factory)
+    delete: str | None = None
+
+@dataclass(frozen=True)
+class TenantResource:
+    name: str                           # test id, e.g. "membership"
+    table: str                          # SQL table name
+    create: Callable[["TenantWorld", "OrgHandle", AsyncSession], Awaitable[UUID]]  # makes one row owned by the org, returns its id
+    org_column: str = "organization_id" # "id" only for the tenant root table (organizations)
+    service: ServiceOps | None = None
+    api: ApiOps | None = None
+    no_access_path_reason: str | None = None   # required when service and api are both None
+
+TENANT_DEPENDENCIES: set[Callable[..., Any]] = {get_tenant_context}   # S0-007 may add its permission dependency if it isn't built on get_tenant_context
+TENANT_RESOURCES: list[TenantResource] = [...]
+GLOBAL_TABLES: dict[str, str] = {"alembic_version": "Alembic bookkeeping", ...}   # table -> reason
+GLOBAL_ROUTES: dict[str, str] = {"GET /api/health": "ops endpoint, no tenant data", ...}   # "METHOD path" -> reason
+```
+- S0-010 fills the registry for what exists after S0-006..S0-009. Indicative entries; the real names come from those tickets:
+  - **Global tables:** `users`, `auth_identities`, `refresh_tokens`, password/verification/magic-link token tables (person-level, not org-owned).
+  - **Tenant resources:** `organizations` (`org_column="id"`), memberships, role-permission rows, `audit_log`. If `audit_log` rows can have no org (for example a failed login), the table still needs the column. The registry entry then documents that only rows with an org are tenant data, and the check accepts a nullable `organization_id` **only** with a `nullable_reason`.
+  - **Global routes:** auth sign-up/sign-in/refresh/sign-out/reset/verify, OIDC start/callback, magic-link request/consume, `POST /api/v1/organizations` ("creates a new tenant; no foreign record") and `GET /api/v1/auth/me` ("returns only the caller's own memberships"). Dev-login only mounts in `local`, so it never appears in the test app.
+- Rule for every later ticket (put it in `.github/CONTRIBUTING.md`): a new table or route **must** be added here in the same PR, or `test_registry_coverage.py` fails.
+
+*`harness.py`: pure checks (unit-testable with fake inputs)*
+```python
+class IsolationViolation(AssertionError): ...
+
+def check_table_registry(metadata: MetaData, db_tables: set[str], resources: Sequence[TenantResource],
+                         global_tables: Mapping[str, str]) -> list[str]
+def check_route_registry(app: FastAPI, resources: Sequence[TenantResource], global_routes: Mapping[str, str],
+                         tenant_deps: set[Callable[..., Any]]) -> list[str]
+def route_uses_tenant_context(route: APIRoute, tenant_deps: set[Callable[..., Any]]) -> bool   # walks route.dependant.dependencies recursively
+```
+`check_table_registry` returns one human-readable message per violation:
+- a table in `metadata` **or** in the live DB (`information_schema.tables`, schema `public`) that is in neither `TENANT_RESOURCES` nor `GLOBAL_TABLES` (this catches migration-only tables);
+- a table that has an `organization_id` column but is registered as global;
+- a tenant table without its `org_column`;
+- a tenant `organization_id` that is nullable (unless `nullable_reason` is set), has no FK to `organizations.id`, or has **no index, PK or unique constraint whose first column is `organization_id`** (tech stack §5);
+- a registry entry naming a table that doesn't exist (stale);
+- a global entry with an empty reason.
+
+`check_route_registry` iterates every `APIRoute` × method in the app:
+- a route that is in neither a resource's `ApiOps` nor `GLOBAL_ROUTES` fails;
+- a route that is in both fails;
+- a route that uses a tenant dependency and is listed as global needs a non-empty reason (allowed, as for `POST /organizations`);
+- every `ApiOps`/`GLOBAL_ROUTES` key must match an existing route (stale entries fail);
+- `no_access_path_reason` is required when a resource has neither service nor api ops.
+
+*Isolation assertions (`harness.py`)*
+```python
+async def assert_service_isolation(resource: TenantResource, op: Op, world: TenantWorld, session: AsyncSession) -> None
+async def assert_api_isolation(resource: TenantResource, op: Op, world: TenantWorld, session: AsyncSession) -> None
+```
+For each op, run with A's context or client against B's record (`b_id = world.b.records[resource.name]`):
+
+| Op | Service layer (A's ctx) | API layer (A's client) |
+|---|---|---|
+| get | raises `NotFoundError` | 404, `error.code == "not_found"`, body doesn't contain `str(b_id)` |
+| list | no returned item has id `b_id` (item `.id` or `["id"]`) | 200, and the raw response text contains no B UUID (B's record id, B's org id, B's user id) |
+| update | raises `NotFoundError`; B's row is unchanged | 404; B's row is unchanged |
+| delete | raises `NotFoundError`; B's row still exists | 404; B's row still exists |
+
+- "Unchanged" means a snapshot of B's row (`SELECT * FROM <table> WHERE <pk> = :id` via raw SQL, independent of the module's code) taken before the call equals the one taken after.
+- **Positive control (prevents vacuous passes):** the same op with A's context/client on A's own record must succeed (get returns the item or 200; list contains it). If it fails, raise `IsolationViolation("positive control failed: op not exercised")`.
+- 403 is **not** accepted for a foreign record: S0-007 AC4 requires 404 for non-members.
+- Every failure raises `IsolationViolation` with the resource, op, layer and what leaked.
+
+*`adapters.py`: the only S0-006/S0-007 coupling (finalize when those tickets are designed)*
+```python
+async def make_user(session: AsyncSession, *, email: str, password: str) -> UUID
+async def make_org(session: AsyncSession, *, owner_user_id: UUID, name: str) -> UUID          # S0-007 create service (seeds the permission rows)
+async def tenant_context(session: AsyncSession, *, user_id: UUID, organization_id: UUID) -> TenantContext
+async def signed_in_client(app: FastAPI, *, email: str, password: str, organization_id: UUID) -> httpx.AsyncClient
+    # real sign-in through the API (cookies), CSRF header attached on unsafe methods, active org selected the S0-007 way
+```
+
+*Fixtures (`tenancy/conftest.py`; builds on the S0-004 conftest)*
+```python
+@dataclass
+class OrgHandle:
+    organization_id: UUID; owner_user_id: UUID; ctx: TenantContext; client: httpx.AsyncClient
+    records: dict[str, UUID]           # resource.name -> id of the sample row created for this org
+
+@dataclass
+class TenantWorld:
+    a: OrgHandle; b: OrgHandle
+```
+- `isolation_app`: `create_app(test_settings)` with the `get_db_session` override and **no** test-only routes, so the route scan sees exactly the shipped routes.
+- `tenant_world`: creates two users and two orgs ("Org A", "Org B") with unique emails per test, signs both in, then calls every `resource.create` for both orgs.
+- AC1 helper: `await world.call(world.a, "GET /api/v1/x/{id}", id=world.b.records["x"])` returns the response.
+- Sessions: the clients share the test's `db_session` through the override, so service commits stay inside the rolled-back outer transaction (the S0-004 pattern).
+
+*Tests*
+- `test_registry_coverage.py`:
+  - `test_every_table_registered`: `check_table_registry(Base.metadata after import app.models_registry, live DB tables, …) == []`; the assertion message lists the violations.
+  - `test_every_route_registered`: `check_route_registry(isolation_app, …) == []`.
+- `test_isolation.py`: `@pytest.mark.parametrize` over `(resource, op, layer)` generated from the registry; skipped combinations are those whose op is `None`. Ids look like `membership-get-api`.
+- `test_harness_selftest.py` (AC4, permanent):
+  - inside the test transaction, `CREATE TABLE _isolation_probe (id uuid primary key, organization_id uuid not null, name text not null)` plus an index on `organization_id`, with a model on a **separate `MetaData`** (never `Base`);
+  - two service variants: `scoped_get`/`scoped_list` (filter by `ctx.organization_id`) and `leaky_get`/`leaky_list` (no filter); a probe test app mounts `GET /probe/{id}` routes for each variant using `CurrentTenant`;
+  - asserts: scoped variants pass `assert_service_isolation`/`assert_api_isolation`; leaky variants raise `IsolationViolation` at both layers;
+  - pure-function cases: `check_table_registry` flags an unregistered table that has `organization_id`, a tenant entry lacking the column, and a missing `organization_id`-led index; `check_route_registry` flags an unregistered route and a stale registry entry.
+- Isolation tests live under `tests/tenancy/`, so CI runs them as their own job (AC10).
+
+*Makefile (replaces the S0-002 stubs and adds targets).* Each target takes an optional `ARGS` variable, with no quotes in recipes:
+
+| Target | Command |
+|---|---|
+| `test` | `docker compose run --rm api pytest $(ARGS)` (everything, unchanged) |
+| `test-core` | `docker compose run --rm api pytest --ignore=tests/tenancy $(ARGS)` |
+| `test-isolation` | `docker compose run --rm api pytest tests/tenancy $(ARGS)` |
+| `e2e` | `docker compose --profile e2e run --rm playwright $(ARGS)` |
+| `ci` | runs `lint`, `test`, `test-web`, `check-api` in order (local parity) |
+
+Add or update the README command rows for these targets (S0-002 AC10); `ci` lists the underlying commands in order.
+
+*Playwright (AC6).* backend-dev owns the compose and Dockerfile parts; frontend-dev owns the specs.
+```
+e2e/
+  Dockerfile          # FROM mcr.microsoft.com/playwright:v1.<pinned>-noble ; WORKDIR /e2e ; COPY package.json package-lock.json ./ ; RUN npm ci
+  package.json  package-lock.json   # "@playwright/test" pinned to the SAME version as the image tag; "typescript"
+  playwright.config.ts              # baseURL = process.env.E2E_BASE_URL ?? "http://web:5173"; projects: "desktop-chromium", "mobile-chromium" (375x812);
+                                    # retries: CI ? 1 : 0; trace: "retain-on-failure"; reporter: [["list"],["html",{open:"never"}]]; outputDir "test-results"
+  tsconfig.json
+  tests/signup-create-org.spec.ts
+```
+- Compose service `playwright`: `build: ./e2e`, `image: builders-playwright:local`, `profiles: ["e2e"]`, `ipc: host`, `init: true`, `user: "${HOST_UID:-1000}:${HOST_GID:-1000}"`, volumes `./e2e:/e2e` and `e2e-node-modules:/e2e/node_modules`, env `E2E_BASE_URL=http://web:5173` and `CI=${CI:-}`, `depends_on` `web`/`api`/`mailpit` healthy, `command: ["npx","playwright","test"]`.
+- Vite (frontend-dev): add `server.allowedHosts: ["localhost", "web"]` to `vite.config.ts`. Vite rejects unknown `Host` headers, and the browser in the playwright container reaches `web:5173`.
+- Spec: unique email `e2e+<Date.now()>@example.com` (not `.test`: email-validator rejects special-use domains, see S0-009); fill the sign-up form (name, email, 12+ character password) and submit; on "Create your company" enter `E2E Builders <ts>` and submit; expect the dashboard heading or shell to show the org name. Use role and label selectors only (`getByRole`, `getByLabel`); coordinate labels with the S0-006/S0-007 screens.
+- `e2e/` has no owner in CLAUDE.md's write table. This design assigns it to **frontend-dev**; the orchestrator should add it to the table.
+- Locally: `make up`, `make migrate`, `make e2e`. Reports go to `e2e/playwright-report/` and `e2e/test-results/` (both gitignored).
+
+*GitHub Actions (`.github/workflows/ci.yml`, AC5/AC7–AC10)*
+- **Triggers:** `pull_request` (to `main`), `push` (to `main`), `workflow_dispatch`.
+- **Settings:** `permissions: contents: read`; `concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: ${{ github.event_name == 'pull_request' }} }`; `runs-on: ubuntu-24.04`; `timeout-minutes: 20` per job.
+- Pin third-party actions to a full commit SHA with a version comment.
+- **No path filters**, so required checks never sit in "skipped".
+- **Composite action `.github/actions/setup-stack/action.yml`** (input `targets`, for example `api,web`):
+  1. `cp .env.example .env`;
+  2. `sudo chmod -R a+rwX "$GITHUB_WORKSPACE"`: containers run as uid 1000 and the runner is uid 1001. `X` only adds execute on directories and files that are already executable, so git sees no mode changes;
+  3. `mkdir -p backend/.ci-artifacts frontend/.ci-artifacts` (gitignored);
+  4. `docker/setup-buildx-action`;
+  5. `docker/bake-action` with `files: docker-compose.yml`, `targets: ${{ inputs.targets }}`, `load: true`, and per target `<t>.cache-from=type=gha,scope=<t>` / `<t>.cache-to=type=gha,scope=<t>,mode=max`.
+- This needs explicit image tags in compose: `builders-api:local` (also used by `cron` and `minio-init`, which share the `api` build), `builders-web:local`, `builders-playwright:local`, `builders-tools:local`. Compose then reuses the loaded images and does not rebuild. backend-dev adds the tags to `docker-compose.yml`.
+
+| Job (= check name) | Bake targets | Steps |
+|---|---|---|
+| `lint` | api, web | `make lint` (ruff, ruff format check, mypy, eslint, tsc, prettier); S0-011 adds `make check-reqs` |
+| `test-api` | api | `make test-core ARGS=--junitxml=.ci-artifacts/junit-core.xml` |
+| `tenant-isolation` | api | `make test-isolation ARGS=--junitxml=.ci-artifacts/junit-isolation.xml` |
+| `test-web` | web | `make test-web` |
+| `check-api` | api, web | `make check-api` (compose starts `api` through `depends_on`) |
+| `e2e` | api, web, playwright | `docker compose up -d --wait web api mailpit`, `make migrate`, `make e2e` |
+| `secrets-scan` | tools | `actions/checkout` with `fetch-depth: 0`, then `make secrets-scan` (full history) |
+
+- Every job ends with `if: failure()`: `docker compose logs --no-color > compose.log`, then `actions/upload-artifact` for `compose.log`, `backend/.ci-artifacts`, `frontend/.ci-artifacts`, `e2e/playwright-report` and `e2e/test-results`, with `retention-days: 7`.
+- Mypy and ruff caches: in CI set `MYPY_CACHE_DIR=/tmp/mypy` and `RUFF_CACHE_DIR=/tmp/ruff` (passed through `env_file`/`-e`), so nothing is written into the bind mount. backend-dev can instead keep the caches in the workspace after the chmod.
+- **No secrets** are used anywhere in `ci.yml` (AC9): all services are containers with the `.env.example` dummies.
+- Parallel jobs; target wall time under 10 minutes with a warm cache, and under 15 minutes cold (AC8). Record both in the build notes.
+- **Branch protection (AC7, human action under S0-001 AC11)**, documented in `.github/CONTRIBUTING.md`:
+  - require a PR, 1 approval, and an up-to-date branch;
+  - required checks: `lint`, `test-api`, `tenant-isolation`, `test-web`, `check-api`, `e2e`, `secrets-scan`; S0-011 adds the Vercel preview check;
+  - no force-push, no deletions.
+  - Job names must stay unique across all workflows (GitHub matches checks by name).
+
+**Frontend (routes, screens, components, API calls):** no new screens. frontend-dev adds `allowedHosts` and writes the Playwright spec and config. The spec uses the S0-006 sign-up and S0-007 create-organization screens.
+
+**Security and tenancy:**
+- The coverage test makes "forgot to scope a new table or route" a red build, not a review finding.
+- 404 (never 403) for foreign records is enforced by the harness.
+- The list check searches the raw response text for B's UUIDs, so it also catches leaks in nested fields.
+- CI has read-only `contents` permission, no secrets, and pinned actions; `pull_request` (not `pull_request_target`) means fork PRs never get secrets.
+
+**Tests to write (mapped to ACs):**
+
+| AC | Test / evidence |
+|---|---|
+| AC1 | `tenant_world` fixture plus `world.call(...)`, used by `test_isolation.py` |
+| AC2 | `test_registry_coverage.py::test_every_table_registered`, `::test_every_route_registered`; self-test cases for an unregistered table, missing column, missing index, unregistered route and stale entry |
+| AC3 | `test_isolation.py[<resource>-<op>-<layer>]` for organizations, memberships, permission rows and audit-log reads (if exposed), each with a positive control |
+| AC4 | `test_harness_selftest.py` (leaky probe caught at the service and API layers; scoped probe passes) |
+| AC5 | `ci.yml` run on the PR: all jobs green (link in build notes) |
+| AC6 | `e2e/tests/signup-create-org.spec.ts` green in CI and with `make e2e` locally (both recorded) |
+| AC7 | a throwaway PR with a deliberately failing assertion shows a red check (recorded, then closed); branch-protection settings in CONTRIBUTING |
+| AC8 | cold and warm run times recorded; a failed run's artifacts list recorded |
+| AC9 | `ci.yml` contains no `secrets.` references (reviewer check); `secrets-scan` job |
+| AC10 | `tenant-isolation` is its own job; in the AC7 throwaway PR, break a test in `tests/test_health.py` and show `tenant-isolation` still runs and passes |
+
+**Risks / open questions:**
+- **S0-006/S0-007 names aren't fixed yet.** Only `adapters.py` and the registry entries depend on them. If S0-007's permission dependency doesn't depend on `get_tenant_context`, add it to `TENANT_DEPENDENCIES`.
+- `audit_log` tenancy: if S0-006 writes org-less rows (for example failed logins), the column must be nullable with a documented `nullable_reason`. Audit reads must then filter `organization_id = ctx.organization_id` (which excludes NULL rows). Flag for the S0-006/S0-007 architect.
+- AC6 depends on the S0-006/S0-007 UIs. Build the CI skeleton and harness core first; the e2e job can start with a placeholder spec that only checks the app shell loads, and switches to the real spec once those screens land.
+- The chmod workaround is CI-specific. If it causes trouble, the fallback is to build the dev images with `--build-arg UID=1001` in CI only.
+- `docker/bake-action` with compose files ignores `profiles`, so list targets explicitly (done above).
+
+**Work split and order:**
+1. backend-dev: `harness.py`, `test_harness_selftest.py` and the `ci.yml` skeleton with `setup-stack`, plus compose image tags and Makefile targets. This can start before S0-007 lands.
+2. backend-dev (after S0-006/S0-007 merge): `adapters.py`, the registry entries, `test_isolation.py` and `test_registry_coverage.py` green.
+3. backend-dev: the `playwright` compose service and `e2e/Dockerfile`.
+4. frontend-dev: `e2e/` package, config and spec, and the Vite `allowedHosts` change.
+5. backend-dev: the AC7/AC10 throwaway-PR evidence, timings and CONTRIBUTING (branch-protection settings and the "register every table/route" rule).
+
+---
+
+## Build notes
+*(backend-dev / frontend-dev)*
+
+## Test evidence
+*(backend-dev / frontend-dev / orchestrator)*
+
+---
+
+## Review
+*(code-reviewer)*

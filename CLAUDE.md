@@ -23,8 +23,8 @@ The **main session is the orchestrator** (engineering manager). It calls the spe
 |---|---|---|
 | `product-manager` | Turns roadmap items into tickets with acceptance criteria | `docs/tickets/**`, roadmap status checkboxes |
 | `cto-architect` | Technical approach for each ticket, decision records, guards the tech stack | `docs/tickets/**` (Technical approach section), `docs/decisions/**`, `docs/architecture/**` |
-| `backend-dev` | FastAPI, SQLAlchemy, Alembic, backend unit and integration tests; also owns infrastructure until a DevOps agent exists | `backend/**`, `api/**`, `docker-compose*.yml`, `vercel.json`, `.github/**`, `Makefile`, `.env.example` |
-| `frontend-dev` | React/TypeScript SPA, frontend tests | `frontend/**` |
+| `backend-dev` | FastAPI, SQLAlchemy, Alembic, backend unit and integration tests; also owns infrastructure until a DevOps agent exists | `backend/**`, `api/**`, `docker-compose*.yml`, `vercel.json`, `.github/**`, `Makefile`, `.env.example`, `tools/**` |
+| `frontend-dev` | React/TypeScript SPA, frontend tests, Playwright end-to-end tests | `frontend/**`, `e2e/**` |
 | `code-reviewer` | Correctness, security, tenancy, money and constitution review; **never edits code** | `docs/reviews/**`, Review section of the ticket |
 
 **Pipeline per ticket:** PLAN (PM) → DESIGN (CTO) → *gate: human approves the ticket* → BUILD (backend, then frontend) → VERIFY (tests in Docker) → REVIEW → FIX loop (at most 2 rounds, then escalate to the human) → PR → *gate: human merges*.
@@ -42,6 +42,7 @@ frontend/   React + TypeScript + Vite SPA
 backend/    FastAPI app (app/core, app/modules/<domain>/{models,schemas,service,router}.py, migrations/, tests/)
 api/        Vercel entry point (index.py imports app.main:app)
 e2e/        Playwright tests
+tools/      Developer tooling only (hook runner image, git hook shims, deploy/smoke scripts)
 docs/       constitution/, tickets/, decisions/, reviews/, architecture/
 .claude/    agents/, commands/
 ```

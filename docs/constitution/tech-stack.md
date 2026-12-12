@@ -2,6 +2,7 @@
 
 *Part 2 of the project constitution: Mission · **Tech Stack** · Roadmap*
 *Adopted 2026-12-11 · Revised 2026-12-11 (hosting moved to Vercel; Google and Apple sign-in; container-only development)*
+*Revised 2026-12-11: DR-0001 (Chainguard MinIO image as the local S3 stand-in), DR-0002 (Vercel installs from an exported `api/requirements.txt`) and DR-0003 (auth libraries, in-house `uuid7()`) accepted*
 
 ---
 
@@ -99,7 +100,8 @@
 | Errors / APM | **Sentry** (backend and frontend) | |
 | Testing | **pytest**, **pytest-asyncio**, **httpx AsyncClient**, **factory-boy**; run inside the `api` container against a compose-managed test Postgres | |
 | Lint / format | **Ruff** (lint and format) + **mypy** | |
-| Dependencies | **uv** | Lockfile committed; Vercel installs from it |
+| Dependencies | **uv** | Lockfile committed; Vercel installs from `api/requirements.txt`, exported from the lockfile and drift-checked in CI (DR-0002) |
+| IDs | In-house `uuid7()` (`app/core/ids.py`) | Until Python 3.14's `uuid.uuid7()` (DR-0003) |
 
 **Serverless rules for backend code:**
 - Keep every request well under the function time limit. Anything slow (big PDFs, bulk email, imports) goes to a QStash job.
@@ -140,7 +142,7 @@ vercel.json              # build settings, rewrites (/api/* → api/index.py, SP
 | Concern | Approach |
 |---|---|
 | Builder team sign-up and login | **Continue with Google** (OpenID Connect), **Sign in with Apple** (OpenID Connect), or email + password (hashed with **Argon2id** via `argon2-cffi`). Social login is handled by `authlib` in our backend |
-| Social login rules | Accounts are keyed by the provider's stable user ID (`sub`), stored in an `auth_identities` table, so one user can link Google, Apple and a password. Only a **provider-verified email** is used to match an existing account; otherwise we ask the user to confirm. Apple's "Hide My Email" relay addresses are accepted as normal emails, and outgoing mail must be sent through a domain registered with Apple's private relay service. Apple sends the user's name only on the first sign-in, so we save it then |
+| Social login rules | Accounts are keyed by the provider's stable user ID (`sub`), stored in an `auth_identities` table, so one user can link Google, Apple and a password. Only a **provider-verified email** is used to match an existing account; otherwise we ask the user to confirm. Apple's "Hide My Email" relay addresses are accepted as normal emails, and outgoing mail must be sent through a domain registered with Apple's private relay service. Apple sends the user's name only on the first sign-in, so we save it then. authlib handles the OAuth client; PyJWT handles all JWT signing and verification (DR-0003) |
 | Social login setup | Google: an OAuth client in Google Cloud Console. Apple: an **Apple Developer Program** membership ($99/yr), a Services ID, and a private key used to sign the client secret (a JWT the backend regenerates before it expires). Apple requires pre-registered HTTPS redirect URLs on a real domain, with no `localhost`. Because Vercel preview URLs change with every deployment, Apple sign-in is tested on a **fixed staging domain** (e.g., `staging.ourapp.com`) |
 | Client and sub portal login | Magic links by default; clients may also use Google or Apple if their email matches the invitation |
 | Magic links | Single-use, signed, expiring tokens (stored as hashes); clients may optionally set a password |
@@ -191,7 +193,7 @@ vercel.json              # build settings, rewrites (/api/* → api/index.py, SP
 | `redis` + `redis-http` | Redis plus an Upstash-compatible REST proxy (e.g., `hiett/serverless-redis-http`) | Upstash Redis |
 | `qstash` | Upstash's local QStash development server, which calls back the `api` container | Upstash QStash |
 | `cron` | A tiny scheduler that calls `/api/cron/*` on the schedule in `vercel.json` | Vercel Cron Jobs |
-| `minio` | S3-compatible storage (files and photos) | Cloudflare R2 |
+| `minio` | S3-compatible storage (files and photos) (image: `cgr.dev/chainguard/minio`, since upstream MinIO CE is retired; SeaweedFS is the fallback, DR-0001) | Cloudflare R2 |
 | `mailpit` | Catches all outgoing email (magic links, invoices) with a web inbox at http://localhost:8025 | Resend |
 | `mock-oidc` | A fake Google/Apple sign-in provider, so social login works with no real accounts (see below) | Google, Apple |
 | `stripe-cli` | Optional profile; forwards Stripe test-mode webhooks | Stripe webhooks |
