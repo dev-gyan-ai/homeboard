@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d4c8e2f6a1b3"
-# S1-011 stub head; at merge this becomes S1-008's projects migration (see 195284c450dc).
+# Revises S1-008's projects migration.
 down_revision: str | None = "195284c450dc"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
