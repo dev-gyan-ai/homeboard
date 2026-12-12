@@ -116,6 +116,26 @@ def _failure_location(
     return _app_url(settings, _with_query("/sign-in", error=code, **extra))
 
 
+def _link_transaction_or_none(
+    settings: Settings, request: Request, provider: str | None
+) -> oidc.OidcTransaction | None:
+    """The transaction cookie, only if it is a valid `intent=link` one for this provider.
+
+    Used on the rate-limited path to pick where to send the browser: a local signature and
+    expiry check only, with no audit, no Redis and no network call. Its redirect was already
+    made safe when the flow started (and is signed), so nothing here trusts the request."""
+    raw = request.cookies.get(oidc.TX_COOKIE)
+    if provider is None or not raw or len(raw) > _MAX_PARAM:
+        return None
+    try:
+        tx = oidc.decode_transaction(settings, raw)
+    except oidc.OidcError:
+        return None
+    if tx.provider != provider or tx.intent != "link":
+        return None
+    return tx
+
+
 async def _optional_principal(
     request: Request, db: DbSession, settings: Settings
 ) -> Principal | None:
@@ -222,9 +242,12 @@ async def oidc_callback(
     hits = await rl.hit("oidc_callback_ip", ip or "unknown", OIDC_CALLBACK_WINDOW_S)
     if hits > OIDC_CALLBACK_MAX_PER_IP:
         _log.warning("oidc_callback_rate_limited", provider=known)
-        response = RedirectResponse(
-            _app_url(settings, _with_query("/sign-in", error=RATE_LIMITED)), status_code=303
-        )
+        limited_tx = _link_transaction_or_none(settings, request, known)
+        if limited_tx is not None:  # a signed-in user goes back to the page they linked from
+            target = _failure_location(settings, RATE_LIMITED, known, limited_tx)
+        else:
+            target = _app_url(settings, _with_query("/sign-in", error=RATE_LIMITED))
+        response = RedirectResponse(target, status_code=303)
         _clear_tx_cookie(response, settings)
         return response
 

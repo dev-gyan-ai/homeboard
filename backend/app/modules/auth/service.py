@@ -174,6 +174,27 @@ async def find_user_by_email(db: AsyncSession, *, email: str) -> UserOut | None:
     return _user_out(user, await db.get(PasswordCredential, user.id) is not None)
 
 
+async def _lock_user_row(db: AsyncSession, user_id: UUID) -> User | None:
+    """`SELECT … FOR UPDATE` on the user, refreshing any copy already in the identity map.
+
+    Every change to a user's sign-in methods (password reset, set/remove password, linking,
+    the pre-hijack takeover) and every session created from a credential checked earlier takes
+    this lock first, then re-reads what it depends on, so the two are serialized."""
+    stmt = (
+        select(User)
+        .where(User.id == user_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def _current_password_hash(db: AsyncSession, user_id: UUID) -> str | None:
+    """The committed hash as of now (a column select, never the identity map's copy)."""
+    stmt = select(PasswordCredential.password_hash).where(PasswordCredential.user_id == user_id)
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
 async def get_me(db: AsyncSession, *, user_id: UUID) -> MeResponse:
     user = await db.get(User, user_id)
     if user is None:
@@ -504,6 +525,19 @@ async def sign_in_with_password(
         await dummy_verify(settings, password)
     elif not await verify_password(settings, credential.password_hash, password):
         reason = "wrong_password"
+    else:
+        # The Argon2 check ran without any lock. Before a session is created, take the user's
+        # row lock and re-read the credential: a takeover of an unverified account (which
+        # removes the password and revokes every session) or a password reset may have
+        # committed in between, and a session created after it must not exist.
+        verified_hash = credential.password_hash
+        current_hash = (
+            await _current_password_hash(db, user.id)
+            if await _lock_user_row(db, user.id) is not None
+            else None
+        )
+        if current_hash is None or not hmac.compare_digest(current_hash, verified_hash):
+            reason = "credential_changed"
 
     if reason != "ok":
         await audit.record(
@@ -678,13 +712,16 @@ async def reset_password(
     user_agent: str | None,
 ) -> None:
     record = await consume_token(db, settings, token=token, purpose=TokenPurpose.PASSWORD_RESET)
-    user = await db.get(User, record.user_id) if record.user_id else None
+    new_hash = await hash_password(settings, new_password)  # slow: before taking the lock
+    # Under the user's row lock (see `_lock_user_row`): a password sign-in that verified the
+    # old password either commits its session before this (and `revoke_all_sessions` below
+    # ends it) or waits, re-reads the credential, and is refused.
+    user = await _lock_user_row(db, record.user_id) if record.user_id else None
     if user is None:
         raise TokenInvalidError
     if user.email != record.email:
         raise TokenInvalidError  # a link sent to an address the account no longer uses
-    new_hash = await hash_password(settings, new_password)
-    credential = await db.get(PasswordCredential, user.id)
+    credential = await db.get(PasswordCredential, user.id, populate_existing=True)
     if credential is None:
         db.add(PasswordCredential(user_id=user.id, password_hash=new_hash))
     else:

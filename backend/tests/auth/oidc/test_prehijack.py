@@ -9,7 +9,8 @@ password, and every session.
 
 import asyncio
 import uuid
-from collections.abc import AsyncIterator, Awaitable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -19,7 +20,7 @@ from sqlalchemy import delete, select, text
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import UnauthenticatedError
+from app.core.errors import InvalidCredentialsError, UnauthenticatedError
 from app.core.ratelimit import RateLimiter
 from app.modules.audit.models import AuditLog
 from app.modules.auth import identity_service
@@ -30,11 +31,13 @@ from app.modules.auth.models import (
     AuthMethod,
     AuthSession,
     PasswordCredential,
+    RevokedReason,
+    TokenPurpose,
     User,
 )
 from app.modules.auth.oidc import IdTokenClaims
 from tests.auth.oidc.fake_provider import FakeProvider, location_of, sign_in_flow, start
-from tests.factories import make_user, principal_of
+from tests.factories import DEFAULT_PASSWORD, make_user, principal_of
 from tests.helpers.auth import signed_in_client
 from tests.helpers.client import ApiClient
 
@@ -204,35 +207,75 @@ async def test_verified_account_is_not_reclaimed(
 
 
 async def _wait_until_blocked(
-    engine: AsyncEngine, task: "asyncio.Future[Any]", timeout_s: float = 10.0
+    engine: AsyncEngine, task: "asyncio.Future[Any]", blocker_pid: int, timeout_s: float = 10.0
 ) -> None:
+    """Wait until some backend is blocked by `blocker_pid` (the takeover's connection), and
+    only by it: a stray lock waiter elsewhere in the database can't satisfy this.
+
+    Postgres snapshots `pg_stat_activity` once per transaction, so each poll ends its own
+    transaction; otherwise a request that reaches the lock late (a password sign-in runs
+    Argon2 first) is never seen."""
     query = text(
         "SELECT count(*) FROM pg_stat_activity "
-        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        "WHERE datname = current_database() AND CAST(:pid AS integer) = ANY(pg_blocking_pids(pid))"
     )
     async with engine.connect() as conn:
         for _ in range(int(timeout_s / 0.02)):
             if task.done():  # finished without waiting: surface its result or exception
                 task.result()
                 break
-            if (await conn.execute(query)).scalar_one():
+            blocked = (await conn.execute(query, {"pid": blocker_pid})).scalar_one()
+            await conn.rollback()  # fresh activity snapshot next time
+            if blocked:
                 return
             await asyncio.sleep(0.02)
-    raise AssertionError("the squatter's request never waited for the user's row lock")
+        activity = (
+            await conn.execute(
+                text(
+                    "SELECT pid, state, wait_event_type, wait_event, pg_blocking_pids(pid), "
+                    "left(query, 120) FROM pg_stat_activity WHERE datname = current_database()"
+                )
+            )
+        ).all()
+    raise AssertionError(
+        f"the squatter's request never waited for the user's row lock (blocker {blocker_pid}, "
+        f"done={task.done()}): {activity}"
+    )
+
+
+async def _race_with_lock_holder[T](
+    engine: AsyncEngine,
+    user_id: UUID,
+    squatter_request: Awaitable[T],
+    holder_action: Callable[[AsyncSession], Awaitable[None]],
+) -> T:
+    """Hold the user's row lock, start the squatter's request, wait until it is blocked by this
+    connection, then run `holder_action` (which commits) in the lock-holding transaction."""
+    async with AsyncSession(engine, expire_on_commit=False) as holder:
+        await holder.execute(select(User).where(User.id == user_id).with_for_update())
+        pid = int((await holder.execute(text("SELECT pg_backend_pid()"))).scalar_one())
+        task: asyncio.Task[T] = asyncio.ensure_future(squatter_request)
+        try:
+            await _wait_until_blocked(engine, task, pid)
+            await holder_action(holder)
+        except BaseException:
+            task.cancel()
+            raise
+        finally:
+            await holder.rollback()  # no-op after a commit; releases the lock on failure
+    return await asyncio.wait_for(task, timeout=10)
 
 
 async def _race_with_takeover[T](
     engine: AsyncEngine, user_id: UUID, squatter_request: Awaitable[T]
 ) -> T:
-    async with AsyncSession(engine, expire_on_commit=False) as takeover:
-        await takeover.execute(select(User).where(User.id == user_id).with_for_update())
-        task: asyncio.Task[T] = asyncio.ensure_future(squatter_request)
-        await _wait_until_blocked(engine, task)
+    async def takeover(db: AsyncSession) -> None:
         await identity_service.reclaim_unverified_account(
-            takeover, user_id=user_id, provider="google", ip=None, user_agent=None
+            db, user_id=user_id, provider="google", ip=None, user_agent=None
         )
-        await takeover.commit()
-    return await asyncio.wait_for(task, timeout=10)
+        await db.commit()
+
+    return await _race_with_lock_holder(engine, user_id, squatter_request, takeover)
 
 
 @pytest.fixture
@@ -363,3 +406,129 @@ async def test_password_change_waiting_on_the_takeover_is_refused(
     assert await _race_with_takeover(test_engine, user.id, squatter_sets_password()) == "refused"
     async with AsyncSession(test_engine) as db:
         assert await db.get(PasswordCredential, user.id) is None
+
+
+# --- Password sign-in in flight (review round 2 B1) ------------------------------------------
+
+
+def _limiter(settings: Settings) -> RateLimiter:
+    return RateLimiter(
+        settings.upstash_redis_rest_url,
+        settings.upstash_redis_rest_token,
+        settings.rate_limit_prefix,
+        settings.app_env,
+    )
+
+
+def _password_sign_in(
+    engine: AsyncEngine, settings: Settings, limiter: RateLimiter, email: str, ip: str
+) -> Awaitable[str]:
+    async def attempt() -> str:
+        async with AsyncSession(engine, expire_on_commit=False) as db:
+            try:
+                await auth_service.sign_in_with_password(
+                    db,
+                    limiter,
+                    settings,
+                    email=email,
+                    password=DEFAULT_PASSWORD,
+                    ip=ip,
+                    user_agent=None,
+                )
+            except InvalidCredentialsError:
+                return "refused"
+            return "signed in"
+
+    return attempt()
+
+
+async def _failed_reasons(engine: AsyncEngine, user_id: UUID) -> list[str]:
+    async with AsyncSession(engine) as db:
+        rows = await _audit(db, user_id, "auth.sign_in.failed")
+        return [str((row.metadata_ or {}).get("reason")) for row in rows]
+
+
+async def test_password_sign_in_waiting_on_the_takeover_gets_no_session(
+    test_engine: AsyncEngine,
+    test_settings: Settings,
+    settings: Settings,
+    committed_squatter: dict[str, Any],
+) -> None:
+    """The squatter's correct password was verified before the takeover committed; the session
+    must still not be created after it (the takeover removed that password)."""
+    user = committed_squatter["user"]
+    attempt = _password_sign_in(
+        test_engine, test_settings, _limiter(settings), user.email, "10.9.9.1"
+    )
+
+    assert await _race_with_takeover(test_engine, user.id, attempt) == "refused"
+    assert await _committed_live_methods(test_engine, user.id) == []
+    assert await _failed_reasons(test_engine, user.id) == ["credential_changed"]
+    async with AsyncSession(test_engine) as db:
+        assert await db.get(PasswordCredential, user.id) is None
+
+
+async def test_old_password_sign_in_waiting_on_a_reset_gets_no_session(
+    test_engine: AsyncEngine,
+    test_settings: Settings,
+    settings: Settings,
+    committed_squatter: dict[str, Any],
+) -> None:
+    """The same gap in `reset_password`: a sign-in with the old password, verified before the
+    reset committed, must not outlive the reset's `revoke_all_sessions`."""
+    user = committed_squatter["user"]
+    async with AsyncSession(test_engine) as db:
+        reset_token = await auth_service.issue_token(
+            db,
+            test_settings,
+            purpose=TokenPurpose.PASSWORD_RESET,
+            email=user.email,
+            user_id=user.id,
+            ttl=timedelta(minutes=30),
+        )
+        await db.commit()
+
+    async def reset(db: AsyncSession) -> None:  # commits
+        await auth_service.reset_password(
+            db,
+            test_settings,
+            token=reset_token,
+            new_password="owner-new-password-1",
+            ip=None,
+            user_agent=None,
+        )
+
+    attempt = _password_sign_in(
+        test_engine, test_settings, _limiter(settings), user.email, "10.9.9.2"
+    )
+    assert await _race_with_lock_holder(test_engine, user.id, attempt, reset) == "refused"
+    assert await _committed_live_methods(test_engine, user.id) == []
+    assert await _failed_reasons(test_engine, user.id) == ["credential_changed"]
+    async with AsyncSession(test_engine) as db:
+        reasons = (
+            await db.execute(
+                select(AuthSession.revoked_reason).where(AuthSession.user_id == user.id)
+            )
+        ).scalars()
+        assert set(reasons) == {RevokedReason.PASSWORD_RESET.value}
+
+
+async def test_password_sign_in_that_wins_the_lock_is_revoked_by_the_takeover(
+    test_engine: AsyncEngine,
+    test_settings: Settings,
+    settings: Settings,
+    committed_squatter: dict[str, Any],
+) -> None:
+    """The other order: the sign-in commits first, then the takeover revokes its session."""
+    user = committed_squatter["user"]
+    attempt = _password_sign_in(
+        test_engine, test_settings, _limiter(settings), user.email, "10.9.9.3"
+    )
+    assert await attempt == "signed in"
+    async with AsyncSession(test_engine) as db:
+        await db.execute(select(User).where(User.id == user.id).with_for_update())
+        await identity_service.reclaim_unverified_account(
+            db, user_id=user.id, provider="google", ip=None, user_agent=None
+        )
+        await db.commit()
+    assert await _committed_live_methods(test_engine, user.id) == []

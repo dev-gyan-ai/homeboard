@@ -3,6 +3,7 @@ per-IP cap that also caps audit rows (A2)."""
 
 import json
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -18,6 +19,8 @@ from app.modules.audit.models import AuditLog
 from app.modules.auth import identity_router, oidc
 from tests.auth.helpers import cookies_of
 from tests.auth.oidc.fake_provider import FakeProvider, callback, location_of, start
+from tests.factories import make_user
+from tests.helpers.auth import signed_in_client
 from tests.helpers.client import ApiClient, ip
 
 # --- A1: Sentry events from the callback never carry `code` or `state` ---------------------
@@ -147,3 +150,50 @@ async def test_callback_is_rate_limited_per_ip_and_stops_auditing(
     started = await start(client)
     params = provider.authorize(started.headers["location"], email="cap@example.com")
     assert location_of(await callback(client, params)) == ("/dashboard", {})
+
+
+async def test_rate_limited_link_callback_returns_to_the_link_page(
+    app: FastAPI,
+    client: ApiClient,
+    provider: FakeProvider,
+    db_session: AsyncSession,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review round 2 A1: a signed-in user is bounced off /sign-in, so a link flow that hits the
+    cap goes back to the page it started from, with the message code and provider."""
+    monkeypatch.setattr(identity_router, "OIDC_CALLBACK_MAX_PER_IP", 0)
+    user = await make_user(db_session, settings, email="rl-link@example.com", verified=True)
+    async with await signed_in_client(app, db_session, user.id) as browser:
+        browser.headers.update(ip("198.51.100.20"))
+        started = await start(browser, intent="link", redirect="/settings/account")
+        params = provider.authorize(started.headers["location"], sub="rl-link-sub")
+        limited = await callback(browser, params)
+        assert limited.status_code == 303
+        assert location_of(limited) == (
+            "/settings/account",
+            {"error": "rate_limited", "provider": "google"},
+        )
+        assert cookies_of(limited)["oidc_tx"]["oidc_tx"]["max-age"] == "0"
+    assert provider.token_requests == []  # nothing exchanged, nothing linked
+
+    # a sign-in flow, and a link cookie signed with another key, still go to /sign-in
+    client.headers.update(ip("198.51.100.21"))
+    started = await start(client)
+    params = provider.authorize(started.headers["location"], email="rl-in@example.com")
+    assert location_of(await callback(client, params)) == ("/sign-in", {"error": "rate_limited"})
+    forged_tx = oidc.OidcTransaction(
+        provider="google",
+        state="s",
+        nonce="n",
+        code_verifier=None,
+        redirect="/settings/account",
+        intent="link",
+        link_user_id=user.id,
+        link_session_id=None,
+    )
+    wrong_key = settings.model_copy(update={"secret_key": "not-the-server-key-" + "x" * 32})
+    raw = oidc.encode_transaction(wrong_key, forged_tx, datetime.now(UTC))
+    client.put_cookie("oidc_tx", raw, path=oidc.TX_COOKIE_PATH)
+    forged = await client.get("/api/v1/auth/oidc/google/callback?code=x&state=y")
+    assert location_of(forged) == ("/sign-in", {"error": "rate_limited"})
