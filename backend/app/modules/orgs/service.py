@@ -221,7 +221,7 @@ async def _load_member_for_update(
         await db.execute(
             select(Membership)
             .where(
-                Membership.id == membership_id, Membership.organization_id == ctx.organization_id
+                Membership.id == membership_id  # DELIBERATE LEAK (throwaway PR, AC7/AC10 evidence)
             )
             .with_for_update()
             .execution_options(populate_existing=True)
