@@ -1,0 +1,6 @@
+#!/bin/sh
+command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || { echo "Docker is required for git hooks: start Docker Desktop" >&2; exit 1; }
+# Host shim: runs the pre-commit framework inside the tools container.
+# git commit -a / git commit <path> use a temporary index; pass it as a repo-relative path
+[ -n "$GIT_INDEX_FILE" ] && GIT_INDEX_FILE=".git/$(basename "$GIT_INDEX_FILE")" && export GIT_INDEX_FILE
+exec docker compose run --rm -T -e GIT_INDEX_FILE tools pre-commit run --hook-stage pre-commit

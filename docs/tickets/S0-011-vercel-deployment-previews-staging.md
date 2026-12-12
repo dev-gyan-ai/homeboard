@@ -215,7 +215,7 @@ It prints PASS/FAIL per check and exits non-zero on any failure. `--skip-headers
   - the automation secret, kept in GitHub secrets for the smoke job;
   - `apple-callback-staging`, used only in Apple's staging Return URL (AC8a);
   - `qstash-jobs`, used only for job callbacks on preview and staging.
-  
+
   No domain is added to Deployment Protection Exceptions.
 - Disable the Vercel Toolbar on previews (human setting), or the strict CSP blocks it.
 - The production DB URL exists only in the GitHub `production` environment (restricted to `main`, optional required reviewer) and in Vercel Production.

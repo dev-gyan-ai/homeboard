@@ -1,0 +1,90 @@
+# Builders Management
+
+Self-serve construction management platform for small builders and remodelers.
+
+## What you need
+
+- **Docker** (Docker Desktop with the WSL2 backend on Windows, or Docker Engine) and **git**. Nothing else: no host Python, Node or Postgres.
+- GNU `make` is optional. On Windows you can skip it (or `winget install ezwinports.make`); every target has a plain command in the [Commands](#commands) table.
+
+## First run
+
+| Step | With make | Plain commands |
+|---|---|---|
+| 1. Create your env file | `cp .env.example .env` | `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`) |
+| 2. Enable git hooks | `make hooks` | `git config core.hooksPath tools/git-hooks` then `docker compose build tools` |
+| 3. Start the stack (from S0-003) | `make up` | `docker compose up -d` |
+| 4. Apply migrations (from S0-004) | `make migrate` | `docker compose run --rm api alembic upgrade head` |
+| 5. Open the app (from S0-005) | | http://localhost:5173 |
+
+Until S0-003 to S0-005 land, only steps 1 and 2 work.
+
+## Repository layout
+
+```
+frontend/   React + TypeScript + Vite SPA
+backend/    FastAPI app
+api/        Vercel entry point
+docs/       constitution, tickets, decisions, reviews, architecture
+tools/      developer tooling only (hook runner image, git hook shims, hook scripts)
+```
+
+## Commands
+
+One row per Makefile target, in the same order as `make help`. The plain command is the recipe verbatim: multi-step targets list each command in order, so run them one by one and stop at the first failure. The commands run unchanged in bash, zsh and PowerShell. Git Bash on Windows needs a tweak for the `docker run -v ... -w ...` rows, see the note under the table. A PR that adds or changes a Makefile target updates its row here.
+
+| make target | what it does | plain command(s) | available from |
+|---|---|---|---|
+| `make help` | list targets | this table | S0-002 |
+| `make hooks` | enable git hooks, build the hook runner image | `git config core.hooksPath tools/git-hooks`<br>`docker compose build tools` | S0-002 |
+| `make hooks-run` | run all hooks on the whole repo | `docker compose run --rm tools pre-commit run --all-files` | S0-002 |
+| `make hooks-selftest` | prove the hook and tooling setup | `docker compose run --rm tools sh tools/hooks/selftest.sh` | S0-002 |
+| `make secrets-scan` | scan the full git history for secrets | `docker compose run --rm tools gitleaks git --redact --config .gitleaks.toml` | S0-002 |
+| `make build` | build all images | `docker compose build` | S0-003 |
+| `make up` | start the stack | `docker compose up -d` | S0-003 |
+| `make down` | stop the stack | `docker compose down` | S0-003 |
+| `make reset` | stop the stack and delete its data | `docker compose down -v --remove-orphans` | S0-003 |
+| `make logs` | follow the logs | `docker compose logs -f --tail=200` | S0-003 |
+| `make smoke` | stack smoke check | `docker compose run --rm --no-deps api python -m devtools.smoke` | S0-003 |
+| `make lock-api` | refresh `backend/uv.lock` | `docker run --rm -v "${PWD}/backend:/srv/backend" -w /srv/backend ghcr.io/astral-sh/uv:0.13.14-python3.12-bookworm-slim uv lock` | S0-003 |
+| `make lock-web` | refresh `frontend/package-lock.json` | `docker run --rm -v "${PWD}/frontend:/srv/frontend" -w /srv/frontend node:22.24.0-bookworm-slim npm install --package-lock-only` | S0-003 |
+| `make migrate` | apply database migrations | `docker compose run --rm api alembic upgrade head` | S0-004 |
+| `make migration` | create a migration (`m=<message>`) | `docker compose run --rm api alembic revision --autogenerate -m "<message>"` | S0-004 |
+| `make test` | backend tests (append extra pytest arguments if needed) | `docker compose run --rm api pytest` | S0-004 |
+| `make lint` | lint backend and frontend | the `lint-api` commands, then the `lint-web` commands | S0-004 / S0-005 |
+| `make lint-api` | Ruff and mypy | `docker compose run --rm api ruff check .`<br>`docker compose run --rm api ruff format --check .`<br>`docker compose run --rm api mypy app` | S0-004 |
+| `make lint-web` | ESLint, typecheck, Prettier check | `docker compose run --rm web npm run lint`<br>`docker compose run --rm web npm run typecheck`<br>`docker compose run --rm web npm run format:check` | S0-005 |
+| `make fmt` | format backend and frontend | `docker compose run --rm api ruff format .`<br>`docker compose run --rm api ruff check --fix .`<br>`docker compose run --rm web npm run format` | S0-004 / S0-005 |
+| `make test-web` | frontend unit tests | `docker compose run --rm web npm test` | S0-005 |
+| `make gen-api` | regenerate the TypeScript API client | `docker compose run --rm web npm run gen:api` | S0-005 |
+| `make check-api` | check the API client is current | `docker compose run --rm web npm run check:api` | S0-005 |
+| `make seed` | load demo data | `docker compose run --rm api python -m app.seed` | S0-009 |
+| `make e2e` | Playwright end-to-end tests (append extra Playwright arguments if needed) | `docker compose --profile e2e run --rm playwright` | S0-010 |
+
+**Git Bash on Windows:** MSYS rewrites container paths such as `-w /srv/backend`. For the `lock-api` and `lock-web` rows, prefix the command with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)` instead of `${PWD}`, or run them in PowerShell, where they work unchanged.
+
+Targets marked with a later ticket print "not available yet" and exit non-zero under `make` until that ticket lands.
+
+## Git hooks (no host Python or Node)
+
+Git runs two tiny shell shims from `tools/git-hooks/` (enabled by `make hooks`). They run the [pre-commit](https://pre-commit.com) framework **inside the `tools` container** (Python, uv, Node and gitleaks live in `tools/Dockerfile`), so nothing is installed on your machine. Git for Windows runs the shims with its bundled `sh`; GUI git clients need `docker` on their PATH.
+
+Docker must be running for commits to succeed. If it is not, the hook prints a clear message and the commit is rejected (use `git commit --no-verify` only in an emergency).
+
+On every commit the hooks run:
+
+- file hygiene (whitespace, line endings, YAML/TOML/JSON syntax, merge markers, large files);
+- gitleaks, which rejects commits containing secrets;
+- Ruff (lint and format) and mypy for `backend/` and `api/`, and ESLint and Prettier for `frontend/`, using each project's own lockfile. They skip until those projects exist;
+- the commit message must be a [Conventional Commit](https://www.conventionalcommits.org) (`feat: add x`, `fix: ...`, `docs: ...`; types: feat fix docs style refactor perf test build ci chore revert).
+
+The first commit downloads the hook environments (about 1 to 3 minutes, then cached in a Docker volume). Each later commit pays a container start of a few seconds.
+
+## Documentation
+
+- [Constitution: mission](docs/constitution/mission.md)
+- [Constitution: tech stack](docs/constitution/tech-stack.md)
+- [Constitution: roadmap](docs/constitution/roadmap.md)
+- [CLAUDE.md](CLAUDE.md): rules for every Claude session and agent
+- [Decision records](docs/decisions/)
+- [Tickets](docs/tickets/)

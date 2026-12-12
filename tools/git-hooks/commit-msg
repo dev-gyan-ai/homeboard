@@ -1,0 +1,4 @@
+#!/bin/sh
+command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || { echo "Docker is required for git hooks: start Docker Desktop" >&2; exit 1; }
+# Host shim: validates the commit message (Conventional Commits) in the tools container.
+exec docker compose run --rm -T tools pre-commit run --hook-stage commit-msg --commit-msg-filename "$1"
