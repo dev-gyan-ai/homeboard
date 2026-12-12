@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-progress |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM (contacts); feeds M3, M14 |
 | Size | M |
@@ -170,8 +170,24 @@ async def system_get_or_create_by_email(db, *, organization_id: UUID, email: str
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (backend-dev, 2026-12-12)**
+
+Files: `backend/app/modules/contacts/{models,schemas,service,router}.py`; migration `backend/migrations/versions/20261213_c0a7a1c70001_contacts.py` (down_revision `60fe6178a92d`, add-only, `alembic check` clean, downgrade verified); tenancy section `backend/tests/tenancy/sections/contacts.py`; tests in `backend/tests/contacts/`. No shared files touched.
+
+Interface implemented exactly as in the Technical approach (names, signatures, return types). Notes:
+- `PossibleDuplicateError(ConflictError)` (code `possible_duplicate`, `.duplicates`) and `ContactArchivedError(BusinessRuleError)` (code `contact_archived`, 422) live in `service.py`.
+- `get_or_create_by_email` / `system_get_or_create_by_email` take a transaction-scoped advisory lock on (organization, email), so concurrent calls create one contact (tested with real concurrent sessions). They validate input with the `ContactCreate` rules and raise 422 `BusinessRuleError` on bad email, blank or overlong name, or bad phone, so a caller (S1-006) should validate first for friendly errors. An existing contact is never modified.
+- Deviation (small): the digits-only phone search form is only added when the query looks like a phone number (digits and phone punctuation only), so "john2" does not match everything containing a 2.
+- Deviation (small): the name-or-company error on create is a field validator on `name` (declared after `company`), giving `details[].field = "body.name"`. On PATCH the merged-result check raises 422 `validation_error` with field `body.name`.
+- `ContactUpdate.type` rejects explicit null (422).
+- Router uses `response_model=ContactOut` on POST because it can also return the 409 `JSONResponse`; the 409 is documented as `ContactDuplicateConflict` in OpenAPI.
+
+**API contract for frontend-dev:** operationIds `contacts_list_contacts` (GET /api/v1/contacts?q&type&cursor&limit, `ContactPage{items,next_cursor}`), `contacts_create_contact` (POST, 201 `ContactOut`, 409 `ContactDuplicateConflict{error{code:"possible_duplicate"},duplicates[ContactSummary]}`, 422), `contacts_get_contact`, `contacts_update_contact` (PATCH, only sent fields change, null clears), `contacts_archive_contact` (DELETE, 204). 403 for Field/Client/Sub, 404 for foreign or unknown ids (PATCH/DELETE of an archived contact is 404; GET still works with `archived: true`). Validation errors: `details[].field` is `body.<field>`; name-or-company error is on `body.name`.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+**Backend (Docker, worktree S1-002):** `ruff check` and `ruff format --check` clean; `mypy app` clean (88 files); `mypy --explicit-package-bases -p tests.tenancy` clean; `pytest` 923 passed (new: `tests/contacts/` plus the `contact` tenancy resource, its 2 service actions and the POST scoped-route proof); `alembic downgrade 60fe6178a92d` then `upgrade head` then `alembic check` clean (no drift). Includes a real-concurrency test (6 parallel sessions create one contact).
 
 ---
 
