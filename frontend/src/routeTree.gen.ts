@@ -26,6 +26,7 @@ import { Route as AuthMagicRouteImport } from './routes/auth.magic'
 import { Route as PortalIndexRouteImport } from './routes/portal/index'
 import { Route as SubIndexRouteImport } from './routes/sub/index'
 import { Route as AccountOnboardingCompanyRouteImport } from './routes/_account/onboarding/company'
+import { Route as BuilderSettingsAccountRouteImport } from './routes/_builder/settings/account'
 
 const AccountRoute = AccountRouteImport.update({
   id: '/_account',
@@ -111,6 +112,11 @@ const AccountOnboardingCompanyRoute =
     path: '/onboarding/company',
     getParentRoute: () => AccountRoute,
   } as any)
+const BuilderSettingsAccountRoute = BuilderSettingsAccountRouteImport.update({
+  id: '/settings/account',
+  path: '/settings/account',
+  getParentRoute: () => BuilderRoute,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof BuilderIndexRoute
@@ -127,6 +133,7 @@ export interface FileRoutesByFullPath {
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/settings/account': typeof BuilderSettingsAccountRoute
 }
 export interface FileRoutesByTo {
   '/': typeof BuilderIndexRoute
@@ -141,6 +148,7 @@ export interface FileRoutesByTo {
   '/portal': typeof PortalIndexRoute
   '/sub': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/settings/account': typeof BuilderSettingsAccountRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -161,6 +169,7 @@ export interface FileRoutesById {
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/_account/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/_builder/settings/account': typeof BuilderSettingsAccountRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -179,6 +188,7 @@ export interface FileRouteTypes {
     | '/portal/'
     | '/sub/'
     | '/onboarding/company'
+    | '/settings/account'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -193,6 +203,7 @@ export interface FileRouteTypes {
     | '/portal'
     | '/sub'
     | '/onboarding/company'
+    | '/settings/account'
   id:
     | '__root__'
     | '/_account'
@@ -212,6 +223,7 @@ export interface FileRouteTypes {
     | '/portal/'
     | '/sub/'
     | '/_account/onboarding/company'
+    | '/_builder/settings/account'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -344,6 +356,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountOnboardingCompanyRouteImport
       parentRoute: typeof AccountRoute
     }
+    '/_builder/settings/account': {
+      id: '/_builder/settings/account'
+      path: '/settings/account'
+      fullPath: '/settings/account'
+      preLoaderRoute: typeof BuilderSettingsAccountRouteImport
+      parentRoute: typeof BuilderRoute
+    }
   }
 }
 
@@ -382,10 +401,12 @@ const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 
 interface BuilderRouteChildren {
   BuilderIndexRoute: typeof BuilderIndexRoute
+  BuilderSettingsAccountRoute: typeof BuilderSettingsAccountRoute
 }
 
 const BuilderRouteChildren: BuilderRouteChildren = {
   BuilderIndexRoute: BuilderIndexRoute,
+  BuilderSettingsAccountRoute: BuilderSettingsAccountRoute,
 }
 
 const BuilderRouteWithChildren =

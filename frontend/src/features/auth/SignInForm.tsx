@@ -9,6 +9,7 @@ import { AuthCard } from "./AuthCard";
 import { useSignIn } from "./hooks";
 import { signInSchema, type SignInValues } from "./schemas";
 import { applyServerErrors, formErrorMessage } from "./serverErrors";
+import { SocialButtons } from "./SocialButtons";
 import { TextField } from "./TextField";
 
 export function SignInForm({
@@ -50,6 +51,7 @@ export function SignInForm({
           <AlertDescription>{notice}</AlertDescription>
         </Alert>
       ) : null}
+      <SocialButtons redirect={redirect} />
       <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
         {formError ? (
           <Alert variant="destructive">
