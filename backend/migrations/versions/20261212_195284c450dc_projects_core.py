@@ -1,7 +1,7 @@
 """projects core: projects, project_team_members, project_number_sequences (S1-008).
 
 Revision ID: 195284c450dc
-Revises: 60fe6178a92d
+Revises: c0a7a1c70001
 Create Date: 2026-12-12 20:40:53.159747
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "195284c450dc"
-down_revision: str | None = "60fe6178a92d"
+down_revision: str | None = "c0a7a1c70001"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

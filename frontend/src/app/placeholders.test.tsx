@@ -21,13 +21,14 @@ beforeEach(() => {
 // setup.ts fails any test that logs console.error or console.warn, so each render below also
 // proves "no console errors".
 describe("placeholder screens (S1-001 AC2)", () => {
-  it.each([
-    ["/leads", "Leads"],
-  ])("%s shows its heading and the coming-soon empty state", async (path, heading) => {
-    renderRoute(path, signedInAs("owner"));
-    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
-    expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
-  });
+  it.each([["/leads", "Leads"]])(
+    "%s shows its heading and the coming-soon empty state",
+    async (path, heading) => {
+      renderRoute(path, signedInAs("owner"));
+      expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+      expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
+    },
+  );
 
   it.each([
     ["field", "/leads"],
