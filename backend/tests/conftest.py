@@ -34,6 +34,9 @@ os.environ.update(
         "MAGIC_LINK_TTL_MINUTES": "30",
     }
 )
+# S1-011: presigned URLs are signed for the host the client uses; tests PUT/GET them from inside
+# the api container, so sign against the internal MinIO address.
+os.environ["S3_PUBLIC_ENDPOINT_URL"] = os.environ.get("S3_ENDPOINT_URL", "http://minio:9000")
 os.environ.setdefault("UPSTASH_REDIS_REST_URL", "http://redis-http:80")
 os.environ.setdefault("UPSTASH_REDIS_REST_TOKEN", "local-redis-token")
 

@@ -93,6 +93,18 @@ class Settings(BaseSettings):
     # local/test only: how the backend reaches the mock OIDC server (back-channel host rewrite)
     mock_oidc_internal_url: str | None = Field(default=None, validate_default=True)
 
+    # --- Object storage (S1-011): S3 API, MinIO locally and Cloudflare R2 when deployed ---
+    # The internal endpoint serves head/get/put/delete; the public one is used ONLY to presign,
+    # so the signature matches the host the browser talks to.
+    s3_endpoint_url: str
+    s3_public_endpoint_url: str
+    s3_region: str = "auto"
+    s3_bucket: str = Field(min_length=3)
+    s3_access_key_id: str = Field(min_length=1, repr=False)
+    s3_secret_access_key: str = Field(min_length=1, repr=False)
+    file_upload_url_ttl_seconds: int = Field(default=900, ge=60, le=3600)
+    file_link_ttl_seconds: int = Field(default=300, ge=30, le=900)
+
     @field_validator("secret_key")
     @classmethod
     def _no_public_secret_in_deployments(cls, value: str, info: ValidationInfo) -> str:
@@ -163,6 +175,13 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_to_none(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("s3_endpoint_url", "s3_public_endpoint_url")
+    @classmethod
+    def _check_s3_endpoint(cls, value: str) -> str:
+        if not value.startswith(("https://", "http://")):
+            raise ValueError("must be an http(s) URL")
+        return value.rstrip("/")
 
     @field_validator("dev_login", mode="before")
     @classmethod

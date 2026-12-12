@@ -34,7 +34,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-stack
         with:
-          targets: api,web
+          targets: api,web,minio
       - name: Lint and type-check (backend and frontend)
         run: make lint
       - name: Collect compose logs
@@ -63,7 +63,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-stack
         with:
-          targets: api
+          targets: api,minio
           cache-export: api
       - name: Backend tests (without the isolation suite)
         run: make test-core ARGS=--junitxml=.ci-artifacts/junit-core.xml
@@ -93,7 +93,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-stack
         with:
-          targets: api
+          targets: api,minio
       - name: Tenant-isolation suite
         run: make test-isolation ARGS=--junitxml=.ci-artifacts/junit-isolation.xml
       - name: Collect compose logs
@@ -122,7 +122,7 @@ jobs:
       # web depends on api in compose, so both images are needed.
       - uses: ./.github/actions/setup-stack
         with:
-          targets: api,web
+          targets: api,web,minio
           cache-export: web
       - name: Frontend unit tests
         run: make test-web
@@ -151,7 +151,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-stack
         with:
-          targets: api,web
+          targets: api,web,minio
       # compose starts api through depends_on; the script retries until the schema is served.
       - name: Generated API client is current
         run: make check-api
@@ -177,7 +177,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-stack
         with:
-          targets: api,web,playwright
+          targets: api,web,playwright,minio
           cache-export: playwright
       - name: Type-check the Playwright tests
         run: make lint-e2e

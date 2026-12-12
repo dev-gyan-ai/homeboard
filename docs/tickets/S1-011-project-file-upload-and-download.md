@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-progress |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M9 Files and photos |
 | Size | L |
@@ -238,8 +238,54 @@ Query keys: files list `["org", orgId, "projects", projectId, "files", search]`;
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (backend-dev, 2026-12-12).** Built as designed on S1-001's head; not committed (worktree `C:\Code\hb-wt\S1-011`).
+
+- **Storage adapter** `app/core/storage.py` (new): `PresignedUpload`, `ObjectInfo`, `presign_put`, `presign_get`, `head_object`, `download_to_temp`, `put_object`, `delete_object`, plus `content_disposition`, `INLINE_SAFE_TYPES`, `StorageUnavailableError` (503 `storage_unavailable`) and `ObjectTooLargeError`. Two `lru_cache`d boto3 clients (internal for network calls, public only for presigning), each from its own `boto3.session.Session` under a lock (the default session isn't thread-safe and calls run in `asyncio.to_thread`). Config as designed (s3v4, path style, checksums `when_required`) plus short timeouts and 3 standard retries. Botocore errors become a 503 in the envelope; the log line carries only the operation and error code.
+- **Settings** (`core/config.py`): `s3_endpoint_url`, `s3_public_endpoint_url` (both required, http(s), trailing `/` stripped), `s3_region` (default `auto`), `s3_bucket`, `s3_access_key_id`, `s3_secret_access_key` (required, `repr=False`), `file_upload_url_ttl_seconds` (900, bounded 60..3600), `file_link_ttl_seconds` (300, bounded 30..900, so links can't be configured to last hours). `.env.example` documents the two TTLs.
+- **boto3** moved from the dev group to runtime dependencies (`>=1.36`, for the checksum settings); `uv.lock` refreshed with `uv lock` in the tools container (locked version unchanged, 1.44.23).
+- **Allowlist** `files/types.py`: the design's extensions, a canonical type and kind per extension, and the declared types accepted per extension (`image/*` for images; the Office families; `application/vnd.ms-excel` also for `.csv`, which is what Windows reports; the common DWG and ZIP variants). Empty and `application/octet-stream` are always accepted; `image/svg+xml`, `text/html` and `application/xhtml+xml` never are. `clean_name` does NFC, drops control (`Cc`), surrogate (`Cs`) and bidi-control characters, replaces `/` and `\` with `_`, trims.
+- **Model and migration** `project_files` exactly as designed (all S1-012/S1-013 columns, the four indexes; the trigram index is declared with `postgresql_ops` so `alembic check` compares it cleanly). Extra CHECK `ready_uploaded_at` (`status = 'pending' OR uploaded_at IS NOT NULL`). Migration `20261212_d4c8e2f6a1b3_project_files.py`; `alembic check` reports no drift.
+- **Service** (`files/service.py`): every function from the design with its signature; each calls `ctx.require(FILES_MANAGE)` and checks the project through `projects.service.require_visible_project` (for a file: load by `id` + `organization_id`, then the project check; a project that is invisible, archived or foreign makes the **file** "File not found."). `complete_upload` locks the row (`FOR UPDATE`), so concurrent completes mark it ready and run the media hook once. Wrong-size objects are deleted and the row soft-removed (422 `upload_size_mismatch`); a missing object is 409 `upload_incomplete`; completing a ready file returns it; someone else's pending upload is 404. `list_files` follows the design's folder/q rules, escapes `%`, `_` and `\` in the search, and pages on `(uploaded_at, id)` with the cursor used only as a sort bound. `get_files` returns visible files in the given order (deduplicated; unknown/foreign/pending/invisible ids are left out; more than 500 ids is a 422). Uploader names come from `orgs.service.get_display_names` ("Former teammate" when none). `download_name` appends `.ext` unless the name already ends with it (case-insensitive).
+- **Hooks (stubs, as designed):** `service_folders.resolve_target_folder`, `sharing.Audience` / `visible_to_audience` / `is_visible`, `service_media.after_upload_committed` / `media_for`.
+- **Router**: the seven endpoints of the design (operation ids `files_create_uploads`, `files_complete_upload`, `files_list_files`, `files_get_file`, `files_get_download_link`, `files_rename_file`, `files_remove_file`), all `require_permission(FILES_MANAGE)`; 409 and 503 are documented in OpenAPI.
+- **Compose / CI**: `api` now depends on `minio` (healthy) and `minio-init` (completed), so every `docker compose run api ...` (tests, lint, migrations) has the bucket. MinIO CORS allows `http://localhost:${WEB_PORT}`, `http://web:5173` and `http://web-e2e:5173`. The MinIO image's busybox now comes from `public.ecr.aws/docker/library` (Docker Hub rate limits, as in #12). Every CI job that runs the `api` service now also builds `minio` (bake target), because compose starts it as a dependency. `tests/conftest.py` sets `S3_PUBLIC_ENDPOINT_URL` to the internal MinIO address so tests can PUT/GET the presigned URLs from inside the container.
+- **Tenancy registry**: `tests/tenancy/sections/files_core.py`: resource `project_file` (service get/update/delete and actions download link, complete, `get_files`; API list via `RecordRef(project_id)`, get, update, delete, actions `GET …/download-link` and `POST …/complete`), and the `ScopedRoute` for the uploads POST with its proof.
+
+**Deviations**
+1. **S1-008 stub (temporary).** S1-008 isn't in this branch, so these files carry a minimal stand-in, each marked `# S1-008 provides this; replaced at merge`: `app/modules/projects/models.py` (`Project`, `ProjectTeamMember`, only the columns used, S1-008 names/types), `app/modules/projects/schemas.py` (`ProjectRef`), `app/modules/projects/service.py` (`require_visible_project`, `visible_projects_clause`, S1-008's visibility rule), migration `20261212_b7e3f1a2c9d4_s1011_stub_projects.py` (revises `60fe6178a92d`) and registry section `tests/tenancy/sections/projects_stub_s1011.py`. At merge: drop all five, take S1-008's versions, and point `d4c8e2f6a1b3`'s `down_revision` at S1-008's projects migration (it currently revises the stub). `tests/files/helpers.py::make_project` writes `Project`/`ProjectTeamMember` rows with S1-008's column names (organization_id, number, name, created_by_user_id, deleted_at; team rows organization_id, project_id, user_id), so it keeps working on S1-008's models.
+2. **The upload length is signed too.** `presign_put` takes an extra keyword `content_length`; the service passes the declared size, so storage refuses a body of any other size (checked against MinIO: SignedHeaders `content-length;content-type;host`). The browser sets Content-Length itself, so the returned `headers` stay `{"Content-Type": …}`. The size check on complete remains as designed.
+3. **100 MB and 20-file limits are checked in the service**, not in the schema, so the 422 can name the file ("site-photos.zip is larger than 100 MB.") as AC3 asks. The schema keeps `size_bytes` a strict integer 1..2^53 and caps `files` at 200 entries (request size only).
+4. **Shared files touched (minimal):** `app/core/config.py` (settings), `tests/conftest.py` (one env line), `docker-compose.yml`, `.github/workflows/ci.yml`, `.env.example`, `pyproject.toml`/`uv.lock`. `app/core/storage.py` is new.
+
+**Follow-ups / for the human**
+- Deployed environments need all `S3_*` variables (R2) before this merges: the settings are required, so a preview without them won't start. Plus the R2 CORS rule from the design.
+- Abandoned `pending` rows/objects: cleanup cron proposed for Sprint 2 (design risk). Within the 15-minute window the uploader can PUT again to the same key, but only a body of the signed length and type.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+**Backend (backend-dev, 2026-12-12), all in Docker from the worktree (compose project `hb-s1011`, real MinIO):**
+- `ruff check .`: all checks passed. `ruff format --check .`: 198 files already formatted.
+- `mypy app`: no issues in 93 source files. `mypy --explicit-package-bases -p tests.tenancy`: no issues in 14 source files.
+- `pytest` (full): **1011 passed, 0 skipped** (before: 853 passed, 1 skipped; the skipped empty action parametrization now runs with this ticket's actions).
+- Tenancy: 12 `project_file-*` cases pass (get/update/delete service and API, list API, 3 service actions, 2 API actions); coverage tests pass with `project_files`, the new routes and the uploads `ScopedRoute`.
+- Race: `test_concurrent_completes_mark_ready_once` repeated 10 times: 10 passed.
+- Alembic: single head `d4c8e2f6a1b3`; on the dev DB `upgrade head`, `downgrade -1` twice (to `60fe6178a92d`), `upgrade head`, then `alembic check`: "No new upgrade operations detected". `test_migrations.py` (base to head round trip) passes.
+
+| AC | Tests (`backend/tests/files/` unless noted) |
+|---|---|
+| AC1 | `test_upload_flow.py::test_intent_put_complete_lists`, `::test_upload_ticket_shape` |
+| AC2 | `::test_pending_not_listed_or_gettable`, `::test_complete_without_object_409`, `::test_failed_file_does_not_affect_others`, `::test_retry_is_a_new_intent`, `::test_complete_is_idempotent`, `::test_concurrent_completes_mark_ready_once`, `::test_storage_outage_on_complete_is_503` |
+| AC3 | `test_upload_validation.py` (21 files, 100 MB + 1 and exactly 100 MB, 11 disallowed types incl. exe/svg/js/html, names without a type, declared `application/x-msdownload` for `.pdf`, HEIC with empty/None declared type, 13 allowed type cases, mixed batch creates nothing, bad sizes incl. strings/floats/bools/`1e400`/non-ASCII digits, malformed bodies, names that clean to nothing, lone surrogate 422) and `::test_size_mismatch_on_complete_deletes_object`; `test_upload_flow.py::test_presigned_put_is_bound_to_size_type_and_key` |
+| AC4 | `test_list_files.py` (newest first with row facts, pending/removed hidden, search incl. literal `%`/`_`, kind filter, cursor pages with equal timestamps, bad params 422, 255-char and unicode names, unknown project 404) |
+| AC5 | `test_download.py::test_link_short_lived_and_disposition` (`X-Amz-Expires` <= 300, `filename*`, fetched bytes and headers), `::test_inline_only_for_pdf_and_safe_images`, `::test_html_never_inline`, `::test_download_name_gets_the_extension`, `::test_never_a_permanent_public_address`, `::test_content_disposition_is_header_safe`; `tests/core/test_storage_adapter.py`, `tests/core/test_storage_settings.py::test_link_lifetimes_are_bounded` |
+| AC6 | `test_rename_remove.py::test_rename_keeps_object`, `::test_rename_rejects_bad_names`, `::test_remove_soft_deletes_object_kept` |
+| AC7 | `test_upload_flow.py::test_same_name_both_kept` |
+| AC8 | `test_files_access.py` (Owner, PM, Office use every route; Field only on team projects, 404 elsewhere; Client and Sub 403 on all 7 routes; services check the permission; new file flags false even if the body tries; archived project hidden; anonymous 401; CSRF required) |
+| AC9 | registry `tests/tenancy/sections/files_core.py` (12 isolation cases); `test_files_isolation.py::test_upload_intent_foreign_project_404` (ScopedRoute proof), `::test_download_link_never_issued_cross_org`, `::test_storage_key_has_org_and_project`, `::test_cross_org_ids_are_404_everywhere`; `test_upload_validation.py::test_names_are_cleaned_and_never_reach_the_key` |
+| AC10 | `test_files_interface.py::test_get_file`, `::test_get_files_keeps_order_and_skips_invisible`, `::test_get_download_link` |
+| AC11, AC12 | frontend (not in this backend pass) |
+| AC13 | `test_files_interface.py::test_storage_usage_excludes_removed_and_pending` |
 
 ---
 

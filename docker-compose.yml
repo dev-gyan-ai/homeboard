@@ -59,6 +59,11 @@ services:
         condition: service_healthy
       mailpit:
         condition: service_healthy
+      # S1-011: file uploads and the tests use real object storage (bucket created by minio-init)
+      minio:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health', timeout=3)"]
       interval: 10s
@@ -158,7 +163,7 @@ services:
     build:
       dockerfile_inline: |
         FROM cgr.dev/chainguard/minio:latest
-        COPY --from=busybox:1.37-musl /bin/busybox /busybox
+        COPY --from=public.ecr.aws/docker/library/busybox:1.37-musl /bin/busybox /busybox
     image: builders-minio:local
     command: ["server", "/data", "--console-address", ":9001"]
     ports:
@@ -167,7 +172,8 @@ services:
     environment:
       MINIO_ROOT_USER: ${S3_ACCESS_KEY_ID:-builders}
       MINIO_ROOT_PASSWORD: ${S3_SECRET_ACCESS_KEY:-builders-local-secret}
-      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:${WEB_PORT:-5173}
+      # S1-011: the browser PUTs/GETs presigned URLs directly (dev server and the e2e browser)
+      MINIO_API_CORS_ALLOW_ORIGIN: http://localhost:${WEB_PORT:-5173},http://web:5173,http://web-e2e:5173
     volumes:
       - "minio-data:/data"
     healthcheck:
