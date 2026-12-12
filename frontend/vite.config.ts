@@ -34,7 +34,10 @@ export default defineConfig(({ mode }) => ({
         // socket and resolves "api" with getaddrinfo on libuv's 4-thread pool, which the
         // polling file watcher (WATCH_POLLING, Windows bind mounts) keeps busy: each /api call
         // then waited about 300 ms and parallel calls queued behind each other.
-        agent: new Agent({ keepAlive: true }),
+        // `timeout` drops idle sockets after 4 s, before uvicorn closes them at its 5 s
+        // keep-alive limit: reusing a socket the server is closing fails with ECONNRESET,
+        // which Vite would return as a 500 (S1-011 review A8).
+        agent: new Agent({ keepAlive: true, timeout: 4_000 }),
       },
     },
     watch: {

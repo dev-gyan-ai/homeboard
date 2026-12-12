@@ -36,3 +36,46 @@ def test_link_lifetimes_are_bounded(monkeypatch: pytest.MonkeyPatch, name: str, 
     monkeypatch.setenv(name, value)
     with pytest.raises(SettingsError, match=name):
         load_settings()
+
+
+@pytest.mark.parametrize("env", ["preview", "staging", "production"])
+@pytest.mark.parametrize("name", ["S3_ENDPOINT_URL", "S3_PUBLIC_ENDPOINT_URL"])
+def test_plain_http_endpoint_refused_when_deployed(
+    monkeypatch: pytest.MonkeyPatch, env: str, name: str
+) -> None:
+    """Presigned URLs carry their signature: never plain HTTP outside local and test (A2)."""
+    monkeypatch.setenv("APP_ENV", env)
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com")
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com")
+    monkeypatch.setenv(name, "http://acct.r2.cloudflarestorage.com")
+    with pytest.raises(SettingsError) as raised:
+        load_settings()
+    message = str(raised.value)
+    assert f"{name} (Value error, must be an https:// URL outside local and test)" in message
+    other = ({"S3_ENDPOINT_URL", "S3_PUBLIC_ENDPOINT_URL"} - {name}).pop()
+    assert f"{other} (" not in message  # the https:// one passes
+
+
+@pytest.mark.parametrize("env", ["preview", "production"])
+def test_https_endpoints_accepted_when_deployed(monkeypatch: pytest.MonkeyPatch, env: str) -> None:
+    monkeypatch.setenv("APP_ENV", env)
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com/")
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com")
+    message = ""
+    try:
+        load_settings()
+    except SettingsError as exc:  # other deployment-only settings may be missing in the test env
+        message = str(exc)
+    assert "S3_ENDPOINT_URL" not in message
+    assert "S3_PUBLIC_ENDPOINT_URL" not in message
+
+
+def test_plain_http_endpoint_allowed_locally(monkeypatch: pytest.MonkeyPatch) -> None:
+    """MinIO in Docker has no TLS."""
+    for env in ("local", "test"):
+        monkeypatch.setenv("APP_ENV", env)
+        monkeypatch.setenv("S3_ENDPOINT_URL", "http://minio:9000")
+        monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", "http://localhost:9000/")
+        settings = load_settings()
+        assert settings.s3_endpoint_url == "http://minio:9000"
+        assert settings.s3_public_endpoint_url == "http://localhost:9000"

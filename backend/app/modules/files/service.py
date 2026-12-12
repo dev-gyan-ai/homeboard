@@ -17,6 +17,7 @@ Every lookup is scoped to `ctx.organization_id` and to a project the caller can 
 (`projects.service.require_visible_project`); anything else is "not found".
 """
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -364,17 +365,37 @@ def _escape_like(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
+# The exact shapes `encode_cursor` writes for this list: `uploaded_at.isoformat()` of the UTC
+# value asyncpg returns (`+00:00`, microseconds only when non-zero) and `str(UUID)`.
+_CURSOR_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{6})?\+00:00", re.ASCII)
+_CURSOR_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.ASCII)
+
+
 def _decode_list_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
+    """The `(uploaded_at, id)` sort bounds of a list cursor, or `InvalidCursorError` (422).
+
+    Only the exact formats the server writes are accepted (a UTC `+00:00` timestamp and a
+    canonical lower-case UUID). Anything else, including other offsets, `Z`, ISO week dates,
+    `{uuid}` or `urn:uuid:` forms, is rejected. Parsing and the conversion to UTC both happen
+    inside the `try`, so an extreme value can't overflow later while asyncpg binds it (a 500;
+    S1-011 review B1, the same rule as `projects.service._cursor_datetime`, which is private to
+    that module)."""
     values = decode_cursor(cursor, arity=2)
     if values is None:
         return None
-    try:
-        uploaded_at = datetime.fromisoformat(str(values[0]))
-        last_id = UUID(str(values[1]))
-    except (TypeError, ValueError):
-        raise InvalidCursorError from None
-    if uploaded_at.tzinfo is None:
+    raw_time, raw_id = values
+    if not isinstance(raw_time, str) or not isinstance(raw_id, str):
         raise InvalidCursorError
+    if not _CURSOR_TIME.fullmatch(raw_time) or not _CURSOR_ID.fullmatch(raw_id):
+        raise InvalidCursorError
+    try:
+        parsed = datetime.fromisoformat(raw_time)
+        if parsed.utcoffset() is None:
+            raise InvalidCursorError
+        uploaded_at = parsed.astimezone(UTC)
+        last_id = UUID(raw_id)
+    except (ValueError, OverflowError):
+        raise InvalidCursorError from None
     return uploaded_at, last_id
 
 

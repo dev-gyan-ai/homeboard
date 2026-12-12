@@ -178,9 +178,13 @@ class Settings(BaseSettings):
 
     @field_validator("s3_endpoint_url", "s3_public_endpoint_url")
     @classmethod
-    def _check_s3_endpoint(cls, value: str) -> str:
+    def _check_s3_endpoint(cls, value: str, info: ValidationInfo) -> str:
         if not value.startswith(("https://", "http://")):
             raise ValueError("must be an http(s) URL")
+        # Presigned URLs carry their signature in the query string: outside local and test they
+        # must never travel in clear text (S1-011 review A2).
+        if not value.startswith("https://") and info.data.get("app_env") not in ("local", "test"):
+            raise ValueError("must be an https:// URL outside local and test")
         return value.rstrip("/")
 
     @field_validator("dev_login", mode="before")

@@ -213,7 +213,20 @@ async def test_malformed_bodies_are_422(org_a: FilesOrg, body: dict[str, Any]) -
     assert response.json()["error"]["code"] == "validation_error"
 
 
-@pytest.mark.parametrize("name", ["   ", "\x00\x01\x02", "\u202e\u202d", "\x7f"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "   ",
+        "\x00\x01\x02",
+        "\u202e\u202d",
+        "\x7f",
+        # A5: zero-width characters and the BOM must not make a name that looks empty
+        "\u200b",
+        "\ufeff\u2060",
+        " \u200c \u200d ",
+        "\u200b\u200c\u200d\u2060\ufeff",
+    ],
+)
 async def test_names_that_clean_to_nothing_are_422(org_a: FilesOrg, name: str) -> None:
     (detail,) = _details(await _post(org_a, intent(name, 10)))
     assert detail == {
@@ -298,3 +311,29 @@ async def test_lone_surrogate_name_is_422_not_500(org_a: FilesOrg) -> None:
     )
     assert response.status_code == 422
     assert response.json()["error"]["details"][0]["field"] == "body.files.0.name"
+
+
+async def test_zero_width_characters_are_dropped(org_a: FilesOrg) -> None:
+    """A5: zero-width space, word joiner and BOM are dropped everywhere; joiners are dropped at
+    the ends but kept between characters (Persian and emoji names); a name that is only a
+    zero-width character plus an extension has no name left before the dot."""
+    files = [
+        intent("﻿Plan​ v2⁠.pdf", 10),
+        intent("‍می‌خواهم.pdf‌", 10),
+        intent("\U0001f468‍\U0001f469.jpg", 10),
+    ]
+    response = await org_a.client.post(
+        _uploads_url(org_a),
+        content=json.dumps({"files": files}, ensure_ascii=True).encode("ascii"),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 201, response.text
+    assert [t["name"] for t in response.json()["uploads"]] == [
+        "Plan v2.pdf",
+        "می‌خواهم.pdf",
+        "\U0001f468‍\U0001f469.jpg",
+    ]
+
+    (detail,) = _details(await _post(org_a, intent("​.pdf", 10)))
+    assert detail["field"] == "body.files.0.name"
+    assert detail["code"] == "file_type_not_allowed"

@@ -129,14 +129,33 @@ _BIDI_CONTROLS = frozenset(
 )
 
 
+# Zero-width characters that would let a name look empty or hide padding (S1-011 review A5):
+# zero-width space, zero-width no-break space / BOM and word joiner are never meaningful in a
+# file name, so they are always dropped.
+_ZERO_WIDTH_DROPPED = frozenset("​⁠﻿")
+# Zero-width non-joiner and joiner shape Persian, Indic and emoji text, so they are kept between
+# other characters, but dropped at either end, where they only pad the name.
+_JOINERS = "‌‍"
+
+
+def _trim(text: str) -> str:
+    """Strip whitespace and joiners from both ends until neither is left there."""
+    while True:
+        trimmed = text.strip().strip(_JOINERS)
+        if trimmed == text:
+            return text
+        text = trimmed
+
+
 def clean_name(raw: str) -> str:
-    """NFC-normalize, drop control, surrogate and bidi-control characters, replace `/` and `\\`
-    with `_`, trim. The result may be empty (the caller rejects it) or longer than allowed."""
+    """NFC-normalize, drop control, surrogate, bidi-control and zero-width characters, replace
+    `/` and `\\` with `_`, trim (whitespace and joiners). The result may be empty (the caller
+    rejects it) or longer than allowed."""
     text = unicodedata.normalize("NFC", raw)
     kept = []
     for ch in text:
         category = unicodedata.category(ch)
-        if category in ("Cc", "Cs") or ch in _BIDI_CONTROLS:
+        if category in ("Cc", "Cs") or ch in _BIDI_CONTROLS or ch in _ZERO_WIDTH_DROPPED:
             continue
         kept.append("_" if ch in "/\\" else ch)
-    return "".join(kept).strip()
+    return _trim("".join(kept))

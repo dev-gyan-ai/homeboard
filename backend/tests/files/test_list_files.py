@@ -1,6 +1,7 @@
 """S1-011 AC4: the project file list (newest first, search, kind filter, cursor pages, unusual
 names) through the real route."""
 
+import base64
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -142,3 +143,79 @@ async def test_unknown_project_is_404(org_a: FilesOrg) -> None:
     response = await org_a.client.get("/api/v1/projects/00000000-0000-7000-8000-000000000000/files")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
+
+
+def _cursor(raw: str) -> str:
+    """A hand-made cursor: base64url of the raw JSON text, unpadded (as the server writes)."""
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+_ID = '"01890000-0000-7000-8000-000000000000"'
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # B1: valid ISO values that overflow when converted to UTC (were a 500)
+        f'["0001-01-01T00:00:00+14:00",{_ID}]',
+        f'["9999-12-31T23:59:59-14:00",{_ID}]',
+        # only the exact shape the server writes: UTC "+00:00", canonical lower-case UUID
+        f'["2026-12-01T12:00:00+05:30",{_ID}]',
+        f'["2026-12-01T12:00:00+23:59",{_ID}]',
+        f'["2026-12-01T12:00:00Z",{_ID}]',
+        f'["2026-12-01T12:00:00",{_ID}]',
+        f'["2026-12-01",{_ID}]',
+        f'["2026-W01-1T00:00:00+00:00",{_ID}]',
+        f'["2026-12-01T12:00:00.5+00:00",{_ID}]',
+        f'["0000-01-01T00:00:00+00:00",{_ID}]',
+        f'["2026-02-30T00:00:00+00:00",{_ID}]',
+        f'["٢٠٢٦-12-01T12:00:00+00:00",{_ID}]',  # non-ASCII digits
+        '["2026-12-01T12:00:00+00:00","{01890000-0000-7000-8000-000000000000}"]',
+        '["2026-12-01T12:00:00+00:00","urn:uuid:01890000-0000-7000-8000-000000000000"]',
+        '["2026-12-01T12:00:00+00:00","01890000-0000-7000-8000-00000000000A"]',
+        '["2026-12-01T12:00:00+00:00","018900000000700080000000000000000"]',
+        # wrong types, NaN, huge numbers, wrong arity
+        f"[12345,{_ID}]",
+        f"[null,{_ID}]",
+        f"[true,{_ID}]",
+        f"[NaN,{_ID}]",
+        f"[1e999,{_ID}]",
+        f"[{'9' * 300},{_ID}]",
+        '["2026-12-01T12:00:00+00:00",5]',
+        '["2026-12-01T12:00:00+00:00",null]',
+        '["2026-12-01T12:00:00+00:00",["x"]]',
+        f'[{{"a":1}},{_ID}]',
+        f'["2026-12-01T12:00:00+00:00",{_ID},1]',
+        '"2026-12-01T12:00:00+00:00"',
+        "",
+    ],
+)
+async def test_unusual_cursors_are_422_invalid_cursor(
+    org_a: FilesOrg, db_session: AsyncSession, raw: str
+) -> None:
+    """AC4 / review B1: any cursor the server didn't write is a 422 `invalid_cursor`, never a
+    500, through the real route."""
+    await _seed(db_session, org_a, "a.pdf")
+    response = await org_a.client.get(_url(org_a), params={"cursor": _cursor(raw)})
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == "invalid_cursor"
+
+
+@pytest.mark.parametrize(
+    "time",
+    ["0001-01-01T00:00:00+00:00", "9999-12-31T23:59:59.999999+00:00", "2026-12-01T12:00:30+00:00"],
+)
+async def test_extreme_server_shaped_cursors_are_200(
+    org_a: FilesOrg, db_session: AsyncSession, time: str
+) -> None:
+    """The limits of the accepted format bind fine: before year 1 nothing, before 9999 all."""
+    await _seed(db_session, org_a, "a.pdf", "b.pdf")
+    raw = f'["{time}","ffffffff-ffff-7fff-bfff-ffffffffffff"]'
+    response = await org_a.client.get(_url(org_a), params={"cursor": _cursor(raw)})
+    assert response.status_code == 200, response.text
+    expected = {
+        "0001-01-01T00:00:00+00:00": [],
+        "9999-12-31T23:59:59.999999+00:00": ["b.pdf", "a.pdf"],
+        "2026-12-01T12:00:30+00:00": ["a.pdf"],
+    }[time]
+    assert [item["name"] for item in response.json()["items"]] == expected

@@ -69,3 +69,21 @@ async def test_remove_soft_deletes_object_kept(org_a: FilesOrg, db_session: Asyn
     ):
         assert again.status_code == 404
     assert await service.get_storage_usage_bytes(db_session, org_a.ctx) == 0
+
+
+@pytest.mark.parametrize("name", ["​", "﻿", " ⁠‍ "])
+async def test_rename_to_zero_width_only_is_422(org_a: FilesOrg, name: str) -> None:
+    """A5: a rename can't leave a name that looks empty."""
+    out = await upload_file(org_a.client, org_a.project_id, "plans.pdf", PDF_BYTES)
+    response = await org_a.client.patch(f"/api/v1/files/{out['id']}", json={"name": name})
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["details"][0]["code"] == "name_invalid"
+    listed = await org_a.client.get(f"/api/v1/projects/{org_a.project_id}/files")
+    assert [item["name"] for item in listed.json()["items"]] == ["plans.pdf"]
+
+
+async def test_rename_drops_zero_width_characters(org_a: FilesOrg) -> None:
+    out = await upload_file(org_a.client, org_a.project_id, "plans.pdf", PDF_BYTES)
+    response = await org_a.client.patch(f"/api/v1/files/{out['id']}", json={"name": "​Kitchen﻿ v2​"})
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "Kitchen v2"
