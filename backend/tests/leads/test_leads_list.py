@@ -66,7 +66,7 @@ async def _book(db: AsyncSession, settings: Settings) -> Book:
                 address="22 Elm Ave",
             ),
             "Bob Jones",
-            "bob@builder.test",
+            "bob@buildco.example.com",
             LeadStatus.CONTACTED,
         ),
         (
@@ -157,7 +157,7 @@ async def test_each_filter_alone_and_combined(
         ("oak st", {"smith"}),  # address
         ("elm", {"jones"}),  # address
         ("Bob", {"jones"}),  # contact name only
-        ("builder.test", {"jones"}),  # contact email only
+        ("buildco.example", {"jones"}),  # contact email only
         ("carol", {"won"}),  # contact name only
         ("%", {"pct"}),  # LIKE wildcards are literal
         ("_", {"pct"}),

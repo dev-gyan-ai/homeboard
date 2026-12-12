@@ -190,23 +190,38 @@ async def _resolve_contacts(
     if len(summaries) != len(set(existing)):  # defensive: linkable ids are always summarized
         raise NotFoundError("Contact not found.")
     resolved: list[tuple[UUID, bool, str]] = []
-    for item in items:
+    for index, item in enumerate(items):
         if item.contact_id is not None:
             summary = summaries[item.contact_id]
         elif item.new_contact is not None:  # LeadContactIn guarantees exactly one of the two
-            summary = await contacts.create_linked_contact(
-                db,
-                ctx,
-                type="client",
-                name=item.new_contact.name,
-                email=str(item.new_contact.email) if item.new_contact.email else None,
-                phone=item.new_contact.phone,
-                commit=False,
-            )
+            try:
+                summary = await contacts.create_linked_contact(
+                    db,
+                    ctx,
+                    type="client",
+                    name=item.new_contact.name,
+                    email=str(item.new_contact.email) if item.new_contact.email else None,
+                    phone=item.new_contact.phone,
+                    commit=False,
+                )
+            except BusinessRuleError as exc:
+                raise _in_request(exc, f"body.contacts.{index}.new_contact") from None
         else:  # pragma: no cover - rejected by LeadContactIn
             raise NotFoundError("Contact not found.")
         resolved.append((summary.id, item.is_primary, summary.display_name))
     return resolved
+
+
+def _in_request(exc: BusinessRuleError, prefix: str) -> BusinessRuleError:
+    """The contacts interface reports field paths of its own input (`name`, `email`); point
+    them at the lead request (`body.contacts.<i>.new_contact.email`) for the SPA's forms."""
+    details = [
+        ErrorDetail(
+            field=f"{prefix}.{d.field}" if d.field else prefix, message=d.message, code=d.code
+        )
+        for d in exc.details or []
+    ] or [ErrorDetail(field=prefix, message=exc.message, code=exc.code)]
+    return BusinessRuleError("Request validation failed.", details=details)
 
 
 def _default_title(resolved: Sequence[tuple[UUID, bool, str]]) -> str:

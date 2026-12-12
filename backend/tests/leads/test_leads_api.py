@@ -806,3 +806,42 @@ async def test_won_creates_nothing(
     after = await _org_row_counts(db_session, org.id)
     diff = {t: after[t] - before.get(t, 0) for t in after if after[t] != before.get(t, 0)}
     assert diff == {"lead_status_changes": 1}
+
+
+async def test_contacts_interface_errors_point_at_the_lead_request(
+    app: FastAPI,
+    db_session: AsyncSession,
+    settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The contacts service reports its own field paths (`email`); leads re-maps them to
+    `body.contacts.<i>.new_contact.<field>` and saves nothing."""
+    from app.core.errors import BusinessRuleError, ErrorDetail
+
+    async def refuse(*args: Any, **kwargs: Any) -> Any:
+        raise BusinessRuleError(
+            "The contact details are not valid.",
+            details=[ErrorDetail(field="email", message="Bad email.", code="value_error")],
+        )
+
+    org = await new_org(db_session, settings)
+    cid = await contact(db_session, org.ctx)
+    monkeypatch.setattr(contacts, "create_linked_contact", refuse)
+    body = {
+        "contacts": [
+            {"contact_id": str(cid), "is_primary": True},
+            {"new_contact": {"name": "X", "email": "x@example.com"}, "is_primary": False},
+        ]
+    }
+    async with await client_for(app, db_session, org.owner.id, org.id) as c:
+        response = await c.post(LEADS, json=body)
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "validation_error"
+    assert response.json()["error"]["details"] == [
+        {
+            "field": "body.contacts.1.new_contact.email",
+            "message": "Bad email.",
+            "code": "value_error",
+        }
+    ]
+    assert await _count(db_session, Lead, org.id) == 0
