@@ -3,6 +3,7 @@
 *Part 2 of the project constitution: Mission · **Tech Stack** · Roadmap*
 *Adopted 2026-12-11 · Revised 2026-12-11 (hosting moved to Vercel; Google and Apple sign-in; container-only development)*
 *Revised 2026-12-12: DR-0001 (Chainguard MinIO image as the local S3 stand-in), DR-0002 (Vercel installs from an exported `api/requirements.txt`), DR-0003 (auth libraries, in-house `uuid7()`) and DR-0004 (`pillow-heif` for HEIC thumbnails, `pdfjs-dist` in-app PDF viewer, `tzdata` time-zone data) accepted*
+*Revised 2026-12-12: DR-0010 (Dancing Script signature font; `pypdf`, `vitest-axe`, `@axe-core/playwright` as dev-only tools), DR-0011 (document access links), DR-0015 (custom React Gantt, FullCalendar v7 standard plugins), DR-0016 (app-shell-only service worker), DR-0018 (display-only workday helper in the browser), DR-0021 (client portal identity), DR-0025 (Stripe Connect Express direct charges, hosted Checkout, two webhook endpoints, no live mode in Phase 1), DR-0026 (sub contact-scoped sessions) and DR-0027 (Stripe testing levels) accepted; DR-0017 rejected, so daily-log weather is entered manually and Open-Meteo is not used*
 
 ---
 
@@ -38,7 +39,7 @@
                         Neon Postgres   Upstash Redis   Upstash QStash   Cloudflare R2
                         (pooled)        (rate limits,   (background      (files, photos,
                                          cache)          jobs)            PDFs; S3 API)
-                     External: Stripe · Resend (email) · Twilio · Open-Meteo · Sentry
+                     External: Stripe · Resend (email) · Twilio · Sentry
 ```
 
 - **A modular monolith.** One FastAPI codebase split into domain modules (leads, projects, estimates, schedule, financials, portals…) with clear boundaries. No microservices.
@@ -62,15 +63,15 @@
 | Forms | **React Hook Form + Zod** | Zod schemas mirror the API models |
 | UI components | **Tailwind CSS + shadcn/ui** (Radix primitives) | Accessible, themeable; builder branding in the client portal comes from CSS variables |
 | Tables | **TanStack Table** | Estimates, budgets, lists |
-| Gantt / calendar | **Frappe Gantt** or a custom SVG Gantt; **FullCalendar** for calendar views | Decided by a spike in the schedule sprint (license and fit) |
+| Gantt / calendar | **Custom React Gantt** (`components/gantt`, no library); **FullCalendar v7** standard plugins only (MIT; core, day grid and list; lazy-loaded; no premium plugins) | DR-0015; performance budget tests in S4-007/S4-008. Fallback if the S4-002 spike misses the budget: SVAR React Gantt (MIT core), with DR-0015 amended |
 | Rich text | **Tiptap** | Proposals, daily-log notes |
 | Charts | **Recharts** | Dashboards, budget vs. actual |
 | PDF viewing | **pdfjs-dist** (PDF.js) | In-app PDF paging and zoom on phones; runs with `isEvalSupported: false` and a same-origin worker (DR-0004) |
-| Signatures | **signature_pad** | Drawn or typed e-signature capture |
-| PWA | **vite-plugin-pwa** (Workbox) | Installable, camera upload, offline read cache |
-| Dates | **date-fns** | Workday calculations live on the backend |
+| Signatures | **signature_pad**; typed signatures use the self-hosted **Dancing Script** font (OFL), also embedded in signature PDFs | Drawn or typed e-signature capture (DR-0010) |
+| PWA | **vite-plugin-pwa** (Workbox, app-shell precache only; no API, user-data or file caching) | Installable, camera upload, fast repeat loads. No offline read cache in the MVP; offline mode (Phase 6) needs a new decision record (DR-0016) |
+| Dates | **date-fns** | Workday rules are computed on the backend; a display-only mirror (`lib/workdays.ts`) is kept equal to it by shared golden cases (DR-0018) |
 | Analytics | **Vercel Web Analytics** + **Speed Insights**; **PostHog** for product funnels | |
-| Testing | **Vitest + React Testing Library**, **Playwright** for end-to-end | |
+| Testing | **Vitest + React Testing Library** (+ `vitest-axe`), **Playwright** (+ `@axe-core/playwright`) for end-to-end | axe tooling is dev-only (DR-0010) |
 | Lint / format | **ESLint + Prettier** | |
 
 ---
@@ -93,15 +94,15 @@
 | HEIC images | **pillow-heif** | Decodes iPhone HEIC photos for thumbnails and previews (DR-0004) |
 | Time zones | **tzdata** | IANA time-zone data for `zoneinfo`, since slim images and Vercel may not ship it (DR-0004) |
 | File storage | **boto3 → Cloudflare R2** (S3-compatible), presigned upload and download URLs | The browser uploads directly to storage, so large files never pass through a function (functions have request-size limits) |
-| Payments | **Stripe Python SDK**: Billing (subscriptions) + Connect Express (client payments) | Webhooks are verified and handled idempotently |
+| Payments | **Stripe Python SDK** (`StripeClient`, async, HTTPX): Billing Checkout and Customer Portal for subscriptions; **Connect Express with direct charges through Stripe-hosted Checkout** for client payments | Two webhook endpoints (platform and Connect) with separate secrets, verified and handled idempotently; amounts cross to Stripe only as integer cents via `core/minor_units`; live keys are refused in every environment in Phase 1 (live mode is a Phase 2 human decision) (DR-0025) |
 | Email | **Resend** (Vercel Marketplace) behind our own `EmailSender` interface | Domain set up with SPF, DKIM and DMARC; also registered with Apple's private relay service |
 | SMS | **Twilio** (P1) | Sub assignments, schedule changes |
 | Rate limiting / cache | **Upstash Redis** | |
-| Weather | **Open-Meteo** | Daily-log autofill |
+| Weather | Not used: daily-log weather is entered manually | DR-0017 (Open-Meteo autofill) was rejected |
 | HTTP client | **httpx** | |
 | Logging | **structlog** (JSON logs) → Vercel logs (Log Drain to a log service later) | Each log line carries a request ID, org ID and user ID |
 | Errors / APM | **Sentry** (backend and frontend) | |
-| Testing | **pytest**, **pytest-asyncio**, **httpx AsyncClient**, **factory-boy**; run inside the `api` container against a compose-managed test Postgres | |
+| Testing | **pytest**, **pytest-asyncio**, **httpx AsyncClient**, **factory-boy**, `pypdf` for PDF assertions (dev only); run inside the `api` container against a compose-managed test Postgres | DR-0010 |
 | Lint / format | **Ruff** (lint and format) + **mypy** | |
 | Dependencies | **uv** | Lockfile committed; Vercel installs from `api/requirements.txt`, exported from the lockfile and drift-checked in CI (DR-0002) |
 | IDs | In-house `uuid7()` (`app/core/ids.py`) | Until Python 3.14's `uuid.uuid7()` (DR-0003) |
@@ -147,8 +148,9 @@ vercel.json              # build settings, rewrites (/api/* → api/index.py, SP
 | Builder team sign-up and login | **Continue with Google** (OpenID Connect), **Sign in with Apple** (OpenID Connect), or email + password (hashed with **Argon2id** via `argon2-cffi`). Social login is handled by `authlib` in our backend |
 | Social login rules | Accounts are keyed by the provider's stable user ID (`sub`), stored in an `auth_identities` table, so one user can link Google, Apple and a password. Only a **provider-verified email** is used to match an existing account; otherwise we ask the user to confirm. Apple's "Hide My Email" relay addresses are accepted as normal emails, and outgoing mail must be sent through a domain registered with Apple's private relay service. Apple sends the user's name only on the first sign-in, so we save it then. authlib handles the OAuth client; PyJWT handles all JWT signing and verification (DR-0003) |
 | Social login setup | Google: an OAuth client in Google Cloud Console. Apple: an **Apple Developer Program** membership ($99/yr), a Services ID, and a private key used to sign the client secret (a JWT the backend regenerates before it expires). Apple requires pre-registered HTTPS redirect URLs on a real domain, with no `localhost`. Because Vercel preview URLs change with every deployment, Apple sign-in is tested on a **fixed staging domain** (e.g., `staging.ourapp.com`) |
-| Client and sub portal login | Magic links by default; clients may also use Google or Apple if their email matches the invitation |
+| Client and sub portal login | **Clients:** users with a `client` membership plus a `portal_accesses` row; magic link (S0-009 purpose `portal_access`) or password, and Google or Apple if their email matches the invitation; portal API under `/api/v1/portal/orgs/{organization_id}` with `get_portal_context`; builder routes require `app.access`, so portal roles can never call them (DR-0021). **Subs:** magic link only, contact-scoped sessions per organization (`sub_sessions`, own cookie, API under `/api/v1/sub/{organization_id}`), no user account and no password (DR-0026) |
 | Magic links | Single-use, signed, expiring tokens (stored as hashes); clients may optionally set a password |
+| Document links | Multi-use, expiring, revocable links for account-less client documents (proposals; possibly invoices): HMAC-derived tokens stored as hashes, sent in the `Authorization` header, never a session (`access_links`, DR-0011) |
 | Sessions | Short-lived **access JWT** (about 15 min) plus a rotating **refresh token** in `HttpOnly`, `Secure`, `SameSite=Lax` cookies. Refresh tokens are stored in Postgres so they can be revoked |
 | CSRF | Double-submit token for cookie-authenticated state-changing requests |
 | Email verification and password reset | Signed, single-use tokens sent by email |
@@ -268,7 +270,7 @@ vercel.json              # build settings, rewrites (/api/* → api/index.py, SP
 - **Branching:** trunk-based; short-lived branches; pull requests need CI to pass, a working preview deployment, and one review.
 - **Commits:** Conventional Commits (`feat:`, `fix:`…).
 - **Pre-commit hooks:** Ruff, mypy, ESLint, Prettier, secret scanning (`gitleaks`).
-- **Testing bar:** service-layer unit tests for all money logic (estimates, change orders, budgets, invoices); API integration tests against real Postgres; Playwright end-to-end tests for the core loop (lead → proposal signed → change order approved → invoice paid).
+- **Testing bar:** service-layer unit tests for all money logic (estimates, change orders, budgets, invoices); API integration tests against real Postgres; Playwright end-to-end tests for the core loop (lead → proposal signed → change order approved → invoice paid). Stripe: fakes in backend tests (never a real Stripe call when `APP_ENV=test`); Level 1 e2e with real test-mode Checkout sessions and signed synthetic webhooks on PRs; Level 2 hosted Checkout with `stripe-cli` nightly and before phase gates; no `stripe-mock` (DR-0027).
 - **Security:** OWASP ASVS L1 as a baseline; dependency scanning (Dependabot, `pip-audit`, `npm audit`); security headers set in `vercel.json`; Stripe, QStash and cron request signatures always verified; all file access through presigned URLs; encryption at rest on Neon and R2.
 - **Accessibility:** WCAG 2.1 AA for the client and sub portals.
 - **API style:** REST, JSON, `/api/v1/...`; cursor pagination; consistent error envelope; idempotency keys on payment and invoice-send endpoints.
