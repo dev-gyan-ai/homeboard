@@ -14,6 +14,12 @@ inputs:
       job per target exports it (see ci.yml), so a run uploads each image once; every job reads.
     required: false
     default: ""
+  runtime-images:
+    description: >-
+      "true" to pre-pull the registry images the compose services run (databases, queue, mail).
+      Set "false" for jobs that only run a built image without starting the stack.
+    required: false
+    default: "true"
 
 runs:
   using: composite
@@ -29,6 +35,12 @@ runs:
       run: |
         mkdir -p backend/.ci-artifacts frontend/.ci-artifacts e2e/test-results e2e/playwright-report
         sudo chmod -R a+rwX "$GITHUB_WORKSPACE"
+
+    # Anonymous pulls are rate-limited per IP and runners share IPs: every pull below retries with
+    # backoff, one image at a time. Compose never re-pulls an image that is already present.
+    - name: Pre-pull the BuildKit image (retry)
+      shell: bash
+      run: sh tools/ci/pull-with-retry.sh moby/buildkit:buildx-stable-1
 
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -51,8 +63,52 @@ runs:
           echo "SET_EOF"
         } >> "$GITHUB_OUTPUT"
 
+    # The services started from registry images (everything in docker-compose.yml without a build
+    # section, minus the optional profiles). Tags ending in :local are built here, not pulled.
+    - name: Pre-pull runtime images (retry)
+      if: inputs.runtime-images == 'true'
+      shell: bash
+      run: |
+        docker compose config --images | grep -v ':local$' | sort -u | xargs sh tools/ci/pull-with-retry.sh
+
     # bake ignores compose profiles, so targets are always listed explicitly.
+    # The BuildKit container pulls the FROM base images itself (it cannot see the daemon's images),
+    # so the build is retried instead: layers pulled by a failed attempt stay in the builder cache.
     - name: Build images (cached)
+      id: bake1
+      continue-on-error: true
+      uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+      with:
+        source: .
+        files: docker-compose.yml
+        targets: ${{ inputs.targets }}
+        load: true
+        set: ${{ steps.cache.outputs.set }}
+
+    - name: Back off before build retry 2
+      if: steps.bake1.outcome == 'failure'
+      shell: bash
+      run: sleep $((20 + RANDOM % 15))
+
+    - name: Build images (retry 2)
+      id: bake2
+      if: steps.bake1.outcome == 'failure'
+      continue-on-error: true
+      uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+      with:
+        source: .
+        files: docker-compose.yml
+        targets: ${{ inputs.targets }}
+        load: true
+        set: ${{ steps.cache.outputs.set }}
+
+    - name: Back off before build retry 3
+      if: steps.bake2.outcome == 'failure'
+      shell: bash
+      run: sleep $((60 + RANDOM % 30))
+
+    - name: Build images (retry 3)
+      if: steps.bake2.outcome == 'failure'
       uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
       with:
         source: .
