@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-progress |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM |
 | Size | M |
@@ -245,7 +245,7 @@ async def system_create_inbound_lead(db, *, organization_id: UUID, contact_id: U
 - **Local environment fix (no code change):** this worktree's dev DB was still at the S1-002 contacts stub schema. After the rebase the leads revision id was unchanged, so `alembic current` said head, but `contacts` lacked `trade`, and `POST /leads` with an inline contact was a 500. Both tables held 0 rows. I ran `alembic downgrade c0a7a1c70001`, dropped the empty stub `contacts`, ran `alembic stamp 60fe6178a92d` and `upgrade head`; `alembic check` is clean. Other worktrees that ran the stub migration need the same.
 - **API gaps:** none blocking. Note for later: `ContactPicker` needs `contacts.manage`. Owner and PM (the only `leads.manage` roles) both hold it; a future custom role with `leads.manage` but not `contacts.manage` couldn't search contacts.
 
-**Review round 1 fixes (2026-12-12, on `428cbb9`, rebased onto `main` `6d5a30a`). Not committed.**
+**Review round 1 fixes (2026-12-12, on `428cbb9`, rebased onto `main` `6d5a30a`). Committed as `d6ff9ba`.**
 - **B1 (cursor 500s):** `leads.service._parse_cursor` now accepts only the exact formats `_sort_value` writes: `estimated_value` must fullmatch `-?[0-9]{1,12}\.[0-9]{2}` or be the sentinel `-1`, be finite, under 10^12 and unchanged by quantizing to cents; `projected_sale_date` must be `YYYY-MM-DD`; `created_at` must be an ISO timestamp ending in `+00:00` (asyncpg always returns UTC), and it is converted with `astimezone(UTC)` inside the `try` with a year range 1..9998. `ValueError`, `OverflowError` and `InvalidOperation` all become `InvalidCursorError` (422 `invalid_cursor`). `app/core/pagination.py` is unchanged (other tickets edit core); the docstring says later list modules should copy this pattern until core grows typed cursor parsers.
 - **B2 (totals 500 at $1T or more):** new response-only `MoneyTotal` in `leads/schemas.py` (a `Decimal` serialized as a 2-decimal string, never a float, with no 12-digit bound; OpenAPI `{"type": "string", "format": "decimal", "pattern": "^-?[0-9]+\.[0-9]{2}$"}`). `LeadPage.estimated_value_total` and `open_estimated_value_total` use it. `core.money.Money` is unchanged. It lives in leads to avoid editing `core/money.py` alongside other tickets; its docstring says to move it next to `Money` when a second module needs aggregate totals. `schema.d.ts` still types both totals as `string`.
 - **A1 (search cap):** the contacts interface offers no subquery (only `search_contact_ids`, which returns at most 500 ids), and the contacts module wasn't touched, so the cap stays and is documented in the `GET /api/v1/leads` description (OpenAPI, so `schema.d.ts` was regenerated) and in `_filter_conditions`. A structlog warning `lead_search_contact_cap_reached` is logged when the cap is hit. Title and address matches are unaffected. A complete fix needs a contacts-owned subquery or system function (follow-up for the contacts owner).
@@ -263,7 +263,7 @@ async def system_create_inbound_lead(db, *, organization_id: UUID, contact_id: U
 - `pytest` (full, before the rebase): **1051 passed**, 0 failed, 0 skipped (853 before this ticket). The empty action parametrization that S1-001 skipped now runs (7 lead action cases). 3 warnings are the existing Sentry `send_default_pii` deprecation.
 - `pytest tests/leads tests/tenancy`: 308 passed. New isolation cases, all passing: `lead-{get,list,update,delete}-{service,api}`, `lead-action0..4-service`, `lead-action0..1-api`, `lead_contact-{get,list,update,delete}-service`, `lead_status_change-{get,list}-service`.
 - Concurrency: `test_concurrent_status_changes_serialize` run 11 times in a row: 11 passed.
-- Alembic (current, after the rebase): single head `bf61fe995742` (leads), which revises S1-002's `c0a7a1c70001` (contacts); no stub migration remains. `upgrade head`, `downgrade -2`, `upgrade head` are clean; `alembic check` reports no new operations; `test_migrations.py` (base to head round trip) passes.
+- Alembic (current, after the rebase): single head `bf61fe995742` (leads), which revises S1-008's `195284c450dc` (projects) after the rebase onto S1-008 (`d4ca39b`); no stub migration remains. `upgrade head`, `downgrade -2`, `upgrade head` are clean; `alembic check` reports no new operations; `test_migrations.py` (base to head round trip) passes.
 - OpenAPI: operationIds `leads_list_leads`, `leads_create_lead`, `leads_get_lead`, `leads_update_lead`, `leads_change_lead_status`, `leads_acknowledge_lead`, `leads_archive_lead`; schemas `LeadPage`, `LeadOut`, `LeadListItem`, `LeadCreate`, `LeadUpdate`, `LeadContactIn`, `NewContactIn`, `LeadContactOut`, `LeadStatusChangeIn`, `PersonRef`. Money fields are strings (`MoneyInput` pattern on input, `Money` on output).
 
 | AC | Tests (backend) |
@@ -323,3 +323,10 @@ async def system_create_inbound_lead(db, *, organization_id: UUID, contact_id: U
 - B1: crafted list cursors still 500 (`created_at` with an offset past the datetime range, tiny-exponent decimals like `1E-100000`, and `999999999999.999` overflowing `NUMERIC(14,2)`); `_parse_cursor` must accept only what `encode_cursor` emits and catch `OverflowError`.
 - B2: `LeadPage` totals are typed `Money` (bounded below 10^12), so a filtered total of $1T or more (for example two valid $999,999,999,999.99 leads) makes `GET /api/v1/leads` 500 for the whole org; totals need an unbounded output money type plus a test.
 - Checks: backend pytest 1179 passed; frontend 439 passed; Playwright leads 2/2 and shell 2/2 (the shell spec run on its own; it fails at the rate-limited company sign-up when run right after the leads spec).
+
+**Round 2 (code-reviewer, 2026-12-12): APPROVE.** 0 blocking, 3 advisory. Full review: [docs/reviews/S1-003-review-2.md](../reviews/S1-003-review-2.md). Reviewed at `d4ca39b` on `main` `a8138a4`.
+- B1 closed: `_parse_cursor` accepts only the formats the server writes. The round-1 inputs and 31 more edge cursors give 422 in both orders (never 500), and a real cursor walk over every sort returns every lead once.
+- B2 closed: `MoneyTotal` is output-only, accepts `Decimal`/`int` only (never float), and serializes as a 2-decimal string. Three max-value leads total `"2999999999999.97"`.
+- A1 accepted as documented. A2 and A5 closed. A3 closed, and the synthetic read-only `TenantContext` is judged safe (see A6). The rebase resolution in `placeholders.test.tsx` and `sprint1-shell.spec.ts` loses no coverage.
+- Advisory: A6 replace `_system_read_context` with a contacts `system_*` read function, at the latest in S1-006 (its only caller); A7 update the ticket for the rebase onto S1-008 (`down_revision 195284c450dc`, "Not committed", counts); A8 optional canonical-UUID check in cursors.
+- Checks: pytest 1314 passed; ruff and mypy clean; single Alembic head; web 523 passed, lint, typecheck and `check:api` clean; Playwright 9/10 with the one `projects.spec.ts` timeout passing 2/2 on rerun (flake, outside this ticket).
