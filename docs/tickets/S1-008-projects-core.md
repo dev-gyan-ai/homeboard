@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-progress |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M3 Projects |
 | Size | M |
@@ -269,3 +269,8 @@ Path params are named `id` here (the harness fills `{id}`). Unknown, foreign, ar
 - **B1:** a crafted list cursor whose timestamp overflows when converted to UTC (`["0001-01-01T00:00:00+14:00", uuid]`) gives a 500 instead of 422 `invalid_cursor` (`service.py` `_parse_cursor`). Fix: convert to UTC inside the `try`, catch `OverflowError`, and add a test.
 - Advisories: `contract_type` is returned to Field while the UI hides it (PM to decide whether it's financial); long unbroken tokens overflow the cards at 375 px, and no browser check was done; `add_team_member_rows` trusts `user_ids`; bidi control characters are accepted; the cursor test never varies `created_at`; the Office empty-state wording needs PM sign-off; a shared datetime-cursor helper in core.
 - Checks: backend 938 passed, ruff and mypy clean, single Alembic head; frontend 413 passed, lint, typecheck and `check:api` clean.
+
+**Round 2 (code-reviewer, 2026-12-12): APPROVE.** [Review file](../reviews/S1-008-review-2.md). 0 blocking findings and 4 new advisories.
+- B1 is closed: crafted cursor timestamps (both overflow cases, ±23:59:59.999999 offsets at year 1 and year 9999, `+24:00`, `NaN`, non-strings, wrong arity) all give 422 `invalid_cursor` through the real route, never a 500. A2–A5 are verified. A1 is done as the orchestrator decided: `contract_value` is still never shown or sent without `financials.view`. The `sprint1-shell.spec.ts` change isn't a weakening.
+- Advisories: A8 `add_team_member_rows` loads the whole directory with names just to filter ids (S1-009 can narrow the query); A9 S1-011 should re-add a 375 px check for the Files tab; A10 the Build notes still say "Not committed"; A11 an observation only (lenient `fromisoformat` forms give a harmless 200).
+- Checks: backend ruff, format and mypy clean, 948 passed; frontend 413 passed, lint, typecheck and `check:api` clean; Playwright `projects.spec.ts` and `sprint1-shell.spec.ts` 4 passed (desktop and 375×812).
