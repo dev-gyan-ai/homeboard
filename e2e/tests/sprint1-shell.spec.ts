@@ -42,15 +42,14 @@ test("company time zone, navigation and placeholder screens", async ({ page }, t
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Time zone" })).toHaveValue("America/Denver");
 
-  // AC2, AC3, AC8: each placeholder screen renders and has no sideways scroll. Contacts (S1-002)
-  // and the project screens (S1-008) are real now; contacts.spec.ts and projects.spec.ts cover
-  // them, and here only the projects list must render.
+  // Leads (S1-003), Contacts (S1-002) and the project screens (S1-008) are real now; their own
+  // specs cover them. Here they still render and fit.
   for (const [path, heading] of [
     ["/leads", "Leads"],
+    ["/contacts", "Contacts"],
   ] as const) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
-    await expect(page.getByText("Coming soon in this sprint")).toBeVisible();
     await expectNoHorizontalScroll(page);
   }
   await page.goto("/projects");

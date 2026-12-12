@@ -30,10 +30,16 @@ import { Route as BuilderContactsIndexRouteImport } from './routes/_builder/cont
 import { Route as BuilderContactsContactIdRouteImport } from './routes/_builder/contacts/$contactId'
 import { Route as BuilderContactsNewRouteImport } from './routes/_builder/contacts/new'
 import { Route as BuilderLeadsIndexRouteImport } from './routes/_builder/leads/index'
+import { Route as BuilderLeadsBoardRouteImport } from './routes/_builder/leads/board'
+import { Route as BuilderLeadsFollowUpsRouteImport } from './routes/_builder/leads/follow-ups'
+import { Route as BuilderLeadsNewRouteImport } from './routes/_builder/leads/new'
+import { Route as BuilderLeadsWebsiteFormRouteImport } from './routes/_builder/leads/website-form'
 import { Route as BuilderProjectsIndexRouteImport } from './routes/_builder/projects/index'
 import { Route as BuilderProjectsProjectIdRouteImport } from './routes/_builder/projects/$projectId'
 import { Route as BuilderSettingsAccountRouteImport } from './routes/_builder/settings/account'
 import { Route as BuilderSettingsCompanyRouteImport } from './routes/_builder/settings/company'
+import { Route as BuilderLeadsLeadIdIndexRouteImport } from './routes/_builder/leads/$leadId/index'
+import { Route as BuilderLeadsLeadIdEditRouteImport } from './routes/_builder/leads/$leadId/edit'
 import { Route as BuilderProjectsProjectIdIndexRouteImport } from './routes/_builder/projects/$projectId/index'
 import { Route as BuilderProjectsProjectIdFilesRouteImport } from './routes/_builder/projects/$projectId/files'
 
@@ -142,6 +148,26 @@ const BuilderLeadsIndexRoute = BuilderLeadsIndexRouteImport.update({
   path: '/leads/',
   getParentRoute: () => BuilderRoute,
 } as any)
+const BuilderLeadsBoardRoute = BuilderLeadsBoardRouteImport.update({
+  id: '/leads/board',
+  path: '/leads/board',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderLeadsFollowUpsRoute = BuilderLeadsFollowUpsRouteImport.update({
+  id: '/leads/follow-ups',
+  path: '/leads/follow-ups',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderLeadsNewRoute = BuilderLeadsNewRouteImport.update({
+  id: '/leads/new',
+  path: '/leads/new',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderLeadsWebsiteFormRoute = BuilderLeadsWebsiteFormRouteImport.update({
+  id: '/leads/website-form',
+  path: '/leads/website-form',
+  getParentRoute: () => BuilderRoute,
+} as any)
 const BuilderProjectsIndexRoute = BuilderProjectsIndexRouteImport.update({
   id: '/projects/',
   path: '/projects/',
@@ -161,6 +187,16 @@ const BuilderSettingsAccountRoute = BuilderSettingsAccountRouteImport.update({
 const BuilderSettingsCompanyRoute = BuilderSettingsCompanyRouteImport.update({
   id: '/settings/company',
   path: '/settings/company',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderLeadsLeadIdIndexRoute = BuilderLeadsLeadIdIndexRouteImport.update({
+  id: '/leads/$leadId/',
+  path: '/leads/$leadId/',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderLeadsLeadIdEditRoute = BuilderLeadsLeadIdEditRouteImport.update({
+  id: '/leads/$leadId/edit',
+  path: '/leads/$leadId/edit',
   getParentRoute: () => BuilderRoute,
 } as any)
 const BuilderProjectsProjectIdIndexRoute =
@@ -193,13 +229,19 @@ export interface FileRoutesByFullPath {
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
   '/contacts/$contactId': typeof BuilderContactsContactIdRoute
   '/contacts/new': typeof BuilderContactsNewRoute
+  '/leads/board': typeof BuilderLeadsBoardRoute
+  '/leads/follow-ups': typeof BuilderLeadsFollowUpsRoute
+  '/leads/new': typeof BuilderLeadsNewRoute
+  '/leads/website-form': typeof BuilderLeadsWebsiteFormRoute
   '/projects/$projectId': typeof BuilderProjectsProjectIdRouteWithChildren
   '/settings/account': typeof BuilderSettingsAccountRoute
   '/settings/company': typeof BuilderSettingsCompanyRoute
   '/contacts/': typeof BuilderContactsIndexRoute
   '/leads/': typeof BuilderLeadsIndexRoute
   '/projects/': typeof BuilderProjectsIndexRoute
+  '/leads/$leadId/edit': typeof BuilderLeadsLeadIdEditRoute
   '/projects/$projectId/files': typeof BuilderProjectsProjectIdFilesRoute
+  '/leads/$leadId/': typeof BuilderLeadsLeadIdIndexRoute
   '/projects/$projectId/': typeof BuilderProjectsProjectIdIndexRoute
 }
 export interface FileRoutesByTo {
@@ -217,12 +259,18 @@ export interface FileRoutesByTo {
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
   '/contacts/$contactId': typeof BuilderContactsContactIdRoute
   '/contacts/new': typeof BuilderContactsNewRoute
+  '/leads/board': typeof BuilderLeadsBoardRoute
+  '/leads/follow-ups': typeof BuilderLeadsFollowUpsRoute
+  '/leads/new': typeof BuilderLeadsNewRoute
+  '/leads/website-form': typeof BuilderLeadsWebsiteFormRoute
   '/settings/account': typeof BuilderSettingsAccountRoute
   '/settings/company': typeof BuilderSettingsCompanyRoute
   '/contacts': typeof BuilderContactsIndexRoute
   '/leads': typeof BuilderLeadsIndexRoute
   '/projects': typeof BuilderProjectsIndexRoute
+  '/leads/$leadId/edit': typeof BuilderLeadsLeadIdEditRoute
   '/projects/$projectId/files': typeof BuilderProjectsProjectIdFilesRoute
+  '/leads/$leadId': typeof BuilderLeadsLeadIdIndexRoute
   '/projects/$projectId': typeof BuilderProjectsProjectIdIndexRoute
 }
 export interface FileRoutesById {
@@ -246,13 +294,19 @@ export interface FileRoutesById {
   '/_account/onboarding/company': typeof AccountOnboardingCompanyRoute
   '/_builder/contacts/$contactId': typeof BuilderContactsContactIdRoute
   '/_builder/contacts/new': typeof BuilderContactsNewRoute
+  '/_builder/leads/board': typeof BuilderLeadsBoardRoute
+  '/_builder/leads/follow-ups': typeof BuilderLeadsFollowUpsRoute
+  '/_builder/leads/new': typeof BuilderLeadsNewRoute
+  '/_builder/leads/website-form': typeof BuilderLeadsWebsiteFormRoute
   '/_builder/projects/$projectId': typeof BuilderProjectsProjectIdRouteWithChildren
   '/_builder/settings/account': typeof BuilderSettingsAccountRoute
   '/_builder/settings/company': typeof BuilderSettingsCompanyRoute
   '/_builder/contacts/': typeof BuilderContactsIndexRoute
   '/_builder/leads/': typeof BuilderLeadsIndexRoute
   '/_builder/projects/': typeof BuilderProjectsIndexRoute
+  '/_builder/leads/$leadId/edit': typeof BuilderLeadsLeadIdEditRoute
   '/_builder/projects/$projectId/files': typeof BuilderProjectsProjectIdFilesRoute
+  '/_builder/leads/$leadId/': typeof BuilderLeadsLeadIdIndexRoute
   '/_builder/projects/$projectId/': typeof BuilderProjectsProjectIdIndexRoute
 }
 export interface FileRouteTypes {
@@ -274,13 +328,19 @@ export interface FileRouteTypes {
     | '/onboarding/company'
     | '/contacts/$contactId'
     | '/contacts/new'
+    | '/leads/board'
+    | '/leads/follow-ups'
+    | '/leads/new'
+    | '/leads/website-form'
     | '/projects/$projectId'
     | '/settings/account'
     | '/settings/company'
     | '/contacts/'
     | '/leads/'
     | '/projects/'
+    | '/leads/$leadId/edit'
     | '/projects/$projectId/files'
+    | '/leads/$leadId/'
     | '/projects/$projectId/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -298,12 +358,18 @@ export interface FileRouteTypes {
     | '/onboarding/company'
     | '/contacts/$contactId'
     | '/contacts/new'
+    | '/leads/board'
+    | '/leads/follow-ups'
+    | '/leads/new'
+    | '/leads/website-form'
     | '/settings/account'
     | '/settings/company'
     | '/contacts'
     | '/leads'
     | '/projects'
+    | '/leads/$leadId/edit'
     | '/projects/$projectId/files'
+    | '/leads/$leadId'
     | '/projects/$projectId'
   id:
     | '__root__'
@@ -326,13 +392,19 @@ export interface FileRouteTypes {
     | '/_account/onboarding/company'
     | '/_builder/contacts/$contactId'
     | '/_builder/contacts/new'
+    | '/_builder/leads/board'
+    | '/_builder/leads/follow-ups'
+    | '/_builder/leads/new'
+    | '/_builder/leads/website-form'
     | '/_builder/projects/$projectId'
     | '/_builder/settings/account'
     | '/_builder/settings/company'
     | '/_builder/contacts/'
     | '/_builder/leads/'
     | '/_builder/projects/'
+    | '/_builder/leads/$leadId/edit'
     | '/_builder/projects/$projectId/files'
+    | '/_builder/leads/$leadId/'
     | '/_builder/projects/$projectId/'
   fileRoutesById: FileRoutesById
 }
@@ -494,6 +566,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BuilderLeadsIndexRouteImport
       parentRoute: typeof BuilderRoute
     }
+    '/_builder/leads/board': {
+      id: '/_builder/leads/board'
+      path: '/leads/board'
+      fullPath: '/leads/board'
+      preLoaderRoute: typeof BuilderLeadsBoardRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/leads/follow-ups': {
+      id: '/_builder/leads/follow-ups'
+      path: '/leads/follow-ups'
+      fullPath: '/leads/follow-ups'
+      preLoaderRoute: typeof BuilderLeadsFollowUpsRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/leads/new': {
+      id: '/_builder/leads/new'
+      path: '/leads/new'
+      fullPath: '/leads/new'
+      preLoaderRoute: typeof BuilderLeadsNewRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/leads/website-form': {
+      id: '/_builder/leads/website-form'
+      path: '/leads/website-form'
+      fullPath: '/leads/website-form'
+      preLoaderRoute: typeof BuilderLeadsWebsiteFormRouteImport
+      parentRoute: typeof BuilderRoute
+    }
     '/_builder/projects/': {
       id: '/_builder/projects/'
       path: '/projects'
@@ -520,6 +620,20 @@ declare module '@tanstack/react-router' {
       path: '/settings/company'
       fullPath: '/settings/company'
       preLoaderRoute: typeof BuilderSettingsCompanyRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/leads/$leadId/': {
+      id: '/_builder/leads/$leadId/'
+      path: '/leads/$leadId'
+      fullPath: '/leads/$leadId/'
+      preLoaderRoute: typeof BuilderLeadsLeadIdIndexRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/leads/$leadId/edit': {
+      id: '/_builder/leads/$leadId/edit'
+      path: '/leads/$leadId/edit'
+      fullPath: '/leads/$leadId/edit'
+      preLoaderRoute: typeof BuilderLeadsLeadIdEditRouteImport
       parentRoute: typeof BuilderRoute
     }
     '/_builder/projects/$projectId/': {
@@ -592,24 +706,36 @@ interface BuilderRouteChildren {
   BuilderIndexRoute: typeof BuilderIndexRoute
   BuilderContactsContactIdRoute: typeof BuilderContactsContactIdRoute
   BuilderContactsNewRoute: typeof BuilderContactsNewRoute
+  BuilderLeadsBoardRoute: typeof BuilderLeadsBoardRoute
+  BuilderLeadsFollowUpsRoute: typeof BuilderLeadsFollowUpsRoute
+  BuilderLeadsNewRoute: typeof BuilderLeadsNewRoute
+  BuilderLeadsWebsiteFormRoute: typeof BuilderLeadsWebsiteFormRoute
   BuilderProjectsProjectIdRoute: typeof BuilderProjectsProjectIdRouteWithChildren
   BuilderSettingsAccountRoute: typeof BuilderSettingsAccountRoute
   BuilderSettingsCompanyRoute: typeof BuilderSettingsCompanyRoute
   BuilderContactsIndexRoute: typeof BuilderContactsIndexRoute
   BuilderLeadsIndexRoute: typeof BuilderLeadsIndexRoute
   BuilderProjectsIndexRoute: typeof BuilderProjectsIndexRoute
+  BuilderLeadsLeadIdEditRoute: typeof BuilderLeadsLeadIdEditRoute
+  BuilderLeadsLeadIdIndexRoute: typeof BuilderLeadsLeadIdIndexRoute
 }
 
 const BuilderRouteChildren: BuilderRouteChildren = {
   BuilderIndexRoute: BuilderIndexRoute,
   BuilderContactsContactIdRoute: BuilderContactsContactIdRoute,
   BuilderContactsNewRoute: BuilderContactsNewRoute,
+  BuilderLeadsBoardRoute: BuilderLeadsBoardRoute,
+  BuilderLeadsFollowUpsRoute: BuilderLeadsFollowUpsRoute,
+  BuilderLeadsNewRoute: BuilderLeadsNewRoute,
+  BuilderLeadsWebsiteFormRoute: BuilderLeadsWebsiteFormRoute,
   BuilderProjectsProjectIdRoute: BuilderProjectsProjectIdRouteWithChildren,
   BuilderSettingsAccountRoute: BuilderSettingsAccountRoute,
   BuilderSettingsCompanyRoute: BuilderSettingsCompanyRoute,
   BuilderContactsIndexRoute: BuilderContactsIndexRoute,
   BuilderLeadsIndexRoute: BuilderLeadsIndexRoute,
   BuilderProjectsIndexRoute: BuilderProjectsIndexRoute,
+  BuilderLeadsLeadIdEditRoute: BuilderLeadsLeadIdEditRoute,
+  BuilderLeadsLeadIdIndexRoute: BuilderLeadsLeadIdIndexRoute,
 }
 
 const BuilderRouteWithChildren =
