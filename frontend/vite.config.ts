@@ -1,3 +1,4 @@
+import { Agent } from "node:http";
 import path from "node:path";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import tailwindcss from "@tailwindcss/vite";
@@ -29,6 +30,11 @@ export default defineConfig(({ mode }) => ({
       "/api": {
         target: process.env.VITE_API_PROXY_TARGET ?? "http://api:8000",
         changeOrigin: false,
+        // Reuse connections to the API. Without an agent every proxied request opens a new
+        // socket and resolves "api" with getaddrinfo on libuv's 4-thread pool, which the
+        // polling file watcher (WATCH_POLLING, Windows bind mounts) keeps busy: each /api call
+        // then waited about 300 ms and parallel calls queued behind each other.
+        agent: new Agent({ keepAlive: true }),
       },
     },
     watch: {
