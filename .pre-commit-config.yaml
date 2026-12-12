@@ -1,0 +1,64 @@
+default_stages: [pre-commit]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        args: [--markdown-linebreak-ext=md]
+      - id: end-of-file-fixer
+      - id: mixed-line-ending
+        args: [--fix=lf]
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+        exclude: 'tsconfig.*\.json$'
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        args: [--maxkb=1024]
+
+  - repo: https://github.com/compilerla/conventional-pre-commit
+    rev: v4.5.0
+    hooks:
+      - id: conventional-pre-commit
+        stages: [commit-msg]
+        args: [feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert]
+
+  - repo: local
+    hooks:
+      - id: gitleaks
+        name: gitleaks
+        entry: gitleaks git --pre-commit --staged --redact --verbose --config .gitleaks.toml
+        language: system
+        pass_filenames: false
+      - id: ruff-check
+        name: ruff check
+        entry: sh tools/hooks/backend.sh ruff-check
+        language: system
+        require_serial: true
+        files: '^(backend|api)/.*\.py$'
+      - id: ruff-format
+        name: ruff format
+        entry: sh tools/hooks/backend.sh ruff-format
+        language: system
+        require_serial: true
+        files: '^(backend|api)/.*\.py$'
+      - id: mypy
+        name: mypy
+        entry: sh tools/hooks/backend.sh mypy
+        language: system
+        files: '^backend/.*\.py$'
+        pass_filenames: false
+      - id: eslint
+        name: eslint
+        entry: sh tools/hooks/frontend.sh eslint
+        language: system
+        require_serial: true
+        files: '^frontend/.*\.(ts|tsx|js|jsx|mjs)$'
+        exclude: '^frontend/src/(api/schema\.d\.ts|routeTree\.gen\.ts)$'
+      - id: prettier
+        name: prettier
+        entry: sh tools/hooks/frontend.sh prettier
+        language: system
+        require_serial: true
+        files: '^frontend/'
+        exclude: '^frontend/src/(api/schema\.d\.ts|routeTree\.gen\.ts)$'

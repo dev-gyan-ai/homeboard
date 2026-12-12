@@ -135,7 +135,7 @@ async def system_add_member(db, *, organization_id: UUID, user_id: UUID, role: R
   - insert the owner membership (`last_active_at=now()`);
   - bulk-insert `role_permissions` from `DEFAULT_ROLE_PERMISSIONS`;
   - write the audit row `org.created` (`organization_id`, actor, IP).
-  
+
   Any exception before the commit leaves nothing behind (AC8).
 - **Name rule:** `Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]`. Errors use `PydanticCustomError` messages: "Company name is required." and "Company name must be 120 characters or fewer." There's no uniqueness rule (AC2).
 - **`activate_organization`:** a non-member gets `NotFoundError`. Otherwise set `last_active_at=now()` and commit.
@@ -145,7 +145,7 @@ async def system_add_member(db, *, organization_id: UUID, user_id: UUID, role: R
   - lock the owners with `SELECT id FROM memberships WHERE organization_id=:org AND role='owner' FOR UPDATE`;
   - if the target is the only owner and would stop being an owner: `LastOwnerError(BusinessRuleError)`, 422, code `last_owner`;
   - audit `membership.role_changed {from, to}` or `membership.removed` (permission changes go to `audit_log`, CLAUDE.md rule 8).
-  
+
   There are no endpoints for this; the team UI is out of scope.
 
 *Endpoints* (`tags=["orgs"]`, prefix `/api/v1/organizations`; unsafe methods are CSRF-checked):

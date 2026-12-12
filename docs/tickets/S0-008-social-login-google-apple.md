@@ -90,7 +90,7 @@ class AppleClientSecret:                            # see below
   - `aud` contains `client_id`, and `azp` equals `client_id` when present;
   - `exp` and `iat` checked with 60 s leeway;
   - `nonce` equals the transaction nonce; `sub` is non-empty.
-  
+
   `email_verified` and `is_private_email` are normalized from a bool or the strings `"true"`/`"false"` (Apple sends strings).
 
 *Workaround for the mock-oidc issuer mismatch:*

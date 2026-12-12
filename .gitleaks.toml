@@ -1,0 +1,9 @@
+# gitleaks configuration: the default rule set plus project allowlists.
+[extend]
+useDefault = true
+
+# Allowlist documented local-only dummy values by EXACT regex (never by path).
+# S0-003 adds entries here for dev-server keys it puts in .env.example, e.g.:
+# [[allowlists]]
+# description = "QStash local dev server key (public, local only)"
+# regexes = ['''^exact-value$''']

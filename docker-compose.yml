@@ -1,0 +1,16 @@
+# Local stack. S0-003 adds the application services; for now only the hook runner.
+services:
+  tools:
+    build: ./tools
+    image: builders-tools:local
+    profiles: ["tools"] # never started by `docker compose up`
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    working_dir: /repo
+    volumes:
+      - ".:/repo"
+      - "tools-cache:/cache"
+      - "tools-node-modules:/repo/frontend/node_modules"
+
+volumes:
+  tools-cache: {}
+  tools-node-modules: {}
