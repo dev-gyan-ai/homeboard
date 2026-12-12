@@ -76,8 +76,7 @@ migration:
 test:
 	docker compose run --rm api pytest
 
-lint:
-	$(error lint is not available yet: it arrives with S0-004 and S0-005)
+lint: lint-api lint-web
 
 lint-api:
 	docker compose run --rm api ruff check .
@@ -85,21 +84,23 @@ lint-api:
 	docker compose run --rm api mypy app
 
 lint-web:
-	$(error lint-web is not available yet: it arrives with S0-005)
+	docker compose run --rm web npm run lint
+	docker compose run --rm web npm run typecheck
+	docker compose run --rm web npm run format:check
 
 fmt:
 	docker compose run --rm api ruff check . --fix
 	docker compose run --rm api ruff format .
-	@echo Frontend formatting arrives with S0-005
+	docker compose run --rm web npx prettier --write .
 
 test-web:
-	$(error test-web is not available yet: it arrives with S0-005)
+	docker compose run --rm web npm test
 
 gen-api:
-	$(error gen-api is not available yet: it arrives with S0-005)
+	docker compose run --rm web npm run gen:api
 
 check-api:
-	$(error check-api is not available yet: it arrives with S0-005)
+	docker compose run --rm web npm run check:api
 
 seed:
 	$(error seed is not available yet: it arrives with S0-009)

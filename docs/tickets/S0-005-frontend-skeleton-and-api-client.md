@@ -2,12 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | Groundwork |
 | Size | M |
 | Dependencies | S0-003, S0-004 |
-| Branch | `ticket/S0-005-frontend-skeleton-and-api-client` |
+| Branch | `ticket/S0-005-frontend-skeleton` |
 
 ---
 
@@ -170,10 +170,40 @@ frontend/
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**frontend-dev (2026-12-12)**
+- Stack: React 19, TanStack Router (file routes, autoCodeSplitting) and Query, openapi-fetch, Tailwind 4, hand-written shadcn-style Button/Input/Card/Sheet/sonner (the CLI was not run; files follow its new-york output with 44px sizes), Sentry gated on VITE_SENTRY_DSN.
+- Client generated from the running api: src/api/schema.d.ts (contains /api/health, HealthResponse, ErrorResponse, system_get_health). scripts/{openapi,gen-api,check-api}.mjs as designed.
+- S0-003 advisory A2 fixed: src/main.ts (hand-written fetch to /api/health) deleted; the only fetch reference left is the late-bound transport in src/api/client.ts.
+- Deviations: (1) tsconfig is two files (tsconfig.json for src, tsconfig.node.json for config/scripts) instead of three; typecheck/build run tsc -p on each rather than tsc -b. (2) @vitejs/plugin-react pinned to 5.x because 6.x needs Vite 8 and S0-003 ships Vite 7. (3) shadcn components written by hand, not via the CLI. (4) Extra src/components/ErrorFallback.tsx shared by AppErrorBoundary and RouteErrorFallback. (5) The 375 px check is a unit-level check only (menu button + Sheet, h-11 classes); the manual device-mode screenshot was not taken (no browser available to this agent): please verify at 375 px.
+- Makefile targets (test-web, gen-api, check-api, lint-web) were not touched; they call the npm scripts above.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+**frontend-dev, all in Docker:** `npm run lint` clean (--max-warnings=0, strictTypeChecked, no-explicit-any error); `npm run typecheck` clean; `npm run format:check` clean; `npm test` 8 files / 24 tests pass; `npm run build` OK; `npm run gen:api` wrote schema.d.ts from http://api:8000/openapi.json; `npm run check:api` printed "API client is up to date", then after adding a property to schema.d.ts printed "API client is stale: run `make gen-api` and commit" (exit 1), and passes again after restoring. Dev server after `docker compose restart web`: healthy, / and /portal serve index.html, /src/main.tsx 200, /api/health proxied OK. `docker compose run --rm --no-deps api python -m devtools.smoke`: 11/11.
+
+| AC | Evidence |
+|---|---|
+| AC1 | setup.ts fails any test that logs console.error/warn; dev server serves the app (no in-browser console check possible for this agent) |
+| AC2 | routes.test.tsx, not-found.test.tsx |
+| AC3 | gen:api run above; schema.d.ts committed to the tree |
+| AC4 | scripts/openapi.test.ts (3 tests) plus the recorded check:api failure |
+| AC5 | SystemStatusCard.test.tsx (6 tests: 200, network error + Retry recovery, retry toast, 503, other status, request path) |
+| AC6 | theme.test.ts; Button, Input, Card, sonner and Sheet are used |
+| AC7 | lint, typecheck, format:check |
+| AC8 | npm test |
+| AC9 | BuilderShell.test.tsx (menu button name, sheet opens/closes, h-11/size-11); manual 375 px check still to do |
+| AC10 | AppErrorBoundary.test.tsx (fallback shown; Sentry not called without DSN, called with DSN) |
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+Orchestrator verification (2026-12-12): lint, typecheck, format:check, `npm test` (8 files, 24 tests), build and `check:api` all green in Docker. AC9 and AC1 checked in a real browser at 375x812 (mobile emulation): no horizontal overflow (scrollWidth 375), the "Open menu" button opens the navigation sheet (Home, Client portal, Sub portal), the status card shows "Connected · API v0.1.0", and the console has no errors or warnings. Makefile targets `lint`, `lint-web`, `test-web`, `gen-api`, `check-api` and the frontend half of `fmt` enabled.
+
+**code-reviewer, round 1 (2026-12-12): CHANGES REQUESTED.** 1 blocking finding, 5 advisory. See [S0-005-review-1.md](../reviews/S0-005-review-1.md).
+- B1: `unwrap()` (`src/api/errors.ts:45`) treats a non-2xx response with an empty body as success, because openapi-fetch returns `error: undefined` for `Content-Length: 0`. Branch on `response.ok` and add a test.
+- Rule 5 (generated client only), strict typing (no `any`), Sentry gating, the three route trees, the stale-client check and all the Build-notes deviations are fine.
+
+Orchestrator follow-up (2026-12-12, light review per Fast track): B1 fixed (`unwrap` uses `response.ok`; an empty-body 502 throws `ApiError` 502, with a test) and A1, A2, A3, A5 fixed; A4 corrected. Verified by the orchestrator in Docker: lint, typecheck, format:check, 9 files / 30 tests, build and check:api green.

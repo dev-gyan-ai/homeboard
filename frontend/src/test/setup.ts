@@ -1,0 +1,20 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup } from "@testing-library/react";
+import { afterEach, beforeEach, expect, vi } from "vitest";
+import { consoleIssues } from "./console";
+
+// jsdom does not implement scrollTo; the router calls it on navigation.
+window.scrollTo = () => undefined;
+
+beforeEach(() => {
+  consoleIssues.length = 0;
+  vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => consoleIssues.push(args));
+  vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => consoleIssues.push(args));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(consoleIssues, "console.error/warn was called").toEqual([]);
+});
