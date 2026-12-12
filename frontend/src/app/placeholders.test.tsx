@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { EmptyState } from "@/components/EmptyState";
 import { LoadMoreButton } from "@/components/LoadMoreButton";
+import { stubApi } from "@/test/api";
 import { signedInAs, type BuilderRole } from "@/test/orgs";
 import { jsonResponse, renderRoute } from "@/test/render";
 
@@ -23,7 +24,6 @@ describe("placeholder screens (S1-001 AC2)", () => {
   it.each([
     ["/leads", "Leads"],
     ["/contacts", "Contacts"],
-    ["/projects", "Projects"],
   ])("%s shows its heading and the coming-soon empty state", async (path, heading) => {
     renderRoute(path, signedInAs("owner"));
     expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
@@ -61,7 +61,8 @@ describe("placeholder screens (S1-001 AC2)", () => {
     expect(screen.queryByRole("navigation", { name: "Project sections" })).not.toBeInTheDocument();
   });
 
-  it("Field (projects.view_assigned) can open the projects placeholder", async () => {
+  it("Field (projects.view_assigned) can open the projects list (S1-008)", async () => {
+    stubApi({ "GET /api/v1/projects": () => jsonResponse({ items: [], next_cursor: null }) });
     renderRoute("/projects", signedInAs("field"));
     expect(await screen.findByRole("heading", { level: 1, name: "Projects" })).toBeInTheDocument();
   });
