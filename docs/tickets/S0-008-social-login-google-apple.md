@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | M1 (sign-up part) |
 | Size | M |
