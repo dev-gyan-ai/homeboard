@@ -25,7 +25,7 @@ Roadmap Phase 0 "Local stack" and exit criterion 1; tech-stack §6 lists the ser
 - [ ] AC5: The `api` and `web` images are multi-stage and run as a non-root user. Source is bind-mounted so an edit shows up without a rebuild.
 - [ ] AC6: Data in `postgres` and `minio` persists across `docker compose down` and `up`. `docker compose down -v` (or `make reset`) removes it.
 - [ ] AC7: `postgres-test` is a separate database from `postgres`, and test runs never touch the dev data.
-- [ ] AC8: `.env.example` documents every variable the compose file needs, including `GOOGLE_OIDC_ISSUER` and `APPLE_OIDC_ISSUER` pointing at `mock-oidc`, with working local defaults. No real secrets.
+- [ ] AC8: `.env.example` documents every variable the compose file needs, including `GOOGLE_OIDC_ISSUER` pointing at `mock-oidc` (Apple is deferred), with working local defaults. No real secrets.
 - [ ] AC9: The cron schedule is read from `vercel.json` (or a file derived from it), so local and Vercel schedules cannot drift.
 - [ ] AC10: Edge case: if a host port is already used, the README explains how to change it through `.env`.
 - [ ] AC11: A time check is recorded in the README: first start from a clean clone to a working `http://localhost:5173` is under 30 minutes on a normal connection, excluding image download time.

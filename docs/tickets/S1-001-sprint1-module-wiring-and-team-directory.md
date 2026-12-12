@@ -1,0 +1,215 @@
+# S1-001: Sprint 1 module wiring, navigation placeholders and team directory
+
+| Field | Value |
+|---|---|
+| Status | approved |
+| Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
+| MVP module | Groundwork for M2, M3, M9 |
+| Size | S |
+| Dependencies | S0-007, S0-010 (merged) |
+| Branch | `ticket/S1-001-sprint1-module-wiring-and-team-directory` |
+
+---
+
+## User story
+As a **developer on the Sprint 1 team**, I want **the shared plumbing for the new Leads, Contacts, Projects and Files areas laid down once**, so that **four developers can build those areas at the same time without editing the same shared files**. As a **builder team member**, I want **to see Leads, Contacts and Projects in the navigation and pick a teammate by name**, so that **the new screens feel like one app from the first merge**.
+
+## Context
+Sprint 1 ("Sell", roadmap Phase 1) adds M2 Leads/CRM, M3 Projects and M9 Files. Every one of those tickets would otherwise edit the same shared places: the API router list, the model registry, the tenant-isolation registry, the sidebar and the route tree. This groundwork ticket does that shared editing **once, up front**, and is the only S1 ticket allowed to touch those shared files. It also adds the one cross-cutting read that several S1 tickets need: a list of the organization's team members for pickers (lead salesperson, project team). Spec §4 (roles) and §6 (data model). This is pure groundwork; it adds no user-visible feature beyond navigation.
+
+## Acceptance criteria
+- [ ] AC1: Given a signed-in builder-app user, when the shell renders, then the navigation shows entries for Dashboard, Leads, Contacts and Projects. Leads is shown only to roles with `leads.manage`, Contacts only to roles with `contacts.manage`, Projects to roles with `projects.view_all` or `projects.view_assigned`. A Field user sees Dashboard and Projects only.
+- [ ] AC2: Given each new navigation entry, when opened, then a placeholder screen with a heading and a friendly empty state ("Coming soon in this sprint") renders, with no console errors. A user without the permission who opens the address directly sees the standard "not allowed" screen, not the placeholder.
+- [ ] AC3: Given the project area, when a project detail address is opened, then a project-detail frame with two tabs, Overview and Files, exists, and each tab is its own placeholder screen that a later ticket can replace without editing the other.
+- [ ] AC4: Given the backend, when it starts, then empty module packages for contacts, leads, projects and files are registered with the API (visible as tags in the OpenAPI document), with their models included in migration discovery, so a later ticket adds files only inside its own module.
+- [ ] AC5: Given the tenant-isolation registry (S0-010), when a later ticket adds a table or route, then it appends to its own per-module registry section, so two S1 tickets never edit the same lines. The registry coverage test still passes with the new empty sections.
+- [ ] AC6: Team directory: given an organization with several members, when a user with app access asks for the team list, then it returns each active member's id, display name and role, sorted by name. It never returns email addresses, password data or members of any other organization.
+- [ ] AC7: Permissions and tenancy for the directory: a Client or Sub role gets 403; a user who is not a member of the organization gets 404; an anonymous request gets 401. A tenant-isolation test (organization A cannot see organization B's members) is registered.
+- [ ] AC8: Mobile: at 375 px the new navigation entries are reachable through the mobile navigation pattern from S0-005, tap targets are at least 44 px, and there is no horizontal scroll.
+- [ ] AC9: Edge cases: an organization with only one member returns a list of one; a removed member is not listed.
+- [ ] AC10: Organization time zone on creation: when an organization is created, the browser's IANA time zone (for example `America/Chicago`) is sent and stored on the organization. If it is missing or not a valid IANA name, `America/New_York` is stored and creation still succeeds. Organizations that already exist get `America/New_York`.
+- [ ] AC11: Owner-only time zone setting: an Owner can view and change the organization's time zone from a small "Company" settings screen, choosing from a searchable list of valid IANA zones; an invalid value is rejected with a field error. Project Manager, Office, Field, Client and Sub get 403 on the change (they can read the zone name through the current-organization data). The change is written to the audit log. Another organization's time zone cannot be read or changed (404), and the setting is covered by the existing organization isolation tests.
+- [ ] AC12: The organization's time zone is available to other modules through a service interface, so "today" and date counts (S1-005, S1-010, S1-014) are computed in it. A test shows the same instant gives different local dates for two organizations in different zones.
+
+## Notes (assumptions the human can override)
+- Team list returns names and roles only, never emails.
+- No new-lead notification until Sprint 3 (M15).
+- Project addresses use an "Open in maps" link only.
+- A file or folder is shared with a client or sub only if it and all its parent folders are shared (S1-012).
+- Public lead form is on by default (S1-006); no lead-to-project conversion in Sprint 1 (Sprint 3); file limits are 100 MB per file, 20 per batch, executables blocked (S1-011).
+
+## Out of scope
+- Any real Leads, Contacts, Projects or Files behavior (S1-002 onward).
+- Team management screens, invitations, role changes (Phase 1 M1 later).
+- Showing member email addresses.
+
+## Dependencies
+- **Depends on:** S0-007 (roles, permissions, `TenantContext`), S0-010 (registry), S0-005 (shell). All of Sprint 0 is expected to be done.
+- **Blocks:** every other S1 ticket (they build on this wiring). Merge this first.
+- **Can be built in parallel with:** nothing in S1; it should land within the first day so everything else can start.
+
+---
+
+## Technical approach
+*(cto-architect)*
+
+This ticket is the **Sprint 1 contract**. It is the only S1 ticket that edits shared files (`main.py`, `models_registry.py`, the jobs registry, the tenancy registry and harness, `NavLinks`, the project-detail frame). Every later S1 ticket only adds or edits files inside its own module or feature folder, as listed in "Ownership map" below. Assumes all of Sprint 0 (S0-004..S0-011 designs) is merged; names below follow those designs.
+
+### Data
+No new tables and no migration. One read convention: the organization's time zone lives in `organizations.settings["timezone"]` (IANA name). It is not set anywhere yet; readers fall back to `DEFAULT_ORG_TIMEZONE = "America/New_York"` (open question 1).
+
+### Backend
+
+**1. Module packages (AC4).** Create these packages, each with `__init__.py`, `models.py` (docstring only), `schemas.py`, `service.py`, `router.py` and `jobs.py` (`JOBS: dict[str, JobSpec] = {}`):
+
+| Package | `router.py` (created here; **no prefix**, the module owns full paths like `/contacts/...`, as `orgs` does) | Stubs created here (empty `router = APIRouter()`), included by the module `router.py` |
+|---|---|---|
+| `app/modules/contacts/` | `APIRouter(tags=["contacts"])` | none |
+| `app/modules/leads/` | `APIRouter(tags=["leads"])` | `leads/lead_forms/__init__.py` and `leads/lead_forms/public_router.py` (`APIRouter(tags=["public"])`), needed now because `registry.py` imports it. S1-003 creates the other leads sub-packages (`activity/`, `lead_forms/router.py`, `lead_forms/models.py`) and owns `leads/router.py` (it includes those sub-routers), per `docs/architecture/sprint1-leads-contacts-layout.md` |
+| `app/modules/projects/` | `APIRouter(tags=["projects"])` | `router_people.py` (S1-009), `router_overview.py` (S1-010) |
+| `app/modules/files/` | `APIRouter(tags=["files"])` | `router_folders.py` (S1-012), `router_media.py` (S1-013) |
+| `app/modules/dashboard/` | `APIRouter(tags=["dashboard"])` | none (S1-014 uses paths under `/dashboard/...`) |
+
+- S1-001 includes every module router **without a prefix**; each module declares its own path prefix in its routes. Sub-routers declare their tag as the module tag. Because operation IDs are `{tag}_{function_name}`, **route function names must be unique within a module** (prefix area handlers, e.g. `folders_create`).
+- Rule: a module with more model files imports them from its own `models.py`, so `models_registry.py` never changes again in S1.
+
+**2. `app/modules/registry.py` (new, the one router/jobs/tags list):**
+```python
+V1_MODULE_ROUTERS: tuple[APIRouter, ...]      # contacts, leads, projects, files, dashboard (+ the S0 orgs/auth routers keep their current wiring)
+PUBLIC_V1_ROUTERS: tuple[APIRouter, ...]      # (leads.lead_forms.public_router.router,)
+MODULE_TAGS: list[dict[str, str]]             # [{"name": "contacts", "description": "..."}, ... one per module, plus "public"]
+MODULE_JOBS: dict[str, JobSpec]               # merged from every module's jobs.JOBS; duplicate name -> RuntimeError at import
+```
+- `main.py`: `FastAPI(..., openapi_tags=MODULE_TAGS)` (empty routers do not create tags, so this is what makes AC4 visible); include each `V1_MODULE_ROUTERS` entry into the existing `v1` router (which carries the S0-006 CSRF dependency); add `v1_public = APIRouter(prefix="/v1/public")` **without** the CSRF dependency, include each `PUBLIC_V1_ROUTERS` entry into it without a further prefix, and include it into `api`. So a public route declared as `/lead-forms/{public_key}` is served at `/api/v1/public/lead-forms/{public_key}`. Public routes take no cookies and no `TenantContext`; they are listed in `GLOBAL_ROUTES` with a reason. S1-006 only fills `public_router.py` and never edits `main.py`.
+- `app/jobs/registry.py`: `JOBS = {**AUTH_JOBS, **MODULE_JOBS}` with the same duplicate check. Job names are `<module>.<verb>` (e.g. `files.generate_media`). Handlers live in the module (`app/modules/<m>/jobs.py`), use the S0-006 `JobSpec(payload_model, handler)` shape, and call that module's service with explicit `organization_id` in the payload (system functions, documented exception to "ctx first").
+- `app/models_registry.py`: import `app.modules.{contacts,leads,projects,files,dashboard}.models`.
+
+**3. Shared core helpers (added here so no S1 ticket edits `core/`):**
+- `core/money.py`: `MoneyInput`, a strict request-only type built on the S0-004 `Money`: accepts **only** a JSON string matching `^\d{1,12}(\.\d{1,2})?$` (rejects numbers, ints, negatives, a third decimal and exponents; no rounding), returns a `Decimal` quantized to 2 places. Messages: "Enter an amount like 1250.00", "Amount can't be negative", "Use at most 2 decimal places". Responses keep using `Money`. (Signed amounts, e.g. credits, get their own type when a ticket needs one.)
+- `core/permissions.py`: `require_any_permission(*perms: Perm) -> Any` (built on `get_tenant_context`, raises `PermissionDeniedError` if the context has none of them) and `TenantContext.has_any(*perms) -> bool`.
+- `core/pagination.py`:
+  ```python
+  class CursorPage(BaseModel, Generic[T]): items: list[T]; next_cursor: str | None
+  def encode_cursor(values: Sequence[str | int | UUID | date | datetime | None]) -> str   # base64url(JSON)
+  def decode_cursor(cursor: str | None, *, arity: int) -> list[Any] | None             # bad cursor -> BusinessRuleError code "invalid_cursor"
+  CursorParam = Annotated[str | None, Query(max_length=500)]; LimitParam = Annotated[int, Query(ge=1, le=100)] (default 50)
+  ```
+  Endpoints declare a named subclass (`class ProjectPage(CursorPage[ProjectOut])`) so OpenAPI names stay clean. Keyset pagination only (no OFFSET).
+- `core/localtime.py`: `local_date(at: datetime, tz: ZoneInfo) -> date`. Uses stdlib `zoneinfo`; the `tzdata` package is added as a runtime dependency (DR-0004, proposed) because slim/Vercel images may lack system tz data.
+
+**4. Team directory and org helpers (orgs module, AC6/AC7/AC9).** Final names: `orgs.service.list_team_members(db, ctx)` for the picker list and `orgs.service.get_team_member(db, ctx, user_id)` for validating one picked user (salesperson, follow-up assignee, project team).
+```python
+# app/modules/orgs/service.py
+async def list_team_members(db, ctx) -> list[TeamMemberOut]                 # ctx.require(APP_ACCESS)
+async def get_team_member(db, ctx, user_id: UUID) -> TeamMemberOut | None   # for validating pickers (salesperson, assignee, project team)
+async def get_display_names(db, ctx, user_ids: Collection[UUID]) -> dict[UUID, str]   # any user id stored on this org's rows, incl. former members
+async def get_org_timezone(db, ctx) -> ZoneInfo                              # settings["timezone"] if valid, else DEFAULT_ORG_TIMEZONE
+async def org_today(db, ctx, *, now: datetime | None = None) -> date
+# app/modules/auth/service.py (new, called only by orgs)
+async def get_user_names(db, user_ids: Collection[UUID]) -> dict[UUID, str]
+```
+- `TeamMemberOut{id: UUID (membership id), user_id: UUID, name: str, role: Role}`. `name` is `users.name`, or "Unnamed teammate" when empty. **No email**, ever.
+- Members = rows in `memberships` for `ctx.organization_id` whose role is one of owner, project_manager, field, office (client and sub roles are never "team"). Removed members have no membership row (S0-007 hard-deletes), so they drop out. Sorted by `lower(name), id`. No pagination (bounded by team size).
+- Endpoint: `GET /api/v1/organizations/current/members` (orgs router, tag `orgs`), dependency `require_permission(Perm.APP_ACCESS)`, response `list[TeamMemberOut]`. Anonymous 401, non-member 404 (from `get_tenant_context`), Client/Sub 403.
+
+### Tenancy registry and harness changes (AC5, AC7)
+Turn `backend/tests/tenancy/registry.py` into an aggregator over a sections package, and extend the harness so the S1 shapes (create routes, nested paths, aggregates) can be registered without weakening it.
+```
+backend/tests/tenancy/sections/__init__.py
+backend/tests/tenancy/sections/core.py     # every S0 entry moves here unchanged, plus the team route (below)
+```
+- `registry.py` auto-discovers every module in `sections/` (`pkgutil.iter_modules`), and concatenates each section's `RESOURCES: list[TenantResource]`, `GLOBAL_TABLES: dict[str, str]`, `GLOBAL_ROUTES: dict[str, str]`, `SCOPED_ROUTES: list[ScopedRoute]`. Duplicate keys across sections fail the coverage test. **A later ticket adds a new file `sections/<module>_<area>.py`; it never edits `registry.py` or another ticket's section.** Section files used in S1 (one file per ticket area, each exporting the four standard names): `contacts.py` (S1-002), `leads_core.py` (S1-003), `leads_activity.py` (S1-005), `leads_public_form.py` (S1-006), `leads_form_settings.py` (S1-007) (these replace the `LEADS_CORE`/`LEADS_ACTIVITY`/... named lists in the leads layout doc, with the same ownership), `projects_core.py`, `projects_people.py`, `projects_overview.py`, `files_core.py`, `files_folders.py`, `files_media.py`, `dashboard.py`.
+- Harness extensions (`harness.py`, `registry.py` types):
+  1. `create` may return `UUID` **or** `RecordRef(id: UUID, path_params: dict[str, UUID])`. Route templates are filled from `{"id": id, **path_params}`, so nested routes like `GET /api/v1/projects/{project_id}/files` can be registered as a resource op.
+  2. For a `list` op whose template has path parameters, A's call with B's parent IDs may return **404** (as well as 200 with no B UUIDs). The positive control still requires A's own record in A's own list.
+  3. `ScopedRoute(route: str, proof: str)`: a tenant route that is not a get/list/update/delete of one resource (create, complete, link, aggregate). Coverage accepts it only if `route_uses_tenant_context` is true and `proof` (a pytest node id such as `tests/files/test_files_isolation.py::test_upload_intent_foreign_project_404`) resolves to an existing test function (import + `getattr`). The proof test must show A's user acting on B's IDs gets 404 and B's rows are unchanged.
+  4. Several `TenantResource` entries may share one table (e.g. `project` and `project_overview`).
+  5. **Paginated lists:** the `list` check reads items from a top-level JSON array **or** from `body["items"]` (the `CursorPage` shape); at the service layer, from a sequence or from `.items`. The raw-text "no B UUIDs" check is unchanged.
+  6. **Action routes:** `ApiOps.actions: tuple[ApiAction, ...]` and `ServiceOps.actions` likewise, where `ApiAction(route: str, body: Callable[[], dict[str, Any]] | None = None)`, e.g. `ApiAction("POST /api/v1/projects/{id}/status", lambda: {"status": "in_progress"})`, `ApiAction("POST /api/v1/lead-forms/{id}/rotate-key")`, `ApiAction("GET /api/v1/files/{id}/download-link")`. For each action the harness runs A's client on B's record (expects 404, B's row snapshot unchanged, B's UUIDs absent from the body) and a positive control on A's record (expects 2xx). Ids look like `project-action0-api`. Use actions for any `{id}`-addressed route; keep `ScopedRoute` for creates and aggregates that have no single target record.
+- Team route entry in `sections/core.py`: the existing `memberships` resource gets `api=ApiOps(list="GET /api/v1/organizations/current/members")` (item `id` is the membership id, so the harness positive control works).
+- Test conventions for S1 (put in `.github/CONTRIBUTING.md`): module fixtures and factories live in `tests/<module>/conftest.py` and `tests/<module>/factories.py`; nobody edits `tests/conftest.py` or `tests/factories.py` in S1.
+
+### Frontend
+**Navigation (AC1, AC8).** `src/app/nav.ts` exports `NAV_ITEMS: readonly NavItem[]` where `NavItem = {label; to; icon: LucideIcon; anyOf: readonly Perm[] | null}`:
+
+| Label | to | anyOf |
+|---|---|---|
+| Dashboard | `/` | null (any builder user) |
+| Leads | `/leads` | `leads.manage` |
+| Contacts | `/contacts` | `contacts.manage` |
+| Projects | `/projects` | `projects.view_all`, `projects.view_assigned` |
+
+`components/layout/NavLinks.tsx` renders `NAV_ITEMS` filtered by `useAnyPermission` (desktop sidebar and mobile Sheet both use it; rows `min-h-11`). The DEV-only portal preview links stay. Module sub-navigation (e.g. Leads list/board/follow-ups/form settings) lives inside the module's own pages, not in `NAV_ITEMS`.
+
+**Shared pieces (new):** `features/orgs/perms.ts` (`PERM` const object mirroring `core/permissions.Perm` values, `type Perm`); `useAnyPermission(...perms)` next to S0-007's `usePermission`; `components/RequirePermission.tsx` (`anyOf`, renders children or `NotAllowedPage`); `components/NotAllowedPage.tsx` ("You don't have access to this page", link home); `components/PlaceholderPage.tsx` (heading + "Coming soon in this sprint"); `components/EmptyState.tsx` (icon, title, text, optional action); `lib/money.ts` `formatMoney(value: string): string` (groups digits by string manipulation, never parses to a float; `"1234.50"` -> `"$1,234.50"`, `"-5.00"` -> `"-$5.00"`) and `moneyInputSchema` (Zod mirror of `MoneyInput`); all S1 screens use these (no per-feature formatters); `lib/pagination.ts`: `cursorPageParams` (`initialPageParam: undefined`, `getNextPageParam: (last: {next_cursor: string | null}) => last.next_cursor ?? undefined`) and `flattenPages<T>(data): T[]`, for `useInfiniteQuery` over any `CursorPage`; `components/LoadMoreButton.tsx`; **shadcn components added once here** (run in the `web` container): `badge`, `dialog`, `alert-dialog`, `textarea`, `checkbox`, `switch`, `skeleton`, `table`, `separator`, `dropdown-menu` and `label` if not already present (S0 added `button`, `input`, `card`, `sonner`, `sheet`, `alert`). Native `<select>` is the S1 picker pattern (no `cmdk`/combobox dependency). A ticket that needs another shadcn component adds it in its own PR (identical CLI output if two do); `features/team/useTeamMembers.ts` (query key `["org", orgId, "team"]`, `staleTime` 5 min) and `features/team/TeamMemberSelect.tsx` (native `<select>`, 44 px, props `{value: string | null; onChange; label; allowEmpty?}`), for S1-003/S1-005/S1-009 pickers.
+
+**Routes (AC2, AC3).** Thin route files that render a feature component; the feature component is what later tickets replace.
+
+| Route file | Renders (placeholder created here) | Later owner |
+|---|---|---|
+| `routes/_builder/leads/index.tsx` | `RequirePermission(leads.manage)` > `features/leads/LeadsPage.tsx` | leads track |
+| `routes/_builder/contacts/index.tsx` | `RequirePermission(contacts.manage)` > `features/contacts/ContactsPage.tsx` | S1-002 |
+| `routes/_builder/projects/index.tsx` | `RequirePermission(view_all, view_assigned)` > `features/projects/ProjectsPage.tsx` | S1-008 |
+| `routes/_builder/projects/$projectId.tsx` (layout) | `RequirePermission(view_all, view_assigned)` > `features/projects/frame/ProjectFrame.tsx`: `<ProjectFrameHeader projectId/>`, tab bar from `projectTabs.ts`, `<Outlet/>` | frame: frozen; `ProjectFrameHeader.tsx`: S1-008; `projectTabs.ts`: later sprints append tabs |
+| `routes/_builder/projects/$projectId/index.tsx` | Overview tab: `features/projects/overview/ProjectOverview.tsx` (`{projectId}`) | S1-008 stub, then S1-010 |
+| `routes/_builder/projects/$projectId/files.tsx` | Files tab: `features/files/FilesTab.tsx` (`{projectId}`) | S1-011 (route search params too) |
+
+- `projectTabs.ts`: `[{label: "Overview", to: "/projects/$projectId", exact: true}, {label: "Files", to: "/projects/$projectId/files"}]`. The tab bar is a horizontally scrollable row of links (`min-h-11`, `overflow-x-auto` inside the bar only, so the page has no horizontal scroll at 375 px).
+- New public pages (S1-006's hosted form) are new route files outside `_builder` (no shell, no auth guard); nothing here needs to change for them.
+
+### `vercel.json` headers (backend-dev; prepares per-ticket entries)
+Split the S0-011 catch-all header rule into three entries so S1-006 and S1-013 each edit a different entry:
+1. `{"source": "/(.*)", ...}`: the headers that apply everywhere: `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Permissions-Policy` (values unchanged).
+2. `{"source": "/((?!f/).*)", ...}`: the **app policy**, `X-Frame-Options: DENY` and the S0-011 `Content-Security-Policy` unchanged. Only S1-013 may edit this entry in S1 (CSP, if the PDF viewer needs it).
+3. No `/f/(.*)` entry yet: S1-006 adds its own entry (its CSP with `frame-ancestors *`, no `X-Frame-Options`). Since entry 2 excludes `/f/`, nothing needs to be overridden.
+
+The `/api/(.*)` and `/assets/(.*)` cache entries stay as they are. Test: `tools/` or a backend test that parses `vercel.json` and checks entry 2's regex excludes `/f/x` and matches `/`, `/projects/1`, `/api/v1/x`.
+
+### Ownership map and merge rules (for every S1 ticket)
+- **Frozen after S1-001** (edit only through a new ticket): `main.py`, `app/modules/registry.py`, `app/jobs/registry.py`, `models_registry.py`, existing `core/*` files (S1-011 adds the new `core/storage.py`), `tests/tenancy/registry.py` and `harness.py`, `tests/conftest.py`, `tests/factories.py`, `nav.ts`, `NavLinks.tsx`, `ProjectFrame.tsx`, `lib/money.ts`, `lib/pagination.ts`. `vercel.json`: S1-006 adds entry 3, S1-013 may edit entry 2, nobody else in S1.
+- **shadcn `components/ui/*`:** two branches adding the same component produce identical files; if they differ, keep the newer CLI output.
+- **Generated files** (`frontend/src/api/schema.d.ts`, `frontend/src/routeTree.gen.ts`): never hand-merge. On conflict, take `main`'s version, then `make gen-api` and `docker compose run --rm web npm run build` (the router plugin regenerates the tree), and commit the result.
+- **Alembic:** several S1 tickets add migrations in parallel. Before merging, rebase on `main`; if `alembic heads` shows two heads, set your migration's `down_revision` to `main`'s head (no merge revisions). The S0-004 single-head test enforces this.
+- **Cross-module calls** only through the service functions named in each ticket's design; FKs to another module's table are declared by table name (`ForeignKey("projects.id")`), never by importing its model.
+
+### Security and tenancy
+- Team directory: tenant-scoped by `ctx.organization_id`, `app.access` required, response has no email or credential data; outsiders 404, Client/Sub 403.
+- Placeholder screens hide by permission (UI only); every S1 endpoint enforces with `require_permission`/`require_any_permission` **and** `ctx.require` in its service.
+- The public router mount has no CSRF and no tenant dependency by design; the harness forces each public route into `GLOBAL_ROUTES` with a reason.
+
+### Tests to write
+| AC | Tests |
+|---|---|
+| AC1 | FE `NavLinks.test.tsx`: Owner sees 4 entries; Field sees Dashboard + Projects only; Office sees Dashboard, Contacts, Projects |
+| AC2 | FE `placeholders.test.tsx`: each route renders its heading and "Coming soon in this sprint", no console errors (S0-005 setup fails on `console.error`); Field opening `/leads` and `/contacts` sees `NotAllowedPage` |
+| AC3 | FE `projectFrame.test.tsx`: `/projects/<uuid>` shows tabs Overview and Files with Overview active; `/projects/<uuid>/files` shows the Files placeholder |
+| AC4 | `tests/test_module_wiring.py`: OpenAPI `tags` contains contacts, leads, projects, files, dashboard; every `PUBLIC_V1_ROUTERS` route path starts with `/api/v1/public/` and has no CSRF dependency; `MODULE_JOBS` duplicate names raise; `models_registry` imports each module |
+| AC5 | `tests/tenancy/test_registry_sections.py`: a fake extra section is discovered; duplicate keys across sections fail; `ScopedRoute` with a missing proof function fails; `RecordRef` path params fill templates; nested list 404 accepted; `{items: [...]}` list shape read; `ApiAction` leak caught by the self-test probe (a leaky `POST /probe/{id}/touch`) and the scoped variant passes; existing `test_registry_coverage.py` passes |
+| shared helpers | `tests/core/test_money_input.py` (`"10"`, `"10.5"`, `"10.50"` OK; `10`, `10.5` JSON numbers, `"-1"`, `"1.005"`, `"1e3"`, 13 integer digits rejected with the messages above); `tests/core/test_pagination.py` (round trip, bad cursor 422); FE `money.test.ts`, `pagination.test.ts`; `vercel.json` header test |
+| AC6 | `tests/orgs/test_team_directory.py::test_lists_members_sorted_without_email` (raw body has no `@`), `::test_excludes_client_and_sub_roles` |
+| AC7 | `::test_client_and_sub_403`, `::test_non_member_404`, `::test_anonymous_401`; isolation via registry (`memberships-list-api`) |
+| AC8 | FE `NavLinks.test.tsx` mobile Sheet contains the same entries with `min-h-11`; manual 375 px check recorded |
+| AC9 | `::test_single_member_org`, `::test_removed_member_not_listed`; `tests/orgs/test_org_time.py` (fallback zone, invalid zone falls back, `org_today` across UTC midnight) |
+
+### Risks and open questions
+1. **Organization time zone** is needed by S1-005, S1-010, S1-013, S1-014 but no screen sets it. Default `America/New_York` until M1 org settings. Suggest PM adds "capture the browser time zone at organization creation" to a Sprint 1 or M1 ticket.
+2. Aligned with `docs/architecture/sprint1-leads-contacts-layout.md` (public router slot, prefix-less module routers, `list_team_members`, merge rules). One correction to that doc: the leads registry is four section **files** (`leads_core.py`, `leads_activity.py`, `leads_public_form.py`, `leads_form_settings.py`) rather than four named lists in one file, and leads screens use `lib/money.ts` instead of a `features/leads/formatMoney.ts` copy.
+3. S0-005..S0-010 are designed but not yet built; names here follow their designs and may need small renames at build time.
+
+### Work split and order
+1. backend-dev: module packages, `modules/registry.py`, `main.py`, jobs registry, `models_registry`, core helpers, orgs/auth service additions and endpoint, tenancy sections and harness extensions, tests. Then `make gen-api`-ready.
+2. frontend-dev: `make gen-api`; nav, shared components, perms, team hook/select, routes and placeholders, tests.
+3. Merge within day 1. **Can be built in parallel with:** nothing (every S1 ticket builds on it).
+
+---
+
+## Build notes
+*(backend-dev / frontend-dev)*
+
+## Test evidence
+*(backend-dev / frontend-dev / orchestrator)*
+
+---
+
+## Review
+*(code-reviewer)*

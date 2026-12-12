@@ -1,0 +1,156 @@
+# S1-012: File folders and sharing flags (visible to client / visible to subs)
+
+| Field | Value |
+|---|---|
+| Status | approved |
+| Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
+| MVP module | M9 Files and photos |
+| Size | M |
+| Dependencies | S1-011 |
+| Branch | `ticket/S1-012-file-folders-and-sharing-flags` |
+
+---
+
+## User story
+As a **project manager**, I want **my project files organized in folders like Plans, Contracts, Permits and Photos, and to choose what clients and subs may see**, so that **documents are easy to find and I never share something by accident**.
+
+## Context
+MVP spec M9: "a folder tree (Plans, Contracts, Permits, Photos…) ... and visibility flags per file or folder." Mission principle 5 (shared by choice) and CLAUDE.md rule 7: client- and sub-facing data respects `visible_to_client` and `visible_to_subs`. Client and sub portals arrive in Sprints 5 and 6, but the rule must be correct and tested now so those tickets simply call it. This ticket adds the folder tree, moving files, the two sharing toggles and the shared-listing rule in the files service.
+
+## Acceptance criteria
+- [ ] AC1: Given any project, when the user first opens its Files tab, then four default folders exist: Plans, Contracts, Permits, Photos. They are created once per project (opening twice, or two users opening at the same moment, never creates duplicates), and files uploaded earlier appear under "Unfiled" at the top level.
+- [ ] AC2: Given the Files tab, when a user with `files.manage` creates a folder (name 1 to 80 characters, unique among siblings, case-insensitive) inside the root or inside another folder up to 3 levels deep, then it appears in the tree. A duplicate name or a fourth level is rejected with a clear message.
+- [ ] AC3: Given a folder, when the user renames it, then files stay inside; when the user removes it, then it must be empty (otherwise a message says "Move or remove the files first") and the removal is a soft delete. Default folders can be renamed and removed like any other.
+- [ ] AC4: Given a file, when the user moves it to another folder (a "Move to" menu that works with touch, plus drag and drop on desktop), then it appears there after reload. Moving to a folder in a different project, or to a removed folder, is rejected (404). Uploading while a folder is open places the new file in that folder.
+- [ ] AC5: Given a file or a folder, when a user with `files.manage` turns on "Share with client" or "Share with subs", then the flag is saved and the item shows a small badge for each flag that is on. Both flags are off by default for every file and folder, including ones created by upload, move or the default set.
+- [ ] AC6: Sharing rule, defined in the files service for later portals: a file is visible to a client only if its own `visible_to_client` is on AND every folder above it has `visible_to_client` on; the same rule applies separately to subs with `visible_to_subs`. Turning a folder off hides everything inside it from that audience without changing the flags of the files inside. A unit test covers each combination across nested folders. An unfiled file uses only its own flag.
+- [ ] AC7: When a user turns on sharing for a folder, a confirmation shows how many files inside are also marked shared, so the effect is clear. Sharing changes (who, what, on or off) are recorded in the audit log.
+- [ ] AC8: A files service function lists, for a project, the files visible to a given audience (client or sub) using the rule in AC6; and a signed download link can only be issued to a client or sub for a file passing that rule (404 otherwise). No client- or sub-facing endpoint is exposed in this ticket; tests call the service directly and prove that a file with the flag off, a file in a folder with the flag off and a removed file are all excluded.
+- [ ] AC9: Permissions: Owner, Project Manager, Office, Field (`files.manage`) can manage folders and flags on projects they can see; Client and Sub roles get 403 on all builder endpoints. Budgets, contract values and internal notes are never part of any file listing.
+- [ ] AC10: Tenancy: another organization cannot list, create, rename, remove or move into these folders (404). The new folder table is registered in the tenant-isolation registry with get, list, update and delete isolation tests; a file cannot be moved into a folder of another organization or project.
+- [ ] AC11: Mobile: the folder tree collapses into a breadcrumb plus a folder list at 375 px, the "Move to" and sharing controls are reachable with 44 px targets, and creating a folder works with the on-screen keyboard.
+- [ ] AC12: Empty states: an empty folder shows "This folder is empty"; the breadcrumb always lets the user get back to the top.
+
+## Out of scope
+- The client and sub portals that consume the shared listing (Sprints 5 and 6).
+- Per-user or per-company permissions, link sharing with an outside address.
+- Bulk move and bulk share, folder templates per business type (M1 onboarding).
+- Photo gallery (S1-013).
+
+## Dependencies
+- **Depends on:** S1-011 (files, Files tab, storage).
+- **Blocks:** nothing in S1 (M13 and M14 later).
+- **Can be built in parallel with:** S1-013 (it must keep its changes to the folder tree and flags code, while S1-013 owns previews and gallery; they meet only at the file row, so agree the row component's extension points in design), plus the leads track (S1-003 to S1-007) and the projects track (S1-009, S1-010).
+
+---
+
+## Technical approach
+*(cto-architect)*
+
+Fills the S1-011 extension points owned by this ticket. **Owns:** `files/models.py` (adds `FileFolder` + FK), `files/service_folders.py`, `files/sharing.py`, `files/schemas_folders.py`, `files/router_folders.py`, `tests/tenancy/sections/files_folders.py`, `frontend/src/features/files/folders/**` and `sharing/**`. **Must not touch:** `service.py`, `schemas.py`, `router.py`, `FilesTab.tsx`, `FileRow.tsx`, `FileRowMenu.tsx`, anything under `media/` (S1-013).
+
+### Data (one add-only migration `…_file_folders`)
+| Table | Columns | Indexes / constraints |
+|---|---|---|
+| `file_folders` | `id`, `organization_id UUID NOT NULL FK organizations`, `project_id UUID NOT NULL FK projects`, `parent_id UUID NULL FK file_folders`, `path_ids uuid[] NOT NULL` (ancestor ids then own id; folders never move, so it never changes), `depth smallint NOT NULL CHECK (depth BETWEEN 1 AND 3)`, `name varchar(80) NOT NULL`, `system_key varchar(20) NULL` (`plans`,`contracts`,`permits`,`photos`), `visible_to_client bool NOT NULL default false`, `visible_to_subs bool NOT NULL default false`, `created_by_user_id UUID NULL`, timestamps, `deleted_at NULL` | unique index `(organization_id, project_id, parent_id, lower(name)) NULLS NOT DISTINCT WHERE deleted_at IS NULL` (sibling names, case-insensitive; PG16); unique `(organization_id, project_id, system_key)` (all rows, so a removed default is never recreated); `ix (organization_id, project_id)`; GIN on `path_ids` |
+| `project_files` (existing) | add FK `folder_id → file_folders.id` | `NOT VALID` then `VALIDATE` in the same migration (all values are NULL today) |
+
+### Sharing rule (AC6), `files/sharing.py`
+```python
+class Audience(StrEnum): CLIENT = "client"; SUB = "sub"          # unchanged from S1-011
+def is_visible(file_flag: bool, ancestor_flags: Sequence[bool]) -> bool   # file_flag and all(ancestor_flags); unfiled -> ancestor_flags == []
+def visible_to_audience(audience: Audience) -> ColumnElement[bool]
+def folder_visible_to_audience(audience: Audience) -> ColumnElement[bool]   # same rule for a folder (its own flag and all ancestors)
+async def list_files_for_audience(db, ctx, *, project_id: UUID, audience: Audience, folder_id: UUID | None = None) -> list[FileOut]
+async def get_download_link_for_audience(db, ctx, *, file_id: UUID, audience: Audience) -> SignedLinkOut   # NotFoundError unless visible
+```
+`visible_to_audience(CLIENT)` is, in SQL terms, `project_files.visible_to_client AND (project_files.folder_id IS NULL OR NOT EXISTS (SELECT 1 FROM file_folders f JOIN file_folders a ON a.id = ANY(f.path_ids) WHERE f.id = project_files.folder_id AND (a.visible_to_client IS FALSE OR a.deleted_at IS NOT NULL)))`; SUB uses `visible_to_subs`. The audience functions also require `status='ready'`, `deleted_at IS NULL` and `organization_id = ctx.org`. They do **not** check project visibility or portal membership: the portal tickets (M13/M14) call them after checking that the client/sub belongs to the project (documented in the docstring). Turning a folder off hides its subtree without touching file flags. S1-013 uses `visible_to_audience` for photos.
+
+### Backend: folders (`service_folders.py`, `schemas_folders.py`, `router_folders.py`)
+```python
+async def ensure_default_folders(db, ctx, project_id) -> None   # INSERT 4 rows ... ON CONFLICT (organization_id, project_id, system_key) DO NOTHING
+async def list_folders(db, ctx, project_id) -> list[FolderOut]  # calls ensure_default_folders first
+async def create_folder(db, ctx, project_id, data: FolderCreate) -> FolderOut
+async def update_folder(db, ctx, folder_id, data: FolderUpdate) -> FolderOut      # rename and/or flags
+async def remove_folder(db, ctx, folder_id) -> None
+async def share_impact(db, ctx, folder_id, audience: Audience) -> ShareImpactOut
+async def move_file(db, ctx, file_id, folder_id: UUID | None) -> FileOut
+async def set_file_sharing(db, ctx, file_id, data: FileSharingUpdate) -> FileOut
+async def resolve_target_folder(db, ctx, *, project_id, folder_id) -> UUID | None  # replaces the S1-011 stub, same signature
+```
+All require `FILES_MANAGE` and `projects.service.require_visible_project`; file access uses S1-011's `load_visible_file`, output uses `to_file_outs`.
+- `FolderOut{id, parent_id, name, depth, is_default: bool, visible_to_client, visible_to_subs, file_count (direct, ready, not removed), child_count}`; `FolderCreate{name: 1..80 trimmed, parent_id: UUID | None}`; `FolderUpdate{name?, visible_to_client?, visible_to_subs?}`; `ShareImpactOut{file_count, shared_file_count}` (whole subtree, via `path_ids @> ARRAY[:id]`); `MoveFileIn{folder_id: UUID | None}`; `FileSharingUpdate{visible_to_client?: bool, visible_to_subs?: bool}`.
+- **Defaults (AC1):** names Plans, Contracts, Permits, Photos at the top level, flags off. The unique `system_key` index makes concurrent first opens safe and keeps removed or renamed defaults from coming back. If a user-made top-level folder already has a default's name, that default is skipped (`ON CONFLICT DO NOTHING` also covers the sibling-name index).
+- **Create (AC2):** parent must be a live folder in the same project (`SELECT … FOR SHARE`), else 404; `depth = parent.depth + 1`, over 3 gives 422 code `folder_too_deep` ("Folders can be at most 3 levels deep."); sibling-name `IntegrityError` gives 422 code `folder_name_taken` on `body.name`.
+- **Remove (AC3):** `SELECT … FOR UPDATE` on the folder; any ready, non-removed file or live child folder gives 422 code `folder_not_empty` ("Move or remove the files first."); else soft delete.
+- **Move / upload target (AC4):** `resolve_target_folder` locks the target `FOR SHARE` (so a concurrent remove waits), requires same org, same project, not removed; otherwise `NotFoundError`. `move_file` uses it; `None` moves to Unfiled.
+- **Flags and audit (AC5, AC7):** in `update_folder` and `set_file_sharing`, for each flag that actually changes, `audit.service.record(action="files.sharing_changed", entity_type="file"|"folder", entity_id, metadata={"audience": "client"|"sub", "from": bool, "to": bool, "name": …})` in the same transaction.
+
+**Endpoints (tag `files`; handler names prefixed `folders_`):**
+| Method, path | Body / query | Response |
+|---|---|---|
+| `GET /api/v1/projects/{project_id}/folders` | | `list[FolderOut]` (whole tree, flat) |
+| `POST /api/v1/projects/{project_id}/folders` | `FolderCreate` | 201 `FolderOut` |
+| `GET /api/v1/folders/{id}` | | `FolderOut` |
+| `PATCH /api/v1/folders/{id}` | `FolderUpdate` | `FolderOut` |
+| `DELETE /api/v1/folders/{id}` | | 204 |
+| `GET /api/v1/folders/{id}/share-impact` | `audience` | `ShareImpactOut` |
+| `POST /api/v1/files/{id}/move` | `MoveFileIn` | `FileOut` |
+| `PATCH /api/v1/files/{id}/sharing` | `FileSharingUpdate` | `FileOut` |
+All `require_permission(FILES_MANAGE)`; Client/Sub 403; foreign or invisible 404.
+
+**Tenancy registry (`sections/files_folders.py`):** resource `file_folder` (get, list via `RecordRef(path_params={"project_id"})`, update PATCH `{"name": "Renamed"}`, delete, `actions=(ApiAction("GET /api/v1/folders/{id}/share-impact"),)`; the `audience` query parameter defaults to `client`); a second resource `project_file_sharing` on `project_files` with `actions` for `POST /api/v1/files/{id}/move` (body `{"folder_id": null}`) and `PATCH /api/v1/files/{id}/sharing` (body `{"visible_to_client": true}`); `ScopedRoute` for folder create, with proofs in `tests/files/test_folders_isolation.py`, which also covers "move A's file into B's folder 404" and "move into another project's folder 404".
+
+### Frontend (`features/files/folders/`, `features/files/sharing/`)
+- `api.ts`: `useFolders(projectId)` key `["org", orgId, "projects", projectId, "folders"]`; mutations invalidate folders and the files list prefix.
+- `FolderNav.tsx` (fills the slot): reads `folder` from `useFilesSearch()`, writes it with `useSetFilesSearch()`.
+  - `md` and up: a left tree inside the Files tab (Unfiled/top, then folders, expandable, 3 levels), each folder a drop target for `application/x-bm-file-id` (calls move), plus "New folder".
+  - Below `md`: breadcrumb (Files > Plans > Structural; first crumb always returns to the top, AC12) and a list of child folders as 44 px rows above the files.
+  - Folder row menu: Rename, Share with client, Share with subs, Remove. Turning sharing **on** first calls `share-impact` and shows "This shares the folder. N of M files inside are also marked shared and will become visible." (AC7); off needs no confirm. Remove errors show the server message.
+  - Folder badges ("Client", "Subs") use the same `SharingBadges` component.
+- `FileRowMenuExtras.tsx` (fills the slot): "Move to…" opens `MoveToSheet` (bottom sheet, folder tree as 44 px rows, "Unfiled" option), and two checkbox items "Share with client", "Share with subs" (PATCH sharing).
+- `sharing/FileBadges.tsx` (fills the slot) and `sharing/SharingBadges.tsx`: small badges for each flag that is on, with `aria-label` "Shared with client" / "Shared with subs".
+- `CreateFolderDialog.tsx`: single input, `enterKeyHint="done"`, server errors on the field.
+- Uploading while a folder is open already works: S1-011's upload queue sends `folder` from the URL; this ticket's `resolve_target_folder` makes it valid.
+
+### Security and tenancy
+- Folder ids are always checked against org and project; files can't be moved across projects or orgs.
+- Flags default off at every creation path (DB defaults; no API sets them on create).
+- The audience rule is one SQL predicate plus a pure mirror, tested against each other; S1-013 and the portals reuse it, so there is one definition.
+- No client/sub endpoint added; file listings carry only `FileOut` (no budget, contract or notes data).
+
+### Tests to write (`backend/tests/files/test_folders*.py`, `test_sharing*.py`)
+| AC | Tests |
+|---|---|
+| AC1 | `::test_defaults_created_once` (two calls), `::test_defaults_concurrent` (two sessions with `asyncio.gather`), `::test_removed_default_not_recreated`, `::test_existing_files_are_unfiled` |
+| AC2 | `::test_create_nested_to_depth_3`, `::test_fourth_level_422`, `::test_duplicate_sibling_case_insensitive_422`, `::test_same_name_different_parent_ok`, name length 0/81 |
+| AC3 | `::test_rename_keeps_files`, `::test_remove_nonempty_422`, `::test_remove_empty_soft_deletes`, defaults removable |
+| AC4 | `::test_move_and_list`, `::test_move_to_other_project_folder_404`, `::test_move_to_removed_folder_404`, `::test_upload_into_folder` |
+| AC5 | `::test_flags_default_off_everywhere` (upload, move, default folders, created folders) |
+| AC6 | `test_sharing_rule.py`: pure `is_visible` truth table; DB parity test builds every flag combination for a file at depths 0–3 (2^4 cases per audience) and asserts `visible_to_audience` matches `is_visible`; client and sub independent |
+| AC7 | `::test_share_impact_counts`, `::test_sharing_audited_only_on_change` |
+| AC8 | `test_audience_listing.py`: flag off, folder off, removed file, pending file all excluded; `get_download_link_for_audience` 404 for each |
+| AC9 | `test_folders_access.py` role matrix; Client/Sub 403 |
+| AC10 | registry isolation + proofs |
+| AC11, AC12 | FE `FolderNav.test.tsx` (breadcrumb at mobile width, back to top, child folder rows), `MoveToSheet.test.tsx`, `CreateFolderDialog.test.tsx`; manual 375 px check |
+
+### Risks and open questions
+- Moving folders (not only files) is out of scope; `path_ids` relies on that. A later "move folder" ticket must rewrite `path_ids` for the subtree.
+
+### Work split and order
+1. backend-dev: migration, model, sharing, folders service, router, registry section, tests. 2. frontend-dev: `make gen-api`, folder nav, menus, badges, dialogs, tests.
+
+**Parallel with:** S1-013 (they meet only at the S1-011 extension points above; if both finish together, merge this one first so S1-013's audience test runs against the folder-aware rule), S1-009, S1-010, S1-014, S1-003..S1-007. Starts after S1-011 is merged.
+
+---
+
+## Build notes
+*(backend-dev / frontend-dev)*
+
+## Test evidence
+*(backend-dev / frontend-dev / orchestrator)*
+
+---
+
+## Review
+*(code-reviewer)*

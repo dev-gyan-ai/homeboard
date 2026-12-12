@@ -1,0 +1,165 @@
+# S1-008: Projects: create, edit, list and access
+
+| Field | Value |
+|---|---|
+| Status | approved |
+| Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
+| MVP module | M3 Projects |
+| Size | M |
+| Dependencies | S1-001 |
+| Branch | `ticket/S1-008-projects-core` |
+
+---
+
+## User story
+As a **project manager**, I want **to create a project with its address, contract details and dates and to see all my projects in a list**, so that **every job has one home that the schedule, files, logs and invoices can attach to**.
+
+## Context
+MVP spec M3 fields: name, number, address, clients, team members, contract type (fixed price or cost-plus), contract value, start date and projected completion, status (Pre-construction, In progress, Warranty, Closed). This ticket delivers the project record, the list and who may see which project (spec §4: Field sees assigned projects only). Team and client assignment screens are S1-009; the dashboard is S1-010; files are S1-011 onward. Converting a lead to a project is Sprint 3. In this sprint a project is created manually. The contract value is a financial figure: Field users never see it, and clients never see budgets (portal arrives in Sprint 5).
+
+## Acceptance criteria
+- [ ] AC1: Given a user with `projects.manage`, when they create a project with a name (required), optional project number, address (street, city, state, postal code), contract type (Fixed price or Cost-plus), contract value, start date and projected completion date, then the project is saved with status Pre-construction and appears in the project list.
+- [ ] AC2: Project number: when left blank, the next number for the organization is assigned automatically (for example `P-0001`, then `P-0002`), and two simultaneous creations never get the same number. A number typed by the user must be unique within the organization (422 naming the field if not); the same number may exist in another organization.
+- [ ] AC3: Money and dates: contract value has at most 2 decimal places, is not negative, is stored as `NUMERIC(14,2)` and returned as a string with 2 decimals; a projected completion date earlier than the start date is rejected with a field error; a name over 120 characters or empty is rejected.
+- [ ] AC4: Contract value changes (set, edit) write an audit-log entry with the old and new values and the actor, because it is a financial figure.
+- [ ] AC5: Given projects in several statuses, when the user opens the list, then it shows name, number, address, status and (to roles allowed to see money) contract value; it can filter by status (default: not Closed) and search by name, number or address, with pagination. An "Open in maps" link on the address opens the address in a map service (no embedded map in this ticket).
+- [ ] AC6: Status can be changed to any of Pre-construction, In progress, Warranty, Closed by users with `projects.manage`; each change is recorded with who and when. Closed projects are hidden from the default list but remain readable.
+- [ ] AC7: Archiving a project removes it from lists but is a soft delete; nothing is hard-deleted.
+- [ ] AC8: Access rules: Owner, Office and Project Manager see all projects (`projects.view_all`); a Field user sees only projects they are a team member of (`projects.view_assigned`) and the creator of a project is added to its team automatically; opening a project the user cannot see returns 404 (not 403). Only Owner and Project Manager can create, edit, change status or archive; Office, Field get 403 on those actions.
+- [ ] AC9: Field users never receive the contract value, contract type's amount or any other financial field: the field is absent from the API response and the screen for roles without `financials.view`.
+- [ ] AC10: Tenancy: another organization cannot list, read, update, change status or archive these projects (404). The new tables (project, project team membership) are registered in the tenant-isolation registry with get, list, update and delete isolation tests.
+- [ ] AC11: Other S1 tickets can fetch a project the current user may see, and check that the user can see it, through a projects service interface (used by files and the dashboard).
+- [ ] AC12: Mobile: the list becomes cards at 375 px, the create form is a single column with 44 px targets, and date inputs use the phone's native pickers.
+- [ ] AC13: Empty state: with no projects the list shows "Create your first project"; for a Field user with no assignments it says "You haven't been added to any projects yet."
+
+## Out of scope
+- Assigning or changing team members and clients (S1-009).
+- Job dashboard content (S1-010), files (S1-011 onward).
+- Convert lead to project (Sprint 3), project templates, project copy.
+- Embedded map and geocoding, project photo or cover image.
+- Plan-based project limits (Sprint 6 billing).
+
+## Dependencies
+- **Depends on:** S1-001 (module wiring, project detail frame, team directory).
+- **Blocks:** S1-009, S1-010, S1-011 (files need a project to attach to), S1-014.
+- **Can be built in parallel with:** S1-002, S1-003 and the leads track; S1-011 can start once the projects service interface (AC11) is agreed in the design. It owns only the projects module and the project list/create/edit screens plus the Overview tab frame from S1-001.
+
+---
+
+## Technical approach
+*(cto-architect)*
+
+Builds on the S1-001 contract (module `app/modules/projects/`, `core/pagination.py`, `require_any_permission`, tenancy sections, project frame).
+
+### Data (one add-only migration `…_projects`)
+| Table | Columns | Indexes / constraints |
+|---|---|---|
+| `projects` | `id` (uuid7), `organization_id UUID NOT NULL FK organizations`, `number varchar(20) NOT NULL`, `name varchar(120) NOT NULL`, `street varchar(200) NULL`, `city varchar(100) NULL`, `state varchar(50) NULL`, `postal_code varchar(20) NULL`, `contract_type varchar(20) NULL` CHECK in (`fixed_price`,`cost_plus`), `contract_value NUMERIC(14,2) NULL` CHECK `>= 0`, `start_date date NULL`, `projected_completion_date date NULL`, `status varchar(20) NOT NULL default 'pre_construction'` CHECK in (`pre_construction`,`in_progress`,`warranty`,`closed`), `status_changed_at timestamptz NOT NULL default now()`, `status_changed_by_user_id UUID NULL`, `created_by_user_id UUID NOT NULL`, `updated_by_user_id UUID NULL`, `search_text text GENERATED ALWAYS AS (lower(name || ' ' || number || ' ' || coalesce(street,'') || ' ' || coalesce(city,'') || ' ' || coalesce(state,'') || ' ' || coalesce(postal_code,''))) STORED`, timestamps, `deleted_at NULL` (archive) | CHECK `projected_completion_date >= start_date` (when both set); `uq` unique index `(organization_id, lower(number))` (archived rows included, so a number is never reused); `ix (organization_id, status, deleted_at)`; GIN `gin_trgm_ops` on `search_text` |
+| `project_team_members` | `id`, `organization_id`, `project_id UUID NOT NULL FK projects`, `user_id UUID NOT NULL FK users`, `added_by_user_id UUID NULL`, `created_at` | unique `(organization_id, project_id, user_id)`; `ix (organization_id, user_id)` (Field visibility lookups) |
+| `project_number_sequences` | `organization_id UUID PK FK organizations`, `last_value int NOT NULL` | PK is led by `organization_id` |
+
+- Spec §6 has one polymorphic `ProjectMember` table. We split it into `project_team_members` (here) and `project_clients` (S1-009, FK to contacts): two simple FKs instead of a nullable either/or pair, and S1-008 doesn't wait for the contacts table. Subs get their own link in M14.
+- `lead_id` is deferred to Sprint 3 (lead to project conversion) to avoid a cross-track FK now.
+
+### Backend (`app/modules/projects/`: `models.py`, `schemas.py`, `service.py`, `router.py`; plus stubs `service_people.py`)
+**Schemas.**
+- `Address{street, city, state, postal_code}` (all optional, trimmed, max lengths as columns).
+- `ProjectCreate{name: str 1..120 trimmed, number: str | None (1..20, trimmed, pattern [A-Za-z0-9-_/. ]), address: Address | None, contract_type: ContractType | None, contract_value: MoneyInput | None (S1-001 strict input type: string only, ≤ 2 decimals, not negative), start_date: date | None, projected_completion_date: date | None}`; model validator: completion before start gives the field error on `projected_completion_date`.
+- `ProjectUpdate`: same fields, all optional (PATCH semantics with `exclude_unset`); `number` change allowed with the same uniqueness rule.
+- `ProjectStatusChange{status: ProjectStatus}`.
+- `ProjectOut{id, number, name, address: Address, contract_type, contract_value: Money | None (omitted when not allowed, see below), start_date, projected_completion_date, status, status_changed_at, created_at, people: ProjectPeopleSummary}`; `ProjectPeopleSummary{team: list[PersonRef{id, name}], client_names: list[str]}` (filled by the `service_people` hook below); `ProjectPage(CursorPage[ProjectOut])`.
+- **Financial field (AC9):** `contract_value` is set on the model only when `ctx.has(Perm.FINANCIALS_VIEW)`; routes returning `ProjectOut` use `response_model_exclude_unset=True`, so the key is **absent** for Field. Every other field is always set explicitly.
+
+**Service (public interface for other modules, AC11):**
+```python
+async def create_project(db, ctx, data: ProjectCreate) -> ProjectOut                    # PROJECTS_MANAGE
+async def update_project(db, ctx, project_id, data: ProjectUpdate) -> ProjectOut        # PROJECTS_MANAGE
+async def change_status(db, ctx, project_id, status: ProjectStatus) -> ProjectOut       # PROJECTS_MANAGE
+async def archive_project(db, ctx, project_id) -> None                                  # PROJECTS_MANAGE, sets deleted_at
+async def get_project(db, ctx, project_id) -> ProjectOut                                # visible or NotFoundError
+async def list_projects(db, ctx, *, statuses: set[ProjectStatus] | None, q: str | None, cursor, limit) -> ProjectPage
+# used by other modules
+async def require_visible_project(db, ctx, project_id) -> ProjectRef                    # NotFoundError if missing, archived, other org or not visible
+def visible_projects_clause(ctx) -> ColumnElement[bool]                                 # SQL predicate on Project for cross-project queries
+async def list_active_jobs(db, ctx, *, limit: int = 10) -> list[ProjectOut]            # status in_progress, start_date desc nulls last (S1-014)
+async def org_has_projects(db, ctx) -> bool                                             # any non-archived project in the org (S1-014)
+async def is_team_member(db, ctx, project_id, user_id) -> bool
+async def add_team_member_rows(db, ctx, project_id, user_ids) -> list[UUID]             # insert-if-absent; used by S1-009; no permission logic here
+async def remove_team_member_row(db, ctx, project_id, user_id) -> bool
+async def list_team_user_ids(db, ctx, project_id, *, lock: bool = False) -> list[UUID]  # lock=True takes FOR UPDATE (S1-009 last-manager rule)
+```
+`ProjectRef{id, name, number, status}`.
+- **Visibility rule** (`visible_projects_clause`): `organization_id = ctx.org AND deleted_at IS NULL AND (ctx.has(VIEW_ALL) OR EXISTS (team row for ctx.user_id))`. A context with neither view permission gets `false()`. Closed projects are visible (just filtered out of the default list).
+- **Numbering (AC2):** if `number` is blank: `INSERT INTO project_number_sequences (organization_id, last_value) VALUES (:org, 1) ON CONFLICT (organization_id) DO UPDATE SET last_value = project_number_sequences.last_value + 1 RETURNING last_value`, format `P-%04d`; if that number is already taken (a user typed it), take the next one (bounded loop of 50, then `ConflictError`). The upsert serializes concurrent creators per org. A user-typed duplicate is caught as `IntegrityError` on the unique index and turned into 422 `BusinessRuleError` with `details=[{field: "body.number", code: "number_taken", message: "Project number P-0007 is already used."}]`.
+- **Create** inserts the project and a team row for the creator (AC8), with `created_by_user_id`, in one transaction.
+- **Audit (AC4, AC6):** `audit.service.record(...)` in the same transaction: `project.contract_value_changed {from: "…"|null, to: "…"|null}` whenever the value is set at create or changes on update (strings, never floats); `project.status_changed {from, to}` on status change (plus `status_changed_at/by` columns for display); `project.archived`.
+- **List (AC5):** default statuses = all except `closed`; `q` matches `search_text ILIKE '%' || lower(q) || '%'` (trigram index); order `created_at DESC, id DESC`; keyset cursor `(created_at, id)`.
+- **People hook:** `service_people.py` (created here as a stub, owned by S1-009 afterwards) exposes `async def summaries_for(db, ctx, project_ids: Sequence[UUID]) -> dict[UUID, ProjectPeopleSummary]`. The stub returns team names (team rows + `orgs.service.get_display_names`) and empty `client_names`. `get_project`, `list_projects` and `list_active_jobs` call it once per page.
+
+**Endpoints** (`router.py`, tag `projects`; CSRF from S1-001):
+| Method, path | Body / query | Response | Permission |
+|---|---|---|---|
+| `GET /api/v1/projects` | `status` (repeatable), `q`, `cursor`, `limit` | `ProjectPage` | `require_any_permission(VIEW_ALL, VIEW_ASSIGNED)` |
+| `POST /api/v1/projects` | `ProjectCreate` | 201 `ProjectOut` | `PROJECTS_MANAGE` |
+| `GET /api/v1/projects/{id}` | | `ProjectOut` | any view |
+| `PATCH /api/v1/projects/{id}` | `ProjectUpdate` | `ProjectOut` | `PROJECTS_MANAGE` |
+| `POST /api/v1/projects/{id}/status` | `ProjectStatusChange` | `ProjectOut` | `PROJECTS_MANAGE` |
+| `DELETE /api/v1/projects/{id}` | | 204 (archive) | `PROJECTS_MANAGE` |
+Path params are named `id` here (the harness fills `{id}`). Unknown, foreign, archived or not-assigned projects all give 404.
+
+**Tenancy registry:** new `tests/tenancy/sections/projects_core.py`: resource `project` (table `projects`; api list (reads `items`)/get/update (`PATCH`, body `{"name": "Changed"}`)/delete, `actions=(ApiAction("POST /api/v1/projects/{id}/status", lambda: {"status": "in_progress"}),)`; service get/list); `project_number_sequences` (`no_access_path_reason="internal counter, never returned"`); `ScopedRoute` for `POST /api/v1/projects` (proof: created row has the caller's org, body cannot set `organization_id`). New `sections/projects_people.py` registers `project_team_members` with `no_access_path_reason="reachable only through its project until S1-009 adds routes"` (S1-009 then owns that file).
+
+### Frontend
+- `features/projects/api.ts`: query/mutation hooks over the generated client; keys `["org", orgId, "projects", "list", params]`, `["org", orgId, "projects", id]`; mutations invalidate `["org", orgId, "projects"]`.
+- `routes/_builder/projects/index.tsx` gets `validateSearch` (Zod): `{status?: ProjectStatus[], q?: string, new?: boolean}`; `new=true` opens the create dialog (used by S1-014's getting-started link), and filters live in the URL.
+- `ProjectsPage.tsx` (replaces placeholder): search input, status filter (chips; default "not Closed"), "New project" button (only with `projects.manage`), `useInfiniteQuery` with "Load more". Desktop: TanStack Table (name, number, address with "Open in maps", status badge, contract value via `formatMoney` only if the key is present, `ProjectPeopleCell`). Below `md`: cards with the same facts. Empty states (AC13) via `EmptyState`; Field variant text when the user lacks `projects.view_all`.
+- `ProjectFormDialog.tsx` (create and edit; full-screen Sheet below `md`): React Hook Form + Zod mirroring the API; `contract_value` input `inputMode="decimal"`, kept as a string, validated with S1-001's `moneyInputSchema`; `<input type="date">` for native pickers; contract fields hidden without `financials.view`; server `details` mapped with `applyServerErrors`.
+- `ProjectStatusControl.tsx` (select of 4 statuses, read-only badge without `projects.manage`), `ProjectActionsMenu.tsx` (Edit, Archive with confirm). Both are reused by S1-010.
+- `frame/ProjectFrameHeader.tsx` (S1-001 stub, now owned here): name, number, status badge; 404 shows "Project not found" with a link to `/projects`.
+- `overview/ProjectOverview.tsx` (stub until S1-010): basic facts + `ProjectStatusControl` + `ProjectActionsMenu` + `<ProjectPeopleSection projectId/>`.
+- Slots created here as stubs, owned by S1-009: `people/ProjectPeopleCell.tsx` (`{project: ProjectOut}`, renders team names), `people/ProjectPeopleSection.tsx` (`{projectId}`, renders nothing).
+- `lib/maps.ts` `mapsUrl(address): string | null` = `https://www.google.com/maps/search/?api=1&query=<encoded one-line address>` (opens the map app on phones); null when the address is empty.
+
+### Security and tenancy
+- Org from `TenantContext` only; every query uses `visible_projects_clause` or `organization_id` + id. Foreign and invisible projects are 404; permission failures on writes are 403 (permission is checked before lookup).
+- Contract value: omitted for roles without `financials.view`, audited on change, `NUMERIC(14,2)`/`Money` string.
+- `ctx.require` in each write service; `require_visible_project` is the single check other modules use.
+
+### Tests to write (`backend/tests/projects/`, FE next to components)
+| AC | Tests |
+|---|---|
+| AC1 | `test_projects_api.py::test_create_minimal_and_full` (status `pre_construction`, appears in list) |
+| AC2 | `test_numbering.py::test_auto_numbers_sequential`, `::test_concurrent_creates_unique` (two sessions, `asyncio.gather`), `::test_skips_user_taken_number`, `::test_typed_duplicate_422_names_field`, `::test_same_number_other_org_ok` |
+| AC3 | `::test_contract_value_rules` (3 decimals, negative, float JSON number rejected; returned `"1000.00"`), `::test_completion_before_start_422`, `::test_name_empty_and_121_chars_422` |
+| AC4 | `test_projects_audit.py` (set at create, change, unchanged value writes nothing; values are strings) |
+| AC5 | `::test_list_default_excludes_closed`, `::test_status_filter`, `::test_search_name_number_address`, `::test_cursor_pagination`; FE `mapsUrl.test.ts` |
+| AC6 | `::test_status_change_recorded` (audit row + `status_changed_by`), closed still readable by id |
+| AC7 | `::test_archive_soft_deletes` (row remains with `deleted_at`, 404 afterwards, hidden from list) |
+| AC8 | `test_projects_access.py`: Owner/Office/PM see all; Field sees only team projects; creator on team; Field get of other project 404; Office and Field writes 403 |
+| AC9 | `::test_field_response_has_no_contract_value_key` (raw JSON for get and list); FE form hides money fields for Field |
+| AC10 | registry entries + `test_isolation.py[project-*]`; proofs in `test_projects_isolation.py` |
+| AC11 | `test_projects_interface.py` (`require_visible_project` for each case; `visible_projects_clause` with Field ctx) |
+| AC12, AC13 | FE `ProjectsPage.test.tsx` (cards at mobile width via matchMedia mock, empty states both variants); manual 375 px check recorded |
+
+### Risks and open questions
+- Auto numbers skip values when a creation fails after the counter increments (acceptable; gaps are normal).
+- "Office sees all projects but cannot edit" follows the S0-007 permission map; flag if PM wants Office to edit.
+
+### Work split and order
+1. backend-dev: migration, models, schemas, service, `service_people` stub, router, registry sections, tests.
+2. frontend-dev (after `make gen-api`): hooks, list, form, status/actions, frame header, overview stub, people slot stubs, tests.
+
+**Parallel with:** S1-002..S1-007 (leads track; no shared files). S1-011 may start against the AC11 interface above (`require_visible_project`) but merges after this ticket. Not parallel with S1-009/S1-010 (they need its tables and slots).
+
+---
+
+## Build notes
+*(backend-dev / frontend-dev)*
+
+## Test evidence
+*(backend-dev / frontend-dev / orchestrator)*
+
+---
+
+## Review
+*(code-reviewer)*
