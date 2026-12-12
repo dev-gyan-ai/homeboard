@@ -11,7 +11,14 @@ import re
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Annotated, Any
 
-from pydantic import AfterValidator, BeforeValidator, PlainSerializer, WithJsonSchema
+from pydantic import (
+    AfterValidator,
+    BeforeValidator,
+    PlainSerializer,
+    PlainValidator,
+    WithJsonSchema,
+)
+from pydantic_core import PydanticCustomError
 from sqlalchemy import Numeric
 
 CENT = Decimal("0.01")
@@ -67,3 +74,34 @@ Money = Annotated[
         {"type": "string", "format": "decimal", "pattern": r"^-?[0-9]{1,12}(\.[0-9]{1,10})?$"}
     ),
 ]
+
+
+# --- Request-only strict input (S1-001) ---------------------------------------------------------
+
+_STRICT_RE = re.compile(r"[0-9]{1,12}(\.[0-9]{1,2})?")  # ASCII digits only (never `\d`)
+_NEGATIVE_RE = re.compile(r"-[0-9]{1,12}(\.[0-9]+)?")
+_TOO_PRECISE_RE = re.compile(r"[0-9]{1,12}\.[0-9]{3,}")
+MONEY_INPUT_PATTERN = r"^[0-9]{1,12}(\.[0-9]{1,2})?$"
+
+
+def _strict_money(value: Any) -> Decimal:
+    """Only a JSON string such as "1250" or "1250.50": no numbers, signs, exponents or a third
+    decimal, and no rounding. Returns the amount quantized to 2 places."""
+    if not isinstance(value, str):
+        raise PydanticCustomError("money_invalid", "Enter an amount like 1250.00")
+    if _STRICT_RE.fullmatch(value):
+        return Decimal(value).quantize(CENT)
+    if _NEGATIVE_RE.fullmatch(value):
+        raise PydanticCustomError("money_negative", "Amount can't be negative")
+    if _TOO_PRECISE_RE.fullmatch(value):
+        raise PydanticCustomError("money_too_precise", "Use at most 2 decimal places")
+    raise PydanticCustomError("money_invalid", "Enter an amount like 1250.00")
+
+
+MoneyInput = Annotated[
+    Decimal,
+    PlainValidator(_strict_money),
+    PlainSerializer(lambda d: f"{quantize_money(d):.2f}", return_type=str, when_used="json"),
+    WithJsonSchema({"type": "string", "format": "decimal", "pattern": MONEY_INPUT_PATTERN}),
+]
+"""Strict non-negative amount for request bodies (S1-001). Responses keep using `Money`."""

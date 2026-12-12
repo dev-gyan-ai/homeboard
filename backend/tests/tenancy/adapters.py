@@ -158,3 +158,16 @@ async def change_member_role(ctx: TenantContext, session: AsyncSession, membersh
 
 async def remove_member(ctx: TenantContext, session: AsyncSession, membership_id: UUID) -> Any:
     await orgs.remove_member(session, ctx, membership_id=membership_id)
+
+
+async def update_organization_timezone(
+    ctx: TenantContext, session: AsyncSession, org_id: UUID
+) -> Any:
+    """What `PUT /organizations/current/timezone` with `X-Organization-Id: org_id` does: resolve
+    the caller's membership there (not found for a non-member), then change the zone."""
+    selected = await tenant_context(session, user_id=ctx.user_id, organization_id=org_id)
+    return await orgs.update_timezone(session, selected, timezone="America/Chicago")
+
+
+async def list_team_members(ctx: TenantContext, session: AsyncSession) -> Sequence[Any]:
+    return await orgs.list_team_members(session, ctx)

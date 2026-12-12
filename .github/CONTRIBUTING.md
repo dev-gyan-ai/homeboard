@@ -20,18 +20,26 @@ CI runs the same commands, so a green local run predicts a green PR.
 
 ## Register every new table and route
 
-Every new table and every new route must be registered in `backend/tests/tenancy/registry.py` in the same PR, either:
+Every new table and every new route must be registered in the tenancy registry in the same PR. Entries live in **section files**, one per module area: add your own `backend/tests/tenancy/sections/<module>_<area>.py` (for example `contacts.py`, `leads_core.py`, `files_media.py`). Never edit `registry.py`, `harness.py` or another ticket's section; sections are discovered automatically and a key registered twice fails the coverage test. Each section exports `RESOURCES`, `GLOBAL_TABLES`, `GLOBAL_ROUTES` and `SCOPED_ROUTES` (types from `tests.tenancy.spec`). Register each table or route:
 
-- as **tenant-scoped**, with isolation coverage (a `TenantResource` with a sample-row factory and the service functions and API routes that read, list, update or delete it), or
-- as **explicitly global**, with a reason a reviewer can check (`GLOBAL_TABLES` / `GLOBAL_ROUTES`).
+- as **tenant-scoped**, with isolation coverage: a `TenantResource` with a sample-row factory and the service functions and API routes that read, list, update or delete it. `create` may return a `RecordRef(id, path_params)` for nested routes (`/projects/{project_id}/files`); other `{id}`-addressed routes (status changes, rotate, download links) go in `ApiOps.actions` / `ServiceOps.actions`. Several resources may share one table;
+- as a **scoped route** (`ScopedRoute(route, proof)`) for creates and aggregates that have no single target record: the route must resolve the tenant context and `proof` is the pytest node id of a test showing that A's user acting on B's ids gets 404 and B's rows are unchanged; or
+- as **explicitly global**, with a reason a reviewer can check (`GLOBAL_TABLES` / `GLOBAL_ROUTES`). Every public route (`/api/v1/public/...`) goes here.
 
 Routes are checked as the app is built for every `APP_ENV`. Serve routes from an `APIRouter`: mounted sub-apps, raw Starlette routes (`add_route`), WebSocket routes and `frontend(...)` routes can't be classified, so the check reports them (only FastAPI's own docs routes are exempt).
 
 `backend/tests/tenancy/test_registry_coverage.py` fails the `tenant-isolation` job when something is missing or stale. Do not weaken the harness to make a table pass.
 
+## Sprint 1 module conventions
+
+- Module wiring is frozen after S1-001: add routes, models and jobs only inside your module (`router.py` or the sub-router stub it already includes, `models.py`, `jobs.py`). Do not edit `app/main.py`, `app/modules/registry.py`, `app/jobs/registry.py` or `app/models_registry.py`.
+- Module routers have no prefix; declare full paths. Route function names are unique within the module (operation ids are `<tag>_<function>`).
+- Test fixtures and factories for a module live in `tests/<module>/conftest.py` and `tests/<module>/factories.py`. Do not edit `tests/conftest.py` or `tests/factories.py`.
+- Shared helpers: `app.core.money.MoneyInput` (strict request amounts), `app.core.pagination` (`CursorPage`, cursors, limits), `app.core.localtime` and `orgs.service.org_today` / `get_org_timezone` (organization-local dates), `orgs.service.list_team_members` / `get_team_member` / `get_display_names`, `require_any_permission`.
+
 ## Endpoint rules
 
-- Builder-app endpoints use `BuilderTenant` (from `app.core.tenancy`) or a stricter `require_permission(Perm.X)` (from `app.core.permissions`). Never query a tenant table outside `TenantContext`.
+- Builder-app endpoints use `BuilderTenant` (from `app.core.tenancy`) or a stricter `require_permission(Perm.X)` or `require_any_permission(Perm.X, Perm.Y)` (from `app.core.permissions`). Never query a tenant table outside `TenantContext`.
 - Check permissions in the dependency and again in the service.
 - Another organization's id returns 404, not 403.
 

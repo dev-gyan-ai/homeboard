@@ -13,8 +13,9 @@ knows how users, organizations and sessions are made.
 
 from __future__ import annotations
 
+import importlib
 import re
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -39,7 +40,7 @@ from starlette.routing import BaseRoute, Host, Mount, Route, WebSocketRoute
 
 from app.core.errors import NotFoundError
 from app.core.tenancy import TenantContext
-from tests.tenancy.registry import Op, TenantResource
+from tests.tenancy.registry import ApiAction, Op, RecordRef, ScopedRoute, TenantResource
 
 
 class IsolationViolation(AssertionError):  # noqa: N818 (name fixed by the S0-010 design)
@@ -56,6 +57,7 @@ class OrgHandle:
     ctx: TenantContext
     client: httpx.AsyncClient  # signed in as the owner, with this organization active
     records: dict[str, UUID] = field(default_factory=dict)  # resource.name -> sample row id
+    refs: dict[str, RecordRef] = field(default_factory=dict)  # resource.name -> id + parent ids
 
 
 @dataclass
@@ -79,7 +81,10 @@ async def populate(
     """Create one sample row of every resource for each organization (A first, then B)."""
     for org in (world.a, world.b):
         for resource in resources:
-            org.records[resource.name] = await resource.create(world, org, session)
+            created = await resource.create(world, org, session)
+            ref = created if isinstance(created, RecordRef) else RecordRef(created)
+            org.records[resource.name] = ref.id
+            org.refs[resource.name] = ref
 
 
 # --- Route templates --------------------------------------------------------------------------
@@ -115,11 +120,23 @@ def fill_path(path: str, params: Mapping[str, object]) -> str:
     return _PATH_PARAM.sub(_sub, path)
 
 
-def _fill_record_id(path: str, record_id: UUID) -> str:
+def _fill_record(path: str, ref: RecordRef) -> str:
+    """Fill a template for one record. Values come from `{"id": ref.id, **ref.path_params}`; a
+    template with a single parameter that neither names gets the record id (S0 style:
+    `/items/{item_id}`)."""
     names = path_params(path)
-    if len(names) != 1:
-        raise ValueError(f"{path}: an isolation route needs exactly one path parameter: {names}")
-    return fill_path(path, {names[0]: record_id})
+    values: dict[str, object] = {"id": ref.id, **ref.path_params}
+    if len(names) == 1 and names[0] not in values:
+        return fill_path(path, {names[0]: ref.id})
+    if not names:
+        raise ValueError(f"{path}: an isolation route needs a path parameter for the record")
+    missing = [name for name in names if name not in values]
+    if missing:
+        raise ValueError(
+            f"{path}: no value for path parameters {missing}; return a RecordRef with "
+            "path_params from the resource's create"
+        )
+    return fill_path(path, values)
 
 
 # --- Registry coverage checks (AC2) -----------------------------------------------------------
@@ -176,9 +193,14 @@ def check_table_registry(
         if resource.name in seen_names:
             problems.append(f"resource name {resource.name!r} is registered twice")
         seen_names.add(resource.name)
-        if resource.table in tenant_by_table:
-            problems.append(f"{resource.table}: registered by two tenant resources")
-        tenant_by_table.setdefault(resource.table, resource)
+        # Several resources may share a table (e.g. a project and its overview), but they must
+        # agree on how the table is scoped and keyed.
+        first = tenant_by_table.setdefault(resource.table, resource)
+        if (first.org_column, first.id_column) != (resource.org_column, resource.id_column):
+            problems.append(
+                f"{resource.table}: resources {first.name!r} and {resource.name!r} disagree on "
+                "org_column/id_column"
+            )
 
     known = set(metadata.tables) | set(db_tables)
     for name in sorted(known):
@@ -327,15 +349,40 @@ def unsupported_routes(app: FastAPI) -> list[str]:
     return other
 
 
+def resolve_proof(proof: str) -> str | None:
+    """`None` if `proof` (`tests/<path>.py::test_name`, optionally `::Class::test_name` and a
+    `[param]` suffix) names an existing test function; otherwise the problem."""
+    path, sep, rest = proof.strip().partition("::")
+    if not sep or not path.endswith(".py") or not rest:
+        return f"proof {proof!r} must look like 'tests/<path>.py::test_name'"
+    module_name = path[: -len(".py")].replace("\\", "/").strip("/").replace("/", ".")
+    if not module_name.startswith("tests."):
+        return f"proof {proof!r} must point into tests/"
+    try:
+        target: Any = importlib.import_module(module_name)
+    except ImportError as exc:
+        return f"proof {proof!r}: can't import {module_name} ({exc})"
+    parts = rest.split("[", 1)[0].split("::")
+    for part in parts:
+        target = getattr(target, part, None)
+        if target is None:
+            return f"proof {proof!r}: {part!r} not found"
+    if not callable(target) or not parts[-1].startswith("test"):
+        return f"proof {proof!r} is not a test function"
+    return None
+
+
 def check_route_registry(
     apps: FastAPI | Sequence[FastAPI],
     resources: Sequence[TenantResource],
     global_routes: Mapping[str, str],
     tenant_deps: Collection[Any],
+    scoped_routes: Sequence[ScopedRoute] = (),
 ) -> list[str]:
-    """Every route is registered exactly once (a resource's ApiOps or GLOBAL_ROUTES with a
-    reason), no entry is stale, every resource has a way to be reached or says why not, and the
-    app serves nothing the registry can't classify (mounts, raw or WebSocket routes).
+    """Every route is registered exactly once (a resource's ApiOps, a ScopedRoute with a proof
+    test, or GLOBAL_ROUTES with a reason), no entry is stale, every resource has a way to be
+    reached or says why not, and the app serves nothing the registry can't classify (mounts, raw
+    or WebSocket routes).
 
     Pass several apps (e.g. one per `APP_ENV`) to check the union of what they serve: an entry is
     stale only if no app serves it."""
@@ -372,25 +419,57 @@ def check_route_registry(
         except ValueError as exc:
             problems.append(f"GLOBAL_ROUTES: {exc}")
 
+    scoped_keys: dict[str, ScopedRoute] = {}
+    for scoped in scoped_routes:
+        try:
+            key = route_key(scoped.route)
+        except ValueError as exc:
+            problems.append(f"SCOPED_ROUTES: {exc}")
+            continue
+        if key in scoped_keys:
+            problems.append(f"{key}: registered twice in SCOPED_ROUTES")
+        scoped_keys[key] = scoped
+
     for key, names in sorted(owned.items()):
         if key not in routes:
             problems.append(f"{key}: stale ApiOps entry of {sorted(set(names))} (no such route)")
+        if len(names) > 1:
+            problems.append(f"{key}: registered by several resources' ApiOps {sorted(names)}")
     for key, reason in sorted(global_keys.items()):
         if key not in routes:
             problems.append(f"{key}: stale GLOBAL_ROUTES entry (no such route)")
         if not reason.strip():
             problems.append(f"{key}: a GLOBAL_ROUTES entry needs a reason")
+    for key, scoped in sorted(scoped_keys.items()):
+        if key not in routes:
+            problems.append(f"{key}: stale SCOPED_ROUTES entry (no such route)")
+        elif not route_uses_tenant_context(routes[key], tenant_deps):
+            problems.append(
+                f"{key}: a SCOPED_ROUTES entry must resolve the tenant context (it does not)"
+            )
+        proof_problem = resolve_proof(scoped.proof)
+        if proof_problem:
+            problems.append(f"{key}: {proof_problem}")
 
     for key, route in sorted(routes.items()):
-        in_resource, in_global = key in owned, key in global_keys
-        if not in_resource and not in_global:
+        homes = [
+            label
+            for label, keys in (
+                ("ApiOps", owned),
+                ("SCOPED_ROUTES", scoped_keys),
+                ("GLOBAL_ROUTES", global_keys),
+            )
+            if key in keys
+        ]
+        if not homes:
             uses = "uses" if route_uses_tenant_context(route, tenant_deps) else "does not use"
             problems.append(
                 f"{key}: unregistered route ({uses} the tenant context); add it to a "
-                "TenantResource's ApiOps or to GLOBAL_ROUTES with a reason"
+                "TenantResource's ApiOps, to SCOPED_ROUTES with a proof test, or to "
+                "GLOBAL_ROUTES with a reason"
             )
-        elif in_resource and in_global:
-            problems.append(f"{key}: registered both in ApiOps and in GLOBAL_ROUTES")
+        elif len(homes) > 1:
+            problems.append(f"{key}: registered both in {' and in '.join(homes)}")
     return problems
 
 
@@ -421,7 +500,52 @@ def _same_id(value: Any, target: UUID) -> bool:
 
 def _b_identifiers(world: TenantWorld) -> set[str]:
     b = world.b
-    return {str(b.organization_id), str(b.owner_user_id), *(str(v) for v in b.records.values())}
+    parents = {str(v) for ref in b.refs.values() for v in ref.path_params.values()}
+    return {
+        str(b.organization_id),
+        str(b.owner_user_id),
+        *(str(v) for v in b.records.values()),
+        *parents,
+    }
+
+
+def _ref(org: OrgHandle, resource: TenantResource) -> RecordRef:
+    return org.refs.get(resource.name) or RecordRef(org.records[resource.name])
+
+
+def _service_items(result: Any) -> list[Any]:
+    """A service list result: a sequence, or a page object with `.items` (CursorPage)."""
+    items = getattr(result, "items", None)
+    if items is not None and not callable(items):
+        return list(items)
+    if isinstance(result, Mapping):
+        raise ValueError("a service list must return a sequence or an object with .items")
+    return list(result)
+
+
+def _response_items(where: str, response: httpx.Response) -> list[Any]:
+    """A list response body: a top-level JSON array, or `{"items": [...]}` (CursorPage)."""
+    try:
+        body = response.json()
+    except ValueError:
+        raise IsolationViolation(f"{where}: list response is not JSON") from None
+    if isinstance(body, list):
+        return body
+    if isinstance(body, dict) and isinstance(body.get("items"), list):
+        return list(body["items"])
+    raise IsolationViolation(f"{where}: list response is neither an array nor {{items: [...]}}")
+
+
+def _expect_not_found(where: str, world: TenantWorld, response: httpx.Response) -> None:
+    if response.status_code != 404:
+        raise IsolationViolation(
+            f"{where}: B's record must be 404 for A, got {response.status_code}"
+        )
+    if _error_code(response) != "not_found":
+        raise IsolationViolation(f"{where}: 404 without the not_found error envelope")
+    echoed = sorted(uid for uid in _b_identifiers(world) if uid in response.text)
+    if echoed:
+        raise IsolationViolation(f"{where}: the 404 body echoes B's ids {echoed}")
 
 
 def _error_code(response: httpx.Response) -> str | None:
@@ -449,34 +573,16 @@ async def _require_unchanged(
         raise IsolationViolation(f"{where}: B's record {record_id} changed (columns {changed})")
 
 
-async def assert_service_isolation(
-    resource: TenantResource, op: Op, world: TenantWorld, session: AsyncSession
+async def _service_by_id_isolation(
+    where: str,
+    fn: Callable[[TenantContext, AsyncSession, UUID], Awaitable[Any]],
+    resource: TenantResource,
+    world: TenantWorld,
+    session: AsyncSession,
 ) -> None:
-    """With A's context: B's record is not found (and not changed); A's own record works."""
-    fn = getattr(resource.service, op, None) if resource.service else None
-    if fn is None:
-        raise ValueError(f"{resource.name}: no service {op!r} op registered")
-    where = f"{resource.name}-{op}-service"
+    """B's id is not found for A's context (and B's row is unchanged); A's own id works."""
     a, b = world.a, world.b
     a_id, b_id = a.records[resource.name], b.records[resource.name]
-
-    if op == "list":
-        items = list(await fn(a.ctx, session))
-        leaked = [
-            _field(i, "id")
-            for i in items
-            if _same_id(_field(i, "id"), b_id)
-            or _same_id(_field(i, "organization_id"), b.organization_id)
-        ]
-        if leaked:
-            raise IsolationViolation(f"{where}: A's list contains B's record(s) {leaked}")
-        if not any(_same_id(_field(i, "id"), a_id) for i in items):
-            raise IsolationViolation(
-                f"{where}: positive control failed: op not exercised "
-                f"(A's own record {a_id} is missing from A's list)"
-            )
-        return
-
     before = await _require_row(session, resource, b_id)
     try:
         await fn(a.ctx, session, b_id)
@@ -499,6 +605,122 @@ async def assert_service_isolation(
         ) from exc
 
 
+async def assert_service_isolation(
+    resource: TenantResource, op: Op, world: TenantWorld, session: AsyncSession
+) -> None:
+    """With A's context: B's record is not found (and not changed); A's own record works."""
+    fn = getattr(resource.service, op, None) if resource.service else None
+    if fn is None:
+        raise ValueError(f"{resource.name}: no service {op!r} op registered")
+    where = f"{resource.name}-{op}-service"
+    a, b = world.a, world.b
+    a_id, b_id = a.records[resource.name], b.records[resource.name]
+
+    if op == "list":
+        items = _service_items(await fn(a.ctx, session))
+        leaked = [
+            _field(i, "id")
+            for i in items
+            if _same_id(_field(i, "id"), b_id)
+            or _same_id(_field(i, "organization_id"), b.organization_id)
+        ]
+        if leaked:
+            raise IsolationViolation(f"{where}: A's list contains B's record(s) {leaked}")
+        if not any(_same_id(_field(i, "id"), a_id) for i in items):
+            raise IsolationViolation(
+                f"{where}: positive control failed: op not exercised "
+                f"(A's own record {a_id} is missing from A's list)"
+            )
+        return
+
+    await _service_by_id_isolation(where, fn, resource, world, session)
+
+
+async def assert_service_action_isolation(
+    resource: TenantResource, index: int, world: TenantWorld, session: AsyncSession
+) -> None:
+    """`ServiceOps.actions[index]` as A on B's id: not found, B unchanged; on A's own: works."""
+    actions = resource.service.actions if resource.service else ()
+    if index >= len(actions):
+        raise ValueError(f"{resource.name}: no service action {index} registered")
+    where = f"{resource.name}-action{index}-service"
+    await _service_by_id_isolation(where, actions[index], resource, world, session)
+
+
+async def _api_list_isolation(
+    where: str, method: str, path: str, resource: TenantResource, world: TenantWorld
+) -> None:
+    a, b = world.a, world.b
+    a_id = a.records[resource.name]
+    if path_params(path):
+        # Nested list (e.g. a project's files): A asking with B's parent ids gets a 404 or an
+        # empty-of-B 200; never B's ids.
+        foreign = await a.client.request(method, _fill_record(path, _ref(b, resource)))
+        if foreign.status_code == 404:
+            _expect_not_found(where, world, foreign)
+        elif foreign.status_code == 200:
+            leaked = sorted(uid for uid in _b_identifiers(world) if uid in foreign.text)
+            if leaked:
+                raise IsolationViolation(
+                    f"{where}: A's list under B's parent contains B's ids {leaked}"
+                )
+        else:
+            raise IsolationViolation(
+                f"{where}: A's list under B's parent must be 404 or 200, got {foreign.status_code}"
+            )
+        response = await a.client.request(method, _fill_record(path, _ref(a, resource)))
+    else:
+        response = await a.client.request(method, path)
+    if response.status_code != 200:
+        raise IsolationViolation(
+            f"{where}: positive control failed: op not exercised "
+            f"(A's list returned {response.status_code})"
+        )
+    leaked = sorted(uid for uid in _b_identifiers(world) if uid in response.text)
+    if leaked:
+        raise IsolationViolation(f"{where}: A's list response contains B's ids {leaked}")
+    items = _response_items(where, response)
+    if not any(_same_id(_field(i, "id"), a_id) for i in items):
+        raise IsolationViolation(
+            f"{where}: positive control failed: op not exercised "
+            f"(A's own record {a_id} is missing from A's list)"
+        )
+
+
+async def _api_by_id_isolation(
+    where: str,
+    method: str,
+    path: str,
+    body_factory: Callable[[], dict[str, Any]] | None,
+    resource: TenantResource,
+    world: TenantWorld,
+    session: AsyncSession,
+) -> None:
+    a, b = world.a, world.b
+    id_header = resource.api.id_header if resource.api else None
+
+    async def _send(org: OrgHandle) -> httpx.Response:
+        body = body_factory() if body_factory else None
+        ref = _ref(org, resource)
+        if id_header is None:
+            return await a.client.request(method, _fill_record(path, ref), json=body)
+        if path_params(path):
+            raise ValueError(f"{path}: a route selected by {id_header} takes no path parameters")
+        return await a.client.request(method, path, json=body, headers={id_header: str(ref.id)})
+
+    b_id = b.records[resource.name]
+    before = await _require_row(session, resource, b_id)
+    _expect_not_found(where, world, await _send(b))
+    await _require_unchanged(where, session, resource, b_id, before)
+
+    response = await _send(a)
+    if not response.is_success:
+        raise IsolationViolation(
+            f"{where}: positive control failed: op not exercised "
+            f"(A's own record returned {response.status_code})"
+        )
+
+
 async def assert_api_isolation(
     resource: TenantResource, op: Op, world: TenantWorld, session: AsyncSession
 ) -> None:
@@ -510,54 +732,21 @@ async def assert_api_isolation(
     template, body_factory = spec if isinstance(spec, tuple) else (spec, None)
     method, path = split_route(template)
     where = f"{resource.name}-{op}-api ({method} {path})"
-    a, b = world.a, world.b
-    a_id, b_id = a.records[resource.name], b.records[resource.name]
-
     if op == "list":
-        if path_params(path):
-            raise ValueError(f"{path}: a list route must not take path parameters")
-        response = await a.client.request(method, path)
-        if response.status_code != 200:
-            raise IsolationViolation(
-                f"{where}: positive control failed: op not exercised "
-                f"(A's list returned {response.status_code})"
-            )
-        leaked = sorted(uid for uid in _b_identifiers(world) if uid in response.text)
-        if leaked:
-            raise IsolationViolation(f"{where}: A's list response contains B's ids {leaked}")
-        if str(a_id) not in response.text:
-            raise IsolationViolation(
-                f"{where}: positive control failed: op not exercised "
-                f"(A's own record {a_id} is missing from A's list)"
-            )
+        await _api_list_isolation(where, method, path, resource, world)
         return
+    await _api_by_id_isolation(where, method, path, body_factory, resource, world, session)
 
-    id_header = resource.api.id_header if resource.api else None
 
-    async def _send(record_id: UUID) -> httpx.Response:
-        body = body_factory() if body_factory else None
-        if id_header is None:
-            return await a.client.request(method, _fill_record_id(path, record_id), json=body)
-        if path_params(path):
-            raise ValueError(f"{path}: a route selected by {id_header} takes no path parameters")
-        return await a.client.request(method, path, json=body, headers={id_header: str(record_id)})
-
-    before = await _require_row(session, resource, b_id)
-    response = await _send(b_id)
-    if response.status_code != 404:
-        raise IsolationViolation(
-            f"{where}: B's record must be 404 for A, got {response.status_code}"
-        )
-    if _error_code(response) != "not_found":
-        raise IsolationViolation(f"{where}: 404 without the not_found error envelope")
-    echoed = sorted(uid for uid in _b_identifiers(world) if uid in response.text)
-    if echoed:
-        raise IsolationViolation(f"{where}: the 404 body echoes B's ids {echoed}")
-    await _require_unchanged(where, session, resource, b_id, before)
-
-    response = await _send(a_id)
-    if not response.is_success:
-        raise IsolationViolation(
-            f"{where}: positive control failed: op not exercised "
-            f"(A's own record returned {response.status_code})"
-        )
+async def assert_api_action_isolation(
+    resource: TenantResource, index: int, world: TenantWorld, session: AsyncSession
+) -> None:
+    """`ApiOps.actions[index]` as A on B's record: 404 `not_found`, no B ids echoed, B's row
+    unchanged; on A's own record: 2xx."""
+    actions: tuple[ApiAction, ...] = resource.api.actions if resource.api else ()
+    if index >= len(actions):
+        raise ValueError(f"{resource.name}: no API action {index} registered")
+    action = actions[index]
+    method, path = split_route(action.route)
+    where = f"{resource.name}-action{index}-api ({method} {path})"
+    await _api_by_id_isolation(where, method, path, action.body, resource, world, session)

@@ -5,6 +5,7 @@ Job payloads never carry tokens or secrets: the handler looks things up and issu
 
 import base64
 import hashlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated
@@ -32,6 +33,15 @@ class JobContext:
     db: AsyncSession
     sender: EmailSender
     settings: Settings
+
+
+@dataclass(frozen=True, slots=True)
+class JobSpec:
+    """One registered job: its payload model and handler. Lives in core so module `jobs.py`
+    files can declare jobs without importing `app.jobs.registry` (which imports them)."""
+
+    payload_model: type[BaseModel]
+    handler: Callable[[BaseModel, JobContext], Awaitable[None]]
 
 
 class JobQueue:

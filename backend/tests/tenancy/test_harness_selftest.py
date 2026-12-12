@@ -463,7 +463,8 @@ def test_route_registry_flags_an_unregistered_global_route() -> None:
     problems = check_route_registry(build_probe_app(), _API_RESOURCES, {}, {get_tenant_context})
     assert problems == [
         "GET /probe/ping: unregistered route (does not use the tenant context); add it to a "
-        "TenantResource's ApiOps or to GLOBAL_ROUTES with a reason"
+        "TenantResource's ApiOps, to SCOPED_ROUTES with a proof test, or to GLOBAL_ROUTES with a "
+        "reason"
     ]
 
 
@@ -656,7 +657,8 @@ def test_route_registry_checks_the_union_of_several_apps() -> None:
     problems = check_route_registry(apps, _API_RESOURCES, _PING, {get_tenant_context})
     assert problems == [
         "GET /probe/local-only: unregistered route (does not use the tenant context); add it to "
-        "a TenantResource's ApiOps or to GLOBAL_ROUTES with a reason"
+        "a TenantResource's ApiOps, to SCOPED_ROUTES with a proof test, or to GLOBAL_ROUTES with "
+        "a reason"
     ]
 
 

@@ -1,206 +1,143 @@
 """The tenancy registry: every table and every route is either tenant-scoped (with an isolation
 test) or explicitly global (with a reason).
 
-RULE FOR EVERY TICKET: a new table or route is registered here in the same PR, or the coverage
-tests in `tests/tenancy/test_registry_coverage.py` fail.
+RULE FOR EVERY TICKET: a new table or route is registered in the same PR, or the coverage tests
+in `tests/tenancy/test_registry_coverage.py` fail.
 
-- A tenant-owned table gets a `TenantResource`: how to create one row for an organization, and
-  the service functions and API routes that read, list, update or delete it. The isolation suite
-  calls each of them as organization A against organization B's row.
-- A table or route that holds no organization data goes in `GLOBAL_TABLES` / `GLOBAL_ROUTES`,
-  with a reason a reviewer can check.
+Entries live in section files, one per module area: `tests/tenancy/sections/<module>_<area>.py`
+(S0's entries are in `sections/core.py`). A ticket adds its own section file and never edits this
+file or another ticket's section. Each section exports the four standard names:
+
+- `RESOURCES: list[TenantResource]`: a tenant-owned table, how to create one sample row for an
+  organization, and the service functions and API routes (get, list, update, delete, actions)
+  that reach it. The isolation suite calls each of them as organization A against B's row.
+- `GLOBAL_TABLES: dict[str, str]` / `GLOBAL_ROUTES: dict[str, str]`: tables and routes that hold
+  no organization data, with a reason a reviewer can check (every public route goes here).
+- `SCOPED_ROUTES: list[ScopedRoute]`: tenant routes with no single target record (creates,
+  aggregates), each with the pytest node id of its isolation proof.
+
+Sections are discovered automatically; a resource name, table/route key or scoped route that two
+sections both register is a coverage failure (`SECTION_PROBLEMS`).
 """
 
 from __future__ import annotations
 
-import builtins
-from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Literal
-from uuid import UUID
+import importlib
+import pkgutil
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from types import ModuleType
+from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.tenancy import get_tenant_context
+from tests.tenancy.spec import (
+    OPS,
+    ApiAction,
+    ApiOps,
+    CreateRow,
+    Op,
+    RecordRef,
+    ScopedRoute,
+    ServiceById,
+    ServiceList,
+    ServiceOps,
+    TenantResource,
+)
 
-from app.core.tenancy import ORG_HEADER, TenantContext, get_tenant_context
-from tests.tenancy import adapters
-
-if TYPE_CHECKING:
-    from tests.tenancy.harness import OrgHandle, TenantWorld
-
-Op = Literal["list", "get", "update", "delete"]
-OPS: tuple[Op, ...] = ("get", "list", "update", "delete")
-
-ServiceList = Callable[[TenantContext, AsyncSession], Awaitable[Sequence[Any]]]
-ServiceById = Callable[[TenantContext, AsyncSession, UUID], Awaitable[Any]]
-CreateRow = Callable[["TenantWorld", "OrgHandle", AsyncSession], Awaitable[UUID]]
-
-
-@dataclass(frozen=True)
-class ServiceOps:
-    """Each callable takes `(ctx, session[, id])` and calls the real service function."""
-
-    list: ServiceList | None = None
-    get: ServiceById | None = None
-    update: ServiceById | None = None
-    delete: ServiceById | None = None
-
-
-@dataclass(frozen=True)
-class ApiOps:
-    """`"METHOD /path/{param}"` templates with the full served path, as `harness.app_routes`
-    lists it. The one path parameter (whatever its name) receives the record id."""
-
-    list: str | None = None
-    get: str | None = None
-    update: tuple[str, Callable[[], dict[str, Any]]] | None = None  # (template, valid body)
-    delete: str | None = None
-    # When set, the record id travels in this request header instead of a path parameter (the
-    # routes then take none). Used for the tenant root, selected by `X-Organization-Id`.
-    id_header: str | None = None
-
-    def route_keys(self) -> builtins.list[str]:
-        keys = [self.list, self.get, self.update[0] if self.update else None, self.delete]
-        return [k for k in keys if k is not None]
-
-
-@dataclass(frozen=True)
-class TenantResource:
-    name: str  # test id, e.g. "membership"
-    table: str  # SQL table name
-    create: CreateRow  # makes one row owned by the org and returns its id
-    org_column: str = "organization_id"  # "id" only for the tenant root table (organizations)
-    id_column: str = "id"  # primary key used to snapshot the row
-    service: ServiceOps | None = None
-    api: ApiOps | None = None
-    no_access_path_reason: str | None = None  # required when service and api are both None
-    nullable_reason: str | None = None  # required when `org_column` is nullable
-
-
-# Route dependencies that mean "this route resolves a tenant". S0-007's `require_permission` and
-# `BuilderTenant` (`require_app_access`) are both built on `get_tenant_context`, so the recursive
-# walk finds them without being listed here (test_registry_coverage proves it).
-TENANT_DEPENDENCIES: set[Callable[..., Any]] = {get_tenant_context}
-
-TENANT_RESOURCES: list[TenantResource] = [
-    # The tenant root. A request selects it with the X-Organization-Id header; access comes from
-    # the session plus a membership row (S0-007).
-    TenantResource(
-        name="organization",
-        table="organizations",
-        org_column="id",
-        create=adapters.create_organization_row,
-        service=ServiceOps(
-            list=adapters.current_organization_as_list,
-            get=adapters.select_organization,
-        ),
-        api=ApiOps(get="GET /api/v1/organizations/current", id_header=ORG_HEADER),
-    ),
-    TenantResource(
-        name="membership",
-        table="memberships",
-        create=adapters.create_membership_row,
-        service=ServiceOps(update=adapters.change_member_role, delete=adapters.remove_member),
-    ),
-    TenantResource(
-        name="role_permission",
-        table="role_permissions",
-        create=adapters.create_role_permission_rows,
-        no_access_path_reason=(
-            "no service or endpoint returns these rows; they are read only inside "
-            "orgs.service.resolve_membership, joined on the membership's organization_id "
-            "(tests/orgs/test_tenant_isolation.py::test_role_permissions_isolated)"
-        ),
-    ),
-    TenantResource(
-        name="audit_log",
-        table="audit_log",
-        create=adapters.create_audit_row,
-        nullable_reason=(
-            "sign-up and sign-in events happen before or outside any organization; only rows "
-            "with an organization_id are tenant data, and tenant reads filter on it"
-        ),
-        no_access_path_reason=(
-            "append-only and written only; no read service or endpoint yet (the audit viewer "
-            "registers its ops here)"
-        ),
-    ),
+__all__ = [
+    "GLOBAL_ROUTES",
+    "GLOBAL_TABLES",
+    "OPS",
+    "SCOPED_ROUTES",
+    "SECTIONS_PACKAGE",
+    "SECTION_NAMES",
+    "SECTION_PROBLEMS",
+    "TENANT_DEPENDENCIES",
+    "TENANT_RESOURCES",
+    "ApiAction",
+    "ApiOps",
+    "CreateRow",
+    "MergedRegistry",
+    "Op",
+    "RecordRef",
+    "ScopedRoute",
+    "ServiceById",
+    "ServiceList",
+    "ServiceOps",
+    "TenantResource",
+    "load_sections",
+    "merge_sections",
 ]
 
-_PERSON_LEVEL = "person-level auth data, not owned by an organization"
+SECTIONS_PACKAGE = "tests.tenancy.sections"
+SECTION_NAMES = ("RESOURCES", "GLOBAL_TABLES", "GLOBAL_ROUTES", "SCOPED_ROUTES")
 
-GLOBAL_TABLES: dict[str, str] = {
-    "alembic_version": "Alembic bookkeeping",
-    "users": _PERSON_LEVEL,
-    "password_credentials": _PERSON_LEVEL,
-    "auth_sessions": _PERSON_LEVEL,
-    "refresh_tokens": _PERSON_LEVEL,
-    "auth_tokens": _PERSON_LEVEL,
-    # S0-008: a user's linked Google/Apple identity (provider + subject); keyed by user_id.
-    "auth_identities": "person-level sign-in identity (user-owned), not owned by an organization",
-}
+# Route dependencies that mean "this route resolves a tenant". S0-007's `require_permission`,
+# S1-001's `require_any_permission` and `BuilderTenant` (`require_app_access`) are all built on
+# `get_tenant_context`, so the recursive walk finds them without being listed here.
+TENANT_DEPENDENCIES: set[Callable[..., Any]] = {get_tenant_context}
 
-_AUTH = "person-level authentication; no organization data"
 
-# "METHOD path" -> reason.
-GLOBAL_ROUTES: dict[str, str] = {
-    "GET /api/health": "ops endpoint, no tenant data",
-    "POST /api/jobs/{name}": (
-        "QStash-signed job callback with no user; each job handler scopes its own work"
-    ),
-    "GET /api/v1/auth/csrf": "issues the CSRF cookie; no data",
-    "POST /api/v1/auth/sign-up": _AUTH,
-    "POST /api/v1/auth/sign-in": _AUTH,
-    "POST /api/v1/auth/refresh": _AUTH,
-    "POST /api/v1/auth/sign-out": _AUTH,
-    "POST /api/v1/auth/password/forgot": _AUTH,
-    "POST /api/v1/auth/password/reset": _AUTH,
-    "POST /api/v1/auth/email/verify": _AUTH,
-    "POST /api/v1/auth/email/verify/resend": _AUTH,
-    "POST /api/v1/auth/magic-link": (
-        "person-level magic-link request; takes an email, returns a uniform response, no "
-        "organization data"
-    ),
-    "POST /api/v1/auth/magic-link/consume": (
-        "person-level magic-link sign-in (single-use token); sets the session, no organization data"
-    ),
-    "GET /api/v1/auth/config": (
-        "public auth feature flags (social providers, dev-login); static, no tenant data"
-    ),
-    # Mounted only when APP_ENV=local (app/main.py); never served in a deployed env. It lists
-    # users across organizations (with org names) on purpose, so a developer can pick one to
-    # sign in as; acceptable because it exists only on a local machine with seed data.
-    "GET /api/v1/auth/dev-login/users": (
-        "local-only dev-login user picker; lists users with org names across tenants, "
-        "acceptable only because it is never mounted outside APP_ENV=local"
-    ),
-    "POST /api/v1/auth/dev-login": (
-        "local-only dev-login; signs in as a chosen seed user, never mounted outside APP_ENV=local"
-    ),
-    "GET /api/v1/auth/me": "returns only the caller's own user and memberships",
-    # S0-008: social sign-in and the caller's own sign-in methods. auth_identities is user-owned
-    # (GLOBAL_TABLES); every route below reads or changes only the signed-in user's own rows.
-    "GET /api/v1/auth/oidc/{provider}/start": (
-        "person-level social sign-in/link start; redirects to the provider, no organization data"
-    ),
-    "GET /api/v1/auth/oidc/{provider}/callback": (
-        "person-level social sign-in/link callback; signs in or links the caller's own identity, "
-        "no organization data"
-    ),
-    "GET /api/v1/auth/sign-in-methods": (
-        "returns only the caller's own password flag and linked identities"
-    ),
-    "DELETE /api/v1/auth/identities/{identity_id}": (
-        "unlinks one of the caller's own identities; 404 for anyone else's "
-        "(tests/auth/oidc/test_sign_in_methods.py::test_cannot_see_or_unlink_other_users_identity)"
-    ),
-    "PUT /api/v1/auth/password": "sets or changes the caller's own password",
-    "DELETE /api/v1/auth/password": "removes the caller's own password",
-    "POST /api/v1/organizations": "creates a new tenant; no foreign record",
-    "POST /api/v1/organizations/{organization_id}/activate": (
-        "membership-checked selector; 404 for non-members; returns no data "
-        "(tests/orgs/test_activate.py)"
-    ),
-    # Mounted only when APP_ENV=local (app/main.py); never served in a deployed env.
-    "POST /api/jobs/_smoke": "local-only QStash smoke test; no tenant data",
-    "GET /api/cron/_smoke": "local-only cron smoke test (CRON_SECRET bearer); no tenant data",
-}
+@dataclass
+class MergedRegistry:
+    resources: list[TenantResource] = field(default_factory=list)
+    global_tables: dict[str, str] = field(default_factory=dict)
+    global_routes: dict[str, str] = field(default_factory=dict)
+    scoped_routes: list[ScopedRoute] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
+def load_sections(package: str = SECTIONS_PACKAGE) -> list[ModuleType]:
+    """Every module directly inside `package`, sorted by name (deterministic test order)."""
+    pkg = importlib.import_module(package)
+    names = sorted(info.name for info in pkgutil.iter_modules(pkg.__path__) if not info.ispkg)
+    return [importlib.import_module(f"{package}.{name}") for name in names]
+
+
+def _route_key(key: str) -> str:
+    method, _, path = key.strip().partition(" ")
+    return f"{method.upper()} {path.strip()}"
+
+
+def merge_sections(sections: Sequence[ModuleType]) -> MergedRegistry:
+    """Concatenate the sections' entries. Problems (reported by the coverage test): a section
+    missing one of the four names, or a key registered twice (by two sections or one)."""
+    merged = MergedRegistry()
+    owner: dict[tuple[str, str], str] = {}
+
+    def _claim(kind: str, key: str, section: str) -> bool:
+        previous = owner.get((kind, key))
+        if previous is not None:
+            merged.problems.append(f"{kind} {key!r} is registered twice ({previous}, {section})")
+            return False
+        owner[(kind, key)] = section
+        return True
+
+    for module in sections:
+        section = module.__name__.rsplit(".", 1)[-1]
+        missing = [name for name in SECTION_NAMES if not hasattr(module, name)]
+        if missing:
+            merged.problems.append(f"section {section!r} does not export {missing}")
+            continue
+        for resource in module.RESOURCES:
+            if _claim("resource", resource.name, section):
+                merged.resources.append(resource)
+        for table, reason in module.GLOBAL_TABLES.items():
+            if _claim("global table", table, section):
+                merged.global_tables[table] = reason
+        for route, reason in module.GLOBAL_ROUTES.items():
+            if _claim("route", _route_key(route), section):
+                merged.global_routes[route] = reason
+        for scoped in module.SCOPED_ROUTES:
+            if _claim("route", _route_key(scoped.route), section):
+                merged.scoped_routes.append(scoped)
+    return merged
+
+
+_MERGED = merge_sections(load_sections())
+
+TENANT_RESOURCES: list[TenantResource] = _MERGED.resources
+GLOBAL_TABLES: dict[str, str] = _MERGED.global_tables
+GLOBAL_ROUTES: dict[str, str] = _MERGED.global_routes
+SCOPED_ROUTES: list[ScopedRoute] = _MERGED.scoped_routes
+SECTION_PROBLEMS: list[str] = _MERGED.problems

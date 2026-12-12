@@ -12,6 +12,7 @@ per hour; password-reset requests 5 per email and 20 per IP per 15 minutes; veri
 import contextlib
 import hashlib
 import hmac
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -193,6 +194,16 @@ async def _current_password_hash(db: AsyncSession, user_id: UUID) -> str | None:
     """The committed hash as of now (a column select, never the identity map's copy)."""
     stmt = select(PasswordCredential.password_hash).where(PasswordCredential.user_id == user_id)
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def get_user_names(db: AsyncSession, user_ids: Collection[UUID]) -> dict[UUID, str]:
+    """`users.name` (stripped, possibly empty) for each id that exists. Names only: never email
+    or credential data. Called only by `orgs.service`, which decides whose names may be read."""
+    ids = set(user_ids)
+    if not ids:
+        return {}
+    rows = await db.execute(select(User.id, User.name).where(User.id.in_(ids)))
+    return {row.id: (row.name or "").strip() for row in rows}
 
 
 async def get_me(db: AsyncSession, *, user_id: UUID) -> MeResponse:

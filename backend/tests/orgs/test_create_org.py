@@ -44,7 +44,7 @@ async def test_create_org_makes_owner(
     org = (
         await db_session.execute(select(Organization).where(Organization.id == body["id"]))
     ).scalar_one()
-    assert org.settings == {}
+    assert org.settings == {"timezone": "America/New_York"}  # S1-001 AC10: no zone sent
     assert org.deleted_at is None
     member = (
         await db_session.execute(select(Membership).where(Membership.organization_id == org.id))
@@ -57,7 +57,7 @@ async def test_create_org_makes_owner(
 async def test_create_org_accepts_name_only(
     app: FastAPI, db_session: AsyncSession, settings: Settings
 ) -> None:
-    assert set(CreateOrganizationRequest.model_fields) == {"name"}
+    assert set(CreateOrganizationRequest.model_fields) == {"name", "timezone"}
     user = await make_user(db_session, settings)
     extra = {
         "name": "Name Only Co",
@@ -75,7 +75,7 @@ async def test_create_org_accepts_name_only(
             select(Organization).where(Organization.id == response.json()["id"])
         )
     ).scalar_one()
-    assert org.settings == {}
+    assert org.settings == {"timezone": "America/New_York"}  # unknown fields ignored
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,84 @@
+"""Keyset (cursor) pagination helpers shared by every list endpoint (S1-001).
+
+Endpoints declare a named page model so OpenAPI names stay clean:
+
+    class ProjectPage(CursorPage[ProjectOut]): ...
+
+    async def list_projects(cursor: CursorParam = None, limit: LimitParam = DEFAULT_LIMIT): ...
+
+A cursor is base64url(JSON array) of the sort-key values of the last item. It is opaque to the
+client and never trusted: `decode_cursor` checks its shape, and the caller converts each value to
+its column type (a conversion failure must raise `InvalidCursorError` too). No OFFSET paging.
+"""
+
+import base64
+import binascii
+import json
+from collections.abc import Sequence
+from datetime import date, datetime
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import Query
+from pydantic import BaseModel
+
+from app.core.errors import BusinessRuleError
+
+DEFAULT_LIMIT = 50
+MAX_LIMIT = 100
+MAX_CURSOR_LENGTH = 500
+
+CursorValue = str | int | UUID | date | datetime | None
+
+
+class InvalidCursorError(BusinessRuleError):
+    code = "invalid_cursor"
+    default_message = "This page link is no longer valid. Start from the first page."
+
+
+class CursorPage[T](BaseModel):
+    items: list[T]
+    next_cursor: str | None
+
+
+CursorParam = Annotated[str | None, Query(max_length=MAX_CURSOR_LENGTH)]
+LimitParam = Annotated[int, Query(ge=1, le=MAX_LIMIT)]
+
+
+def _plain(value: CursorValue) -> str | int | None:
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):  # bool is an int subclass; never a sort key
+        raise TypeError("a cursor value can't be a bool")
+    if isinstance(value, int):
+        return value
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, date | datetime):
+        return value.isoformat()
+    raise TypeError(f"unsupported cursor value type {type(value).__name__}")
+
+
+def encode_cursor(values: Sequence[CursorValue]) -> str:
+    raw = json.dumps([_plain(v) for v in values], separators=(",", ":"))
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+
+
+def decode_cursor(cursor: str | None, *, arity: int) -> list[Any] | None:
+    """`None` for no cursor (first page); otherwise the `arity` JSON values (str, int or None).
+    Anything else, including a cursor of the wrong length, raises `InvalidCursorError` (422)."""
+    if cursor is None:
+        return None
+    if not cursor or len(cursor) > MAX_CURSOR_LENGTH or not cursor.isascii():
+        raise InvalidCursorError
+    try:
+        raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4))
+        values = json.loads(raw.decode("utf-8"))
+    except (binascii.Error, ValueError, UnicodeDecodeError):
+        raise InvalidCursorError from None
+    if not isinstance(values, list) or len(values) != arity:
+        raise InvalidCursorError
+    for value in values:
+        if value is not None and (isinstance(value, bool) or not isinstance(value, str | int)):
+            raise InvalidCursorError
+    return values
