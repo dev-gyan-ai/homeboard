@@ -28,11 +28,7 @@ async def make_project(
     name: str = "Smith Kitchen",
     archived: bool = False,
 ) -> UUID:
-    """A project row (committed) with `team` as team members.
-
-    S1-008 provides the projects table; until then this writes the S1-011 stub model. The
-    columns used here exist with the same names in S1-008's model, so only the import changes
-    at merge (or switch to S1-008's test factory)."""
+    """A project row (committed) in S1-008's projects table, with `team` as team members."""
     project = Project(
         organization_id=organization_id,
         number=f"T-{uuid4().hex[:8]}",

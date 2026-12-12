@@ -137,7 +137,8 @@ describe("Files tab: list (S1-011 AC4, AC12)", () => {
     expect(first).toHaveTextContent(/Dec 12, 2026, 10:04\sAM/);
     expect(second).toHaveTextContent("3.1 MB");
     expect(second).toHaveTextContent("Bo Field");
-    const request = api.calls[0]?.request;
+    // The frame also loads the project (S1-008): pick the list request.
+    const request = api.calls.find((call) => call.key === LIST)?.request;
     expect(new URL(request?.url ?? "").searchParams.get("limit")).toBe("50");
     expect(request?.headers.get("X-Organization-Id")).toBe(orgA.id);
   });
