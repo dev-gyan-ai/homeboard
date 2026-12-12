@@ -34,7 +34,7 @@ def test_load_schedule_handles_empty_crons_and_missing_files(tmp_path: Path) -> 
 
 def test_load_schedule_rejects_invalid_schedule(tmp_path: Path) -> None:
     vercel = _write(tmp_path / "vercel.json", [{"path": "/x", "schedule": "not a cron"}])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="invalid cron schedule"):
         load_schedule([vercel])
 
 

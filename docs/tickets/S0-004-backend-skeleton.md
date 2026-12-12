@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | Groundwork |
 | Size | M |
@@ -18,18 +18,18 @@ As a **developer**, I want **a running FastAPI app with settings, database acces
 Roadmap Phase 0 "Backend skeleton"; tech-stack §3 (layout, serverless rules) and §8 (API style `/api/v1`, error envelope). `TenantContext` is introduced here as a type and request dependency. Real users and organizations come with S0-005 and S0-006. The same ASGI app must be usable from a Vercel entry point `api/index.py`.
 
 ## Acceptance criteria
-- [ ] AC1: Given the stack is up, when requesting `GET /api/health`, then the response is 200 with JSON containing status `ok`, the app version and a database-connectivity flag that is `true`. When Postgres is stopped, the endpoint returns 503 with `database: false`.
-- [ ] AC2: `GET /openapi.json` and `/docs` are served locally, and every route is under `/api` (v1 resources under `/api/v1`).
-- [ ] AC3: Any error (validation failure, not found, unhandled exception, permission denied) returns the same JSON envelope containing a machine-readable `code`, a human `message`, optional field-level `details`, and the `request_id`. An unhandled exception returns 500 with no stack trace or internal details in the body.
-- [ ] AC4: Every response carries an `X-Request-ID` header (reusing an incoming one if present). Logs are JSON lines containing the request ID, and (once known) the organization and user IDs.
-- [ ] AC5: Settings load only from environment variables with validation. Given a missing required variable, then the app refuses to start with a message naming the variable.
-- [ ] AC6: Alembic is configured. `alembic upgrade head` and `alembic downgrade base` both succeed against an empty database. The first migration creates only the extensions needed (for example UUID and trigram support).
-- [ ] AC7: A pytest suite runs inside the `api` container against `postgres-test`, each test isolated by a rolled-back transaction. At least tests for health, the error envelope (one for each error type in AC3) and the settings check pass with `make test`.
-- [ ] AC8: A `TenantContext` type (organization and user) exists as a request dependency. When an endpoint needing it is called without authentication, then it returns 401 in the standard envelope. A test route proves this.
-- [ ] AC9: Sentry is initialized only when a DSN is set. With no DSN, the app starts and logs that error reporting is disabled.
-- [ ] AC10: `api/index.py` exposes the same ASGI app (an import test confirms it).
-- [ ] AC11: Money handling: a shared money type serializes `Decimal` as a 2-decimal string (for example `"10.50"`), with a unit test that covers rounding half-up at the cent (for example `1.005` becomes `"1.01"`).
-- [ ] AC12: `ruff check`, `ruff format --check` and `mypy` pass inside the container.
+- [x] AC1: Given the stack is up, when requesting `GET /api/health`, then the response is 200 with JSON containing status `ok`, the app version and a database-connectivity flag that is `true`. When Postgres is stopped, the endpoint returns 503 with `database: false`.
+- [x] AC2: `GET /openapi.json` and `/docs` are served locally, and every route is under `/api` (v1 resources under `/api/v1`).
+- [x] AC3: Any error (validation failure, not found, unhandled exception, permission denied) returns the same JSON envelope containing a machine-readable `code`, a human `message`, optional field-level `details`, and the `request_id`. An unhandled exception returns 500 with no stack trace or internal details in the body.
+- [x] AC4: Every response carries an `X-Request-ID` header (reusing an incoming one if present). Logs are JSON lines containing the request ID, and (once known) the organization and user IDs.
+- [x] AC5: Settings load only from environment variables with validation. Given a missing required variable, then the app refuses to start with a message naming the variable.
+- [x] AC6: Alembic is configured. `alembic upgrade head` and `alembic downgrade base` both succeed against an empty database. The first migration creates only the extensions needed (for example UUID and trigram support).
+- [x] AC7: A pytest suite runs inside the `api` container against `postgres-test`, each test isolated by a rolled-back transaction. At least tests for health, the error envelope (one for each error type in AC3) and the settings check pass with `make test`.
+- [x] AC8: A `TenantContext` type (organization and user) exists as a request dependency. When an endpoint needing it is called without authentication, then it returns 401 in the standard envelope. A test route proves this.
+- [x] AC9: Sentry is initialized only when a DSN is set. With no DSN, the app starts and logs that error reporting is disabled.
+- [x] AC10: `api/index.py` exposes the same ASGI app (an import test confirms it).
+- [x] AC11: Money handling: a shared money type serializes `Decimal` as a 2-decimal string (for example `"10.50"`), with a unit test that covers rounding half-up at the cent (for example `1.005` becomes `"1.01"`).
+- [x] AC12: `ruff check`, `ruff format --check` and `mypy` pass inside the container.
 
 ## Out of scope
 - Users, sessions and organizations (S0-006, S0-007).
@@ -290,10 +290,64 @@ __all__ = ["app"]
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend build (backend-dev, 2026-12-12).** Implemented as designed. Status set to `in-progress`.
+
+Files: `backend/app/{__init__,main,models_registry}.py`; `backend/app/core/{config,db,errors,logging,middleware,tenancy,money,sentry}.py`; `backend/app/modules/system/{router,service,schemas}.py`; `backend/app/dev/router.py` (S0-003 smoke receivers moved here, config via `Settings`); `backend/alembic.ini`, `backend/migrations/{env.py,script.py.mako,versions/20261212_a1b2c3d4e5f6_extensions.py}`; `api/index.py` (replaces `.gitkeep`); `backend/pyproject.toml` + `uv.lock`; `backend/Dockerfile`; `Makefile` (`migrate`, `migration m=…`, `test`, `lint-api`, backend half of `fmt` enabled; `lint` stays disabled until S0-005); tests under `backend/tests/` (`_guard.py`, `conftest.py`, `test_*.py`); `backend/tests/devtools/test_cron_runner.py` got a `match=` on one `pytest.raises` (new ruff rule PT011).
+
+S0-003 review follow-ups carried here:
+- A7: the dev cron receiver compares the bearer token with `hmac.compare_digest`.
+- A8: mypy `ignore_missing_imports` removed globally; per-module overrides for `boto3`, `botocore`, `croniter` only.
+- A4: `uv sync` in both Dockerfile stages uses `--no-cache` (prod image checked: no `~/.cache`).
+
+Deviations / choices:
+1. `sentry-sdk[fastapi]>=2.19,<3`: sentry-sdk 3.x removed the `send_default_pii` argument the design requires, so it is pinned below 3 (locked 2.78.0).
+2. `uvicorn` is plain (`uvicorn>=0.32`, as designed), not `uvicorn[standard]` as in S0-003; the lock dropped uvloop/websockets. `psycopg` moved from `dev` to the `migrate` group (included in `dev`).
+3. `configure_logging` does not touch the `uvicorn.access` logger: re-enabling its propagation duplicated access lines despite `--no-access-log`. Only `uvicorn` and `uvicorn.error` are routed through structlog.
+4. The test-DB guard lives in `tests/_guard.py` (importable by `test_settings.py`); `conftest.py` calls it and uses `pytest.exit` when it fails.
+5. Dev smoke cron receiver now returns the standard 401 envelope (was a bare `HTTPException`); the status code is unchanged.
+6. `alembic.ini` sets `path_separator = os` to silence an Alembic deprecation warning.
+7. Extra tests beyond the table: docs off in staging/production, dev routes only in `local`, 405 envelope, invalid-request-ID cases, org/user IDs appear in logs after `bind_tenant_to_log`.
+8. Smoke 10/11 at the end of my run: only `web` fails (Vite restarted without `--host` after the frontend agent's concurrent edits to `frontend/vite.config.ts`; the `web` container is unhealthy). The 10 backend-side checks, including `api`, `qstash` and `cron` through the moved dev router, pass. Not caused by this ticket.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Commands (all in Docker): `ruff check .` (pass), `ruff format --check .` (38 files formatted), `mypy app` (no issues, 19 files), `pytest` (56 passed), `alembic upgrade head` / `downgrade base` / `upgrade head` on the dev DB (exit 0 each, head `a1b2c3d4e5f6`), `docker build --target prod` (builds, contains `migrations/` and `alembic.ini`).
+
+- AC1: `tests/test_health.py::test_health_ok`, `::test_health_db_down`. Manual: `curl :8000/api/health` gave 200 `{"status":"ok","version":"0.1.0","commit":null,"database":true}`; with `docker compose stop postgres` it gave 503 `database:false`.
+- AC2: `tests/test_app.py::test_openapi_served_and_all_routes_under_api`, `::test_docs_disabled_outside_local_and_test`, `::test_dev_routes_only_in_local`. Manual: `/openapi.json` and `/docs` return 200; `ErrorResponse` and `HealthResponse` are in components; operationId `system_get_health`.
+- AC3: `tests/test_errors.py` (validation, unknown route 404, `NotFoundError`, permission denied, unauthenticated, 405, unhandled 500 with no exception text or "Traceback"; `request_id` equals the header).
+- AC4: `tests/test_request_id.py` (generated 32 hex, echoed, 4 invalid forms replaced, JSON log line with `request_id`); `tests/test_tenancy.py::test_bind_tenant_to_log_adds_org_and_user`.
+- AC5: `tests/test_settings.py` (missing DATABASE_URL, invalid APP_ENV, bad scheme, no secret echoed, Neon URL normalisation, unpooled fallback, empty DSN, alias). Manual: `DATABASE_URL=` empty makes `import app.main` fail with `SettingsError: ... DATABASE_URL (...)`.
+- AC6: `tests/test_migrations.py` (single head; upgrade, downgrade base, upgrade; `pg_trgm` present/absent); manual run above.
+- AC7: 56 tests run in the `api` container against `postgres-test` with rolled-back transactions; `tests/test_settings.py::test_conftest_guard_rejects_non_test_db`. `make test` maps to `docker compose run --rm api pytest`.
+- AC8: `tests/test_tenancy.py::test_tenant_route_requires_auth` (401 `unauthenticated`).
+- AC9: `tests/test_sentry.py` (no DSN: False + `error_reporting_disabled` log; DSN: `sentry_sdk.init` called with `send_default_pii=False`).
+- AC10: `tests/test_vercel_entry.py`.
+- AC11: `tests/test_money.py` (`"10.5"` to `"10.50"`, `1.005` to `"1.01"`, `"-1.005"` to `"-1.01"`, `10` to `"10.00"`, float and `10**12` rejected, JSON schema type string).
+- AC12: `ruff check`, `ruff format --check`, `mypy app` all pass (`make lint-api`).
+- Smoke: `python -m devtools.smoke` 10/11 (see Deviation 8); `web` is the only failure.
+
+**Review round 1 fixes (backend-dev).**
+- B1: `Money` checks the range on the unrounded value before quantizing and maps `InvalidOperation` to a validation error; `"1e30"`, `"1E+999999"`, 29-digit strings return 422 (route test in `test_errors.py::test_money_out_of_range_is_422_not_500`).
+- A1: serializer is `when_used="json"`; `model_dump()` keeps `Decimal`. A2: negative zero becomes `0.00`.
+- A3 (decision): input is a Decimal, an int, or a plain string `-?\d{1,12}(\.\d+)?`. Integers ("10") and 1-decimal strings are accepted; extra decimals are rounded half up (AC11 needs `1.005` to give `1.01`). Exponents, underscores, "+", whitespace, "10.", ".5", commas are rejected. The shared OpenAPI pattern is `^-?\d{1,12}(\.\d+)?$` (output is always exactly 2 decimals, documented in the module docstring).
+- A4: HTTP error handler passes `exc.headers` through (`Allow` on 405 tested). A7: Sentry `max_request_body_size="never"`. A9: `SENTRY_TRACES_SAMPLE_RATE` and `GIT_COMMIT_SHA` added (commented) to `.env.example`. A10: `log_client` fixture closes its client; the dead engine in the health test is disposed.
+- Carry-forward notes (not fixed here): A5 `create_app(settings)` only affects construction, dependencies still read `get_settings()`; A6 `get_tenant_context` must stay `async def` for log binding to reach `request_completed` (add an end-to-end test in S0-007); A8 generate future revision IDs with `make migration`; A11 rate-limit or cache `/api/health` in S0-011; also add a rollback-isolation test with the first table (S0-006).
+- Evidence: ruff check, ruff format, mypy app clean; pytest 80 passed (was 56).
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-12): CHANGES REQUESTED.** Full review: [docs/reviews/S0-004-review-1.md](../reviews/S0-004-review-1.md). There is 1 blocking finding and 11 advisory ones. I re-ran in Docker: pytest 56 passed; ruff, format and mypy clean.
+- **B1** (`backend/app/core/money.py:37-41`): `Money` quantizes before the range check. For inputs like `"1e30"` or a 29-digit string, `Decimal.quantize` raises `InvalidOperation`. That is not a `ValueError`, so Pydantic does not catch it, and the request returns 500 `internal_error` instead of 422. I verified this through a FastAPI route. Fix: check the range before quantizing (or convert `InvalidOperation` to `ValueError`), and add regression tests.
+- The advisory findings worth taking now: A1 (`when_used="json"`, so `model_dump()` keeps `Decimal`), A2 (`-0.00`) and A3 (input forms such as `1_000.5` and `1e2` are accepted, which doesn't match the OpenAPI pattern). The others can wait for later tickets.
+
+**Round 2 (2026-12-12): APPROVE.** Full review: [docs/reviews/S0-004-review-2.md](../reviews/S0-004-review-2.md). There are 0 blocking findings and 3 advisory ones. I re-ran in Docker: pytest 80 passed; ruff, format and mypy clean.
+- B1 is fixed and verified through a real route: `"1e30"`, `"1E+999999"`, a 29-digit string and `"999999999999.995"` all return 422 `validation_error` on `body.amount`.
+- The A3 input contract (`Decimal`, `int`, or `-?\d{1,12}(\.\d+)?`, rounded half up, OpenAPI pattern updated) is accepted.
+- Advisory: A1, restrict the input regex to ASCII digits (`"١٠"` is currently accepted as 10.00). A2, cap the number of fractional digits. A3, carry-forward items for S0-006, S0-007 and S0-011.
+
+Orchestrator follow-up (2026-12-12): round 2 APPROVE. Advisories A1/A2 applied: money input accepts ASCII digits only and at most 10 decimal places (regex and OpenAPI pattern `^-?[0-9]{1,12}(\.[0-9]{1,10})?$`), with tests. Carry-forwards A5, A6, A8, A11 and the rollback-isolation test go to S0-006, S0-007 and S0-011. Final: pytest 91 passed, ruff/format/mypy clean, smoke 11/11.

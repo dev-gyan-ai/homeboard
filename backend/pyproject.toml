@@ -1,26 +1,37 @@
 [project]
 name = "builders-backend"
-version = "0.0.0"
-description = "Builders Management backend (S0-003 placeholder; S0-004 expands it)"
+version = "0.1.0"
+description = "Builders Management backend"
 requires-python = ">=3.12,<3.13"
+# Runtime only: this is what Vercel bundles.
 dependencies = [
     "fastapi>=0.115",
-    "uvicorn[standard]>=0.32",
+    "uvicorn>=0.32",
+    "pydantic-settings>=2.6",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "asyncpg>=0.30",
+    "structlog>=24.4",
+    "sentry-sdk[fastapi]>=2.19,<3",
     "httpx>=0.28",
 ]
 
 [dependency-groups]
-dev = [
-    "watchfiles>=1.0",
-    "croniter>=6.0",
-    "boto3>=1.35",
+migrate = [
+    "alembic>=1.14",
     "psycopg[binary]>=3.2",
+]
+dev = [
+    { include-group = "migrate" },
     "pytest>=8.3",
+    "pytest-asyncio>=0.25",
     "ruff>=0.8",
     "mypy>=1.13",
+    "watchfiles>=1.0",
+    "croniter>=6.0",
+    "types-croniter",
+    "boto3>=1.35",
+    "boto3-stubs[s3]",
 ]
-# Filled by S0-004 (alembic, sqlalchemy) for the prod image.
-migrate = []
 
 [tool.uv]
 package = false
@@ -30,7 +41,7 @@ line-length = 100
 target-version = "py312"
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "B", "UP", "S"]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "N", "SIM", "PT", "RUF"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
@@ -39,9 +50,16 @@ select = ["E", "F", "I", "B", "UP", "S"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["boto3", "boto3.*", "botocore", "botocore.*", "croniter", "croniter.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "--import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"

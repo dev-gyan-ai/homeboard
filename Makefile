@@ -17,13 +17,13 @@ help:
 	@echo   make smoke           Run the stack smoke check
 	@echo   make lock-api        Refresh backend/uv.lock
 	@echo   make lock-web        Refresh frontend/package-lock.json
-	@echo   make migrate         Apply database migrations - from S0-004
-	@echo   make migration       Create a migration with m=message - from S0-004
-	@echo   make test            Run backend tests - from S0-004
+	@echo   make migrate         Apply database migrations
+	@echo   make migration       Create a migration: make migration m="message"
+	@echo   make test            Run backend tests
 	@echo   make lint            Lint backend and frontend - from S0-004 and S0-005
-	@echo   make lint-api        Ruff and mypy - from S0-004
+	@echo   make lint-api        Ruff and mypy
 	@echo   make lint-web        ESLint, typecheck, Prettier check - from S0-005
-	@echo   make fmt             Format backend and frontend - from S0-004 and S0-005
+	@echo   make fmt             Format backend (frontend from S0-005)
 	@echo   make test-web        Run frontend tests - from S0-005
 	@echo   make gen-api         Regenerate the API client - from S0-005
 	@echo   make check-api       Check the API client is current - from S0-005
@@ -68,25 +68,29 @@ lock-web:
 	docker compose run --rm tools sh -c "cd frontend && npm install --package-lock-only"
 
 migrate:
-	$(error migrate is not available yet: it arrives with S0-004)
+	docker compose run --rm api alembic upgrade head
 
 migration:
-	$(error migration is not available yet: it arrives with S0-004)
+	docker compose run --rm api alembic revision --autogenerate -m "$(m)"
 
 test:
-	$(error test is not available yet: it arrives with S0-004)
+	docker compose run --rm api pytest
 
 lint:
 	$(error lint is not available yet: it arrives with S0-004 and S0-005)
 
 lint-api:
-	$(error lint-api is not available yet: it arrives with S0-004)
+	docker compose run --rm api ruff check .
+	docker compose run --rm api ruff format --check .
+	docker compose run --rm api mypy app
 
 lint-web:
 	$(error lint-web is not available yet: it arrives with S0-005)
 
 fmt:
-	$(error fmt is not available yet: it arrives with S0-004 and S0-005)
+	docker compose run --rm api ruff check . --fix
+	docker compose run --rm api ruff format .
+	@echo Frontend formatting arrives with S0-005
 
 test-web:
 	$(error test-web is not available yet: it arrives with S0-005)
