@@ -5,6 +5,13 @@ Endpoint-facing functions need `contacts.manage`. The interface functions other 
 `create_linked_contact`, `get_or_create_by_email`) need only `app.access`; the calling module
 enforces its own permission (leads, projects). Client and Sub contexts have no `app.access`, so
 they can never call them. Every query filters on `ctx.organization_id`.
+
+Validation errors from the interface functions (`BusinessRuleError`, 422) carry
+`details[].field` paths **without** the `body.` prefix and named after the contact's own fields
+(`name`, `email`, `phone`, `type`; `q` for search text). Calling modules whose request fields
+have other names or a `body.` prefix (leads, the public lead form) must re-map them before the
+error reaches their own API response. Every text value is rejected (422 `invalid_characters`)
+if it holds control characters or lone surrogates, so none reaches Postgres as a 500.
 """
 
 import re
@@ -34,13 +41,17 @@ from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
 from app.modules.contacts.models import Contact
 from app.modules.contacts.schemas import (
+    INVALID_CHARACTERS,
+    INVALID_CHARACTERS_MESSAGE,
     ContactCreate,
     ContactOut,
     ContactPage,
     ContactSummary,
     ContactType,
     ContactUpdate,
+    has_forbidden_characters,
 )
+from app.modules.orgs import service as orgs
 
 MAX_SUMMARY_IDS = 500
 MAX_SEARCH_LENGTH = 100
@@ -146,6 +157,8 @@ def _search_clause(q: str) -> ColumnElement[bool]:
 
 
 def _clean_query(q: str | None) -> str | None:
+    """Trimmed search text, or None when blank. 422 (field `q`) when too long or when it holds
+    control characters or lone surrogates (NUL would otherwise fail in Postgres as a 500)."""
     if q is None:
         return None
     cleaned = q.strip()
@@ -156,13 +169,22 @@ def _clean_query(q: str | None) -> str | None:
             f"Search text can be at most {MAX_SEARCH_LENGTH} characters.",
             details=[ErrorDetail(field="q", message="Too long.", code="string_too_long")],
         )
+    if has_forbidden_characters(cleaned):
+        raise BusinessRuleError(
+            INVALID_CHARACTERS_MESSAGE,
+            details=[
+                ErrorDetail(field="q", message=INVALID_CHARACTERS_MESSAGE, code=INVALID_CHARACTERS)
+            ],
+        )
     return cleaned
 
 
 def _validated_new(
     *, type: ContactType, name: str | None, email: str | None, phone: str | None
 ) -> ContactCreate:
-    """Run the same field rules as the API for interface callers; failures are 422s."""
+    """Run the same field rules as the API for interface callers (including control-character
+    rejection); failures are 422s. `details[].field` is the contact field name with no `body.`
+    prefix (`name`, `email`, `phone`, `type`); callers re-map it to their own request fields."""
     try:
         return ContactCreate(type=type, name=name, email=email, phone=phone)
     except ValidationError as exc:
@@ -517,7 +539,13 @@ async def system_get_or_create_by_email(
 ) -> tuple[ContactSummary, bool]:
     """No-user variant for the public lead form (S1-006). `organization_id` MUST be resolved on
     the server (never taken from request input). Creates a `client` contact with
-    `created_by_user_id` NULL; never updates an existing contact."""
+    `created_by_user_id` NULL; never updates an existing contact.
+
+    Raises `NotFoundError` when the organization does not exist or is soft-deleted, and
+    `BusinessRuleError` (422) for invalid input, with `details[].field` as `name` / `email` /
+    `phone` (no `body.` prefix; the public form re-maps them to its own fields)."""
+    if not await orgs.system_organization_is_active(db, organization_id):
+        raise NotFoundError("Organization not found.")
     return await _get_or_create(
         db,
         organization_id=organization_id,

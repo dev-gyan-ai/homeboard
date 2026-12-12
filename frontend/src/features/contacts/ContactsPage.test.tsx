@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { errorResponse, stubApi } from "@/test/api";
 import { signedInAs } from "@/test/orgs";
@@ -93,6 +93,38 @@ describe("Contacts list (S1-002 AC3, AC9, AC10)", () => {
         true,
       );
     });
+  });
+
+  it("clears the search box when the URL loses q, and limits it to 100 characters (review A5, A7)", async () => {
+    stubApi({ [LIST]: () => jsonResponse(page([dana])) });
+    const { router } = renderRoute("/contacts?q=ann", signedInAs("owner"));
+    const box = await screen.findByRole("searchbox", { name: "Search contacts" });
+    expect(box).toHaveValue("ann");
+    expect(box).toHaveAttribute("maxlength", "100");
+    await act(async () => {
+      await router.navigate({ to: "/contacts" });
+    });
+    await waitFor(() => {
+      expect(box).toHaveValue("");
+    });
+    // stays cleared after the debounce would have fired
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400));
+    });
+    expect(box).toHaveValue("");
+    expect(router.state.location.search).not.toHaveProperty("q", "ann");
+  });
+
+  it("shows plain wording when the search has unsupported characters", async () => {
+    stubApi({
+      [LIST]: () =>
+        errorResponse(422, "validation_error", "raw validator text", {
+          details: [{ field: "q", message: "raw validator text", code: "invalid_characters" }],
+        }),
+    });
+    renderRoute("/contacts?q=bad", signedInAs("owner"));
+    expect(await screen.findByText("Remove unsupported characters.")).toBeInTheDocument();
+    expect(screen.queryByText(/raw validator/)).not.toBeInTheDocument();
   });
 
   it("ignores invalid values in the URL", async () => {

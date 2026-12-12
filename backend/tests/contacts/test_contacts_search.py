@@ -109,10 +109,28 @@ async def test_bad_cursor_is_422(
         encode_cursor(["a", "not-a-uuid"]),
         encode_cursor([1, "x"]),
         encode_cursor(["a"]),
+        # B1: a NUL or lone surrogate in the cursor's sort name never reaches Postgres.
+        encode_cursor(["a\u0000", "00000000-0000-0000-0000-000000000000"]),
+        encode_cursor(["a\ud800", "00000000-0000-0000-0000-000000000000"]),
     ]:
         r = await c.get(URL, params={"cursor": bad})
         assert r.status_code == 422, bad
         assert r.json()["error"]["code"] == "invalid_cursor"
+
+
+async def test_query_with_control_characters_is_422(
+    app: FastAPI, db_session: AsyncSession, world: ContactsWorld
+) -> None:
+    """B1: NUL (or another control character) in `q` is a 422 on field `q`, never a 500."""
+    c = await world.api(app, db_session)
+    for q in ["a\u0000", "\u0000", "a\u0007b", "a\nb"]:
+        r = await c.get(URL, params={"q": q})
+        assert r.status_code == 422, (q, r.text)
+        err = r.json()["error"]
+        assert err["code"] == "validation_error"
+        assert [(d["field"], d["code"]) for d in err["details"]] == [("q", "invalid_characters")]
+    # Leading/trailing whitespace (including newlines) is still trimmed, not rejected.
+    assert (await c.get(URL, params={"q": "\n ann \t"})).status_code == 200
 
 
 async def test_limit_bounds(app: FastAPI, db_session: AsyncSession, world: ContactsWorld) -> None:

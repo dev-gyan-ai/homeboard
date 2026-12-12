@@ -47,6 +47,12 @@ function setup() {
 }
 
 describe("ContactPicker (S1-002 technical approach)", () => {
+  it("limits the search text to 100 characters like the API (review A7)", () => {
+    stubApi({ [LIST]: () => jsonResponse(page([])) });
+    setup();
+    expect(screen.getByLabelText("Client")).toHaveAttribute("maxlength", "100");
+  });
+
   it("searches with limit 10, picks by click and can change", async () => {
     const api = stubApi({ [LIST]: () => jsonResponse(page([makeContact()])) });
     const onPick = setup();

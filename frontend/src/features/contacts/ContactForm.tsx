@@ -2,6 +2,7 @@ import { useId, useState } from "react";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm, useWatch } from "react-hook-form";
 import { ApiError, errorDetails } from "@/api/errors";
+import { INVALID_CHARACTERS_MESSAGE } from "./messages";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -33,6 +34,7 @@ const LIMITS: Partial<Record<keyof ContactFormValues, [string, number]>> = {
 
 /** Plain wording for a server field error: never the raw validator text. */
 function serverFieldMessage(field: keyof ContactFormValues, code: string | undefined): string {
+  if (code === "invalid_characters") return INVALID_CHARACTERS_MESSAGE;
   if (field === "name" && (code === "name_or_company_required" || code === "validation_error")) {
     return NAME_OR_COMPANY_MESSAGE;
   }

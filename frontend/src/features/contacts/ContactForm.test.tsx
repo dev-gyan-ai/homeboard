@@ -34,6 +34,27 @@ describe("New contact form (S1-002 AC1, AC2)", () => {
     expect(screen.queryByLabelText("Trade")).not.toBeInTheDocument();
   });
 
+  it("does not validate or send the hidden Trade after switching to Client (review A6)", async () => {
+    const created = makeContact({ name: "Dana" });
+    const api = stubApi({
+      [CREATE]: () => jsonResponse(created, 201),
+      [LIST]: () => jsonResponse(page([created])),
+    });
+    await openForm();
+    await userEvent.click(screen.getByLabelText("Subcontractor"));
+    await userEvent.type(screen.getByLabelText("Name"), "Dana");
+    await userEvent.click(screen.getByLabelText("Trade"));
+    await userEvent.paste("a".repeat(81));
+    await userEvent.click(screen.getByLabelText("Client"));
+    await userEvent.click(screen.getByRole("button", { name: "Save contact" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Contacts" })).toBeInTheDocument();
+    const post = api.calls.find((c) => c.key === CREATE);
+    expect(await bodyOf((post as { request: Request }).request)).toMatchObject({
+      type: "client",
+      trade: null,
+    });
+  });
+
   it("creates a contact and returns to the list", async () => {
     const created = makeContact({ type: "sub", display_name: "Pat Plumber", name: "Pat Plumber" });
     const api = stubApi({
@@ -77,6 +98,23 @@ describe("New contact form (S1-002 AC1, AC2)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Save contact" }));
     expect(await screen.findByText("Name can be at most 120 characters.")).toBeInTheDocument();
     expect(api.count(CREATE)).toBe(0);
+  });
+
+  it("maps invalid_characters to plain wording on the matching field", async () => {
+    stubApi({
+      [CREATE]: () =>
+        errorResponse(422, "validation_error", "raw validator text", {
+          details: [
+            { field: "body.notes", message: "raw validator text", code: "invalid_characters" },
+          ],
+        }),
+    });
+    await openForm();
+    await userEvent.type(screen.getByLabelText("Name"), "Dana");
+    await userEvent.click(screen.getByRole("button", { name: "Save contact" }));
+    expect(await screen.findByText("Remove unsupported characters.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Notes")).toHaveAttribute("aria-invalid", "true");
+    expect(screen.queryByText(/raw validator/)).not.toBeInTheDocument();
   });
 
   it("maps a server field error to plain wording", async () => {

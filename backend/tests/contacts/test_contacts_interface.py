@@ -77,6 +77,87 @@ async def test_get_or_create_rejects_bad_input_with_422(
         await service.get_or_create_by_email(db_session, world.ctxs["owner"], **kw)  # type: ignore[arg-type]
 
 
+_NUL_INPUTS = [
+    ({"email": "a\u0000@x.com", "name": "N", "phone": None}, "email"),
+    ({"email": "ok@x.com", "name": "N\u0000", "phone": None}, "name"),
+    ({"email": "ok@x.com", "name": "N", "phone": "555\u0000"}, "phone"),
+    ({"email": "ok@x.com", "name": "N\ud800", "phone": None}, "name"),
+    ({"email": "ok@x.com", "name": "N\u0007", "phone": None}, "name"),
+]
+
+
+@pytest.mark.parametrize(("kw", "field"), _NUL_INPUTS)
+async def test_get_or_create_rejects_control_characters(
+    db_session: AsyncSession, world: ContactsWorld, kw: dict[str, str | None], field: str
+) -> None:
+    """B1: field paths have no `body.` prefix (A3); nothing is written."""
+    with pytest.raises(BusinessRuleError) as info:
+        await service.get_or_create_by_email(db_session, world.ctxs["owner"], **kw)  # type: ignore[arg-type]
+    details = info.value.details or []
+    assert (field, "invalid_characters") in [(d.field, d.code) for d in details]
+    with pytest.raises(BusinessRuleError):
+        await service.create_linked_contact(
+            db_session,
+            world.ctxs["owner"],
+            type="client",
+            **kw,  # type: ignore[arg-type]
+        )
+    count = (
+        await db_session.execute(
+            text("SELECT count(*) FROM contacts WHERE organization_id = :o"), {"o": world.org_id}
+        )
+    ).scalar_one()
+    assert count == 0
+
+
+@pytest.mark.parametrize(("kw", "field"), _NUL_INPUTS)
+async def test_system_get_or_create_rejects_control_characters(
+    db_session: AsyncSession, world: ContactsWorld, kw: dict[str, str | None], field: str
+) -> None:
+    """B1: the public lead form path (S1-006) gets a 422, never a 500 from Postgres."""
+    with pytest.raises(BusinessRuleError) as info:
+        await service.system_get_or_create_by_email(
+            db_session,
+            organization_id=world.org_id,
+            **kw,  # type: ignore[arg-type]
+        )
+    details = info.value.details or []
+    assert (field, "invalid_characters") in [(d.field, d.code) for d in details]
+    # The session is still usable (nothing reached Postgres and failed).
+    assert (await db_session.execute(text("SELECT 1"))).scalar_one() == 1
+
+
+async def test_search_contact_ids_rejects_control_characters(
+    db_session: AsyncSession, world: ContactsWorld
+) -> None:
+    with pytest.raises(BusinessRuleError) as info:
+        await service.search_contact_ids(db_session, world.ctxs["owner"], "a\u0000")
+    assert [(d.field, d.code) for d in info.value.details or []] == [("q", "invalid_characters")]
+
+
+async def test_system_get_or_create_unknown_or_deleted_org_is_not_found(
+    db_session: AsyncSession, world: ContactsWorld, other_world: ContactsWorld
+) -> None:
+    """A2: an organization that doesn't exist (or is soft-deleted) is a NotFoundError, not an
+    IntegrityError 500; nothing is written."""
+    with pytest.raises(NotFoundError):
+        await service.system_get_or_create_by_email(
+            db_session, organization_id=uuid4(), email="n@x.com", name="N", phone=None
+        )
+    await db_session.execute(
+        text("UPDATE organizations SET deleted_at = now() WHERE id = :o"),
+        {"o": other_world.org_id},
+    )
+    with pytest.raises(NotFoundError):
+        await service.system_get_or_create_by_email(
+            db_session, organization_id=other_world.org_id, email="n@x.com", name="N", phone=None
+        )
+    count = (
+        await db_session.execute(text("SELECT count(*) FROM contacts WHERE email = 'n@x.com'"))
+    ).scalar_one()
+    assert count == 0
+
+
 async def test_system_get_or_create_is_org_scoped(
     db_session: AsyncSession, world: ContactsWorld, other_world: ContactsWorld
 ) -> None:

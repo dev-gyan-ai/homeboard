@@ -3,7 +3,8 @@
 Tenant services take `ctx: TenantContext` and call `ctx.require(...)` before anything else,
 whether or not the router already checked. Documented exceptions (no tenant exists yet, or the
 caller is choosing one): `create_organization`, `resolve_membership`, `list_memberships`,
-`memberships_for_user`, `activate_organization` and the system function `system_add_member`.
+`memberships_for_user`, `activate_organization` and the system functions `system_add_member` and
+`system_organization_is_active`.
 """
 
 from collections.abc import Collection
@@ -498,3 +499,11 @@ async def system_add_member(
     db.add(membership)
     await db.flush()
     return membership.id
+
+
+async def system_organization_is_active(db: AsyncSession, organization_id: UUID) -> bool:
+    """SYSTEM FUNCTION (no TenantContext): True when the organization exists and is not
+    soft-deleted. For system paths that receive a server-resolved organization id, such as
+    `contacts.service.system_get_or_create_by_email`. Reveals nothing beyond existence."""
+    stmt = select(Organization.id).where(_live_org(organization_id))
+    return (await db.execute(stmt)).scalar_one_or_none() is not None

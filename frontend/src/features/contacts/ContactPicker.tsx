@@ -95,6 +95,7 @@ export function ContactPicker({
         aria-autocomplete="list"
         aria-activedescendant={options.length > 0 ? `${id}-opt-${String(activeIndex)}` : undefined}
         autoComplete="off"
+        maxLength={100}
         placeholder="Search by name, company, email or phone"
         value={text}
         onChange={(e) => {

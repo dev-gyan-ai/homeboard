@@ -38,6 +38,13 @@ describe("contact form schema (S1-002 AC2)", () => {
     expect(firstMessage(check({ notes: "a".repeat(2001) }), "notes")).toMatch(/at most 2000/);
   });
 
+  it("ignores a hidden over-long trade for clients but limits it for subs (review A6)", () => {
+    const longTrade = "a".repeat(81);
+    expect(check({ type: "client", trade: longTrade }).success).toBe(true);
+    expect(firstMessage(check({ type: "sub", trade: longTrade }), "trade")).toMatch(/at most 80/);
+    expect(check({ type: "vendor", trade: "a".repeat(80) }).success).toBe(true);
+  });
+
   it("rejects letters in the phone number", () => {
     expect(check({ phone: "+1 (555) 010-2000 x12" }).success).toBe(true);
     expect(check({ phone: "call me" }).success).toBe(false);

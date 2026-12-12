@@ -33,13 +33,21 @@ export const contactFormSchema = z
       EMAIL_MESSAGE,
     ),
     phone: text(40, "Phone").regex(PHONE_PATTERN, PHONE_MESSAGE),
-    trade: text(80, "Trade"),
+    // Length is checked below, and only while the Trade field is shown (not for clients).
+    trade: z.string().trim(),
     address: text(300, "Address"),
     notes: text(2000, "Notes"),
   })
   .superRefine((value, ctx) => {
     if (value.name === "" && value.company === "") {
       ctx.addIssue({ code: "custom", path: ["name"], message: NAME_OR_COMPANY_MESSAGE });
+    }
+    if (value.type !== "client" && value.trade.length > 80) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["trade"],
+        message: "Trade can be at most 80 characters.",
+      });
     }
   });
 
