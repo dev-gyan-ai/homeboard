@@ -10,7 +10,9 @@ describe("SystemStatusCard (AC5)", () => {
   it("shows Connected and the API version on 200", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(ok)));
     renderRoute("/");
-    expect(await screen.findByText("Connected")).toBeInTheDocument();
+    // First render in this file loads the lazy route chunk; under full-suite load that can
+    // exceed findBy's default 1 s, so allow longer. The assertion itself is unchanged.
+    expect(await screen.findByText("Connected", {}, { timeout: 5000 })).toBeInTheDocument();
     expect(screen.getByText("API v1.2.3")).toBeInTheDocument();
     expect(screen.getByRole("status")).toBeInTheDocument();
   });

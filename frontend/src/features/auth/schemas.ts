@@ -35,3 +35,6 @@ export type ForgotPasswordValues = z.infer<typeof forgotPasswordSchema>;
 
 export const resetPasswordSchema = z.object({ newPassword: passwordSchema });
 export type ResetPasswordValues = z.infer<typeof resetPasswordSchema>;
+
+export const signInLinkSchema = z.object({ email: emailSchema });
+export type SignInLinkValues = z.infer<typeof signInLinkSchema>;

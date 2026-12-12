@@ -108,6 +108,8 @@ describe("client silent refresh (AC12)", () => {
   it.each([
     ["POST", "/api/v1/auth/sign-in", { email: "a@b.co", password: "x" }],
     ["POST", "/api/v1/auth/password/forgot", { email: "a@b.co" }],
+    ["POST", "/api/v1/auth/magic-link/consume", { token: "t" }],
+    ["POST", "/api/v1/auth/dev-login", { user_id: "u" }],
   ] as const)("never refreshes after a 401 from %s %s", async (_method, path, body) => {
     const stub = stubApi({
       [`POST ${path}`]: unauthorized,

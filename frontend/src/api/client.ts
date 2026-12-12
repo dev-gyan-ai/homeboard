@@ -23,6 +23,9 @@ const NO_REFRESH_EXACT = new Set([
   "/api/v1/auth/email/verify",
   "/api/v1/auth/password/forgot",
   "/api/v1/auth/password/reset",
+  "/api/v1/auth/magic-link",
+  "/api/v1/auth/magic-link/consume",
+  "/api/v1/auth/dev-login",
 ]);
 
 export function readCookie(name: string): string | undefined {

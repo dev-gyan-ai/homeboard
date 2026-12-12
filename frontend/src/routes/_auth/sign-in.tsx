@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { DevLoginPanel } from "@/features/auth/DevLoginPanel";
 import { redirectIfSignedIn } from "@/features/auth/guards";
 import { useGoAfterAuth } from "@/features/auth/useGoAfterAuth";
 import { SignInForm } from "@/features/auth/SignInForm";
@@ -21,10 +22,13 @@ function SignInPage() {
   const { redirect, error } = Route.useSearch();
   const goAfterAuth = useGoAfterAuth(redirect);
   return (
-    <SignInForm
-      redirect={redirect}
-      notice={error ? "Sign in didn't complete. Please try again." : undefined}
-      onSuccess={goAfterAuth}
-    />
+    <div className="flex flex-col gap-4">
+      <SignInForm
+        redirect={redirect}
+        notice={error ? "Sign in didn't complete. Please try again." : undefined}
+        onSuccess={goAfterAuth}
+      />
+      <DevLoginPanel onSuccess={goAfterAuth} />
+    </div>
   );
 }
