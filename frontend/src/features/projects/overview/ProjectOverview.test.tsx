@@ -69,12 +69,14 @@ describe("overview facts", () => {
     expect(facts.getByText("$125,000.50")).toBeInTheDocument();
   });
 
-  it("Field never sees the contract type or value (AC9)", async () => {
+  it("Field sees the contract type but never the contract value (AC9)", async () => {
     openOverview("field", withoutMoney(makeProject()));
     const section = await overview();
     expect(within(section).queryByText("Contract value")).not.toBeInTheDocument();
-    expect(within(section).queryByText("Contract type")).not.toBeInTheDocument();
     expect(within(section).queryByText(/\$/)).not.toBeInTheDocument();
+    // The contract type isn't a financial figure: every role that sees the project sees it.
+    expect(within(section).getByText("Contract type")).toBeInTheDocument();
+    expect(within(section).getByText("Fixed price")).toBeInTheDocument();
   });
 
   it("unset facts read Not set", async () => {

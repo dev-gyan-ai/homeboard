@@ -56,6 +56,12 @@ describe("project form rules (AC1-AC3, mirroring the API's messages)", () => {
     expect(hasControlChars("Oak\tSt")).toBe(true);
     expect(hasControlChars("Café ✓")).toBe(false);
     expect(errorsOf({ name: "Oak\u0007" })).toEqual({ name: MESSAGES.text_invalid });
+    // Bidi embedding/override and isolate controls (review A4); neighbours stay allowed.
+    for (const code of [0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069]) {
+      expect(hasControlChars(`a${String.fromCodePoint(code)}b`)).toBe(true);
+    }
+    expect(hasControlChars("a b c⁥d⁪e")).toBe(false);
+    expect(errorsOf({ street: "Smith‮moc" })).toEqual({ street: MESSAGES.text_invalid });
   });
 
   it("contract value: optional, at most 2 decimals, not negative, kept as a string", () => {
@@ -108,9 +114,10 @@ describe("request bodies", () => {
     });
   });
 
-  it("create: never sends contract fields for a role without financials.view (AC9)", () => {
+  it("create: never sends the contract value for a role without financials.view (AC9)", () => {
     const values = parse({ name: "Oak", contract_type: "cost_plus", contract_value: "10" });
-    expect(createBody(values, false)).toEqual({ name: "Oak" });
+    // The contract type isn't a financial figure: it's still sent.
+    expect(createBody(values, false)).toEqual({ name: "Oak", contract_type: "cost_plus" });
   });
 
   it("update: sends only changed fields; any address change sends all four parts", () => {
@@ -145,8 +152,9 @@ describe("request bodies", () => {
       start_date: null,
       projected_completion_date: null,
     });
-    // Without financials.view the contract fields are never sent.
+    // Without financials.view the contract value is never sent; the contract type still is.
     expect(updateBody(values, initial, false)).toEqual({
+      contract_type: null,
       start_date: null,
       projected_completion_date: null,
     });

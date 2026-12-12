@@ -16,7 +16,7 @@ import { ProjectAddress } from "./ProjectAddress";
 import { ProjectStatusBadge } from "./ProjectStatusBadge";
 
 const linkClass =
-  "inline-flex min-h-11 items-center font-medium text-foreground underline-offset-4 hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
+  "inline-flex min-h-11 max-w-full min-w-0 items-center font-medium text-foreground underline-offset-4 hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
 
 /** The contract value cell: formatted from the API string; "—" when absent or not set (AC9). */
 function ContractValue({ project }: { project: Project }) {
@@ -30,7 +30,7 @@ function ContractValue({ project }: { project: Project }) {
 function ProjectNameLink({ project }: { project: Project }) {
   return (
     <Link to="/projects/$projectId" params={{ projectId: project.id }} className={linkClass}>
-      <span className="break-words">{project.name}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{project.name}</span>
     </Link>
   );
 }

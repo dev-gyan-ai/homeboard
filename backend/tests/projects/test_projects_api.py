@@ -1,12 +1,13 @@
 """S1-008 AC1, AC3, AC5, AC6, AC7 through the real routes (and input edge cases: 4xx, never 500)."""
 
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
+from app.core.pagination import encode_cursor
 from app.modules.audit.models import AuditLog
 from app.modules.projects import service
 from app.modules.projects.models import Project, ProjectStatus
@@ -181,6 +182,39 @@ async def test_bad_inputs_are_422_not_500(crew: Crew, body: dict[str, Any]) -> N
     assert response.json()["error"]["code"] == "validation_error"
 
 
+BIDI_CONTROLS = [chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A))]
+
+
+@pytest.mark.parametrize("char", BIDI_CONTROLS, ids=lambda c: f"U+{ord(c):04X}")
+async def test_bidi_controls_rejected(crew: Crew, char: str) -> None:
+    """Bidi override and isolate controls are rejected like other control characters (A4)."""
+    project = await crew.create()
+    text = f"Smith{char}moc.liame"
+    cases: list[tuple[dict[str, Any], str]] = [
+        ({"name": text}, "body.name"),
+        ({"name": "X", "number": f"P{char}1"}, "body.number"),
+        ({"name": "X", "address": {"street": text}}, "body.address.street"),
+        ({"name": "X", "address": {"city": text}}, "body.address.city"),
+        ({"name": "X", "address": {"state": text}}, "body.address.state"),
+        ({"name": "X", "address": {"postal_code": f"7{char}1"}}, "body.address.postal_code"),
+    ]
+    async with await crew.client("owner") as c:
+        created = [await c.post(PROJECTS, json=body) for body, _ in cases]
+        patched = [await c.patch(f"{PROJECTS}/{project.id}", json=body) for body, _ in cases]
+        searched = await c.get(PROJECTS, params={"q": text})
+    for (_, field), response in zip(cases, created, strict=True):
+        assert response.status_code == 422, response.text
+        assert _detail_fields(response.json()) == [field]
+    for (_, field), response in zip(cases, patched, strict=True):
+        assert response.status_code == 422, response.text
+        assert _detail_fields(response.json()) == [field]
+    assert searched.status_code == 422
+    assert _detail_fields(searched.json()) == ["query.q"]
+    async with await crew.client("owner") as c:
+        names = [p["name"] for p in (await c.get(PROJECTS)).json()["items"]]
+    assert names == ["Kitchen remodel"]  # nothing was saved
+
+
 async def test_blank_address_parts_stored_as_null(crew: Crew) -> None:
     async with await crew.client("owner") as c:
         response = await c.post(
@@ -300,6 +334,17 @@ async def test_search_name_number_address(crew: Crew) -> None:
 
 async def test_cursor_pagination(crew: Crew) -> None:
     created = [str((await crew.create(name=f"Job {n}")).id) for n in range(5)]
+    # Distinct created_at values that disagree with id order (plus one tie, broken by id), so
+    # both halves of the (created_at, id) keyset comparison are exercised across page bounds.
+    base = datetime(2027, 3, 1, 12, 0, tzinfo=UTC)
+    for project_id, minutes in zip(created, [3, 1, 4, 1, 5], strict=True):
+        await crew.db.execute(
+            update(Project)
+            .where(Project.id == UUID(project_id))
+            .values(created_at=base + timedelta(minutes=minutes))
+        )
+    await crew.db.commit()
+    expected = [created[i] for i in (4, 2, 0, 3, 1)]  # newest first; tie: higher id first
     seen: list[str] = []
     async with await crew.client("owner") as c:
         cursor = None
@@ -314,11 +359,40 @@ async def test_cursor_pagination(crew: Crew) -> None:
                 break
         bad = await c.get(PROJECTS, params={"cursor": "not-a-cursor"})
         too_many = await c.get(PROJECTS, params={"limit": 101})
-    assert seen == list(reversed(created))  # newest first, nothing missed or repeated
+        crafted = [
+            await c.get(PROJECTS, params={"cursor": encode_cursor([created_at, str(uuid4())])})
+            for created_at in BAD_CURSOR_TIMESTAMPS
+        ]
+        not_uuid = await c.get(
+            PROJECTS, params={"cursor": encode_cursor(["2027-03-01T12:00:00+00:00", "nope"])}
+        )
+    assert seen == expected  # newest first, nothing missed or repeated
     assert cursor is None
     assert bad.status_code == 422
     assert bad.json()["error"]["code"] == "invalid_cursor"
     assert too_many.status_code == 422
+    for value, response in zip(BAD_CURSOR_TIMESTAMPS, crafted, strict=True):
+        assert response.status_code == 422, (value, response.text)
+        assert response.json()["error"]["code"] == "invalid_cursor", value
+    assert not_uuid.status_code == 422
+    assert not_uuid.json()["error"]["code"] == "invalid_cursor"
+
+
+# Cursor timestamps that must be a 422, never a 500: the first two parse but overflow when
+# converted to UTC (review S1-008 B1); the rest aren't valid aware datetimes in range.
+BAD_CURSOR_TIMESTAMPS: list[Any] = [
+    "0001-01-01T00:00:00+14:00",
+    "9999-12-31T23:59:59-14:00",
+    "0001-01-01T00:00:00+00:01",
+    "2027-03-01T12:00:00",  # no offset
+    "10000-01-01T00:00:00+00:00",
+    "0000-01-01T00:00:00+00:00",
+    "-0001-01-01T00:00:00+00:00",
+    "infinity",
+    "",
+    17,
+    None,
+]
 
 
 # --- AC6 ----------------------------------------------------------------------------------------

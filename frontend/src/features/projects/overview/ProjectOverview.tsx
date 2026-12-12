@@ -13,7 +13,7 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <dt className="text-sm text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
+      <dd className="min-w-0 [overflow-wrap:anywhere]">{children}</dd>
     </div>
   );
 }
@@ -58,15 +58,15 @@ export function ProjectOverview({ projectId }: { projectId: string }) {
         <Fact label="Projected completion">
           {data.projected_completion_date ? formatDate(data.projected_completion_date) : notSet}
         </Fact>
+        {/* The contract type isn't a financial figure: everyone who can see the project sees
+            it. Only the contract value needs financials.view (AC9). */}
+        <Fact label="Contract type">
+          {data.contract_type ? CONTRACT_TYPE_LABELS[data.contract_type] : notSet}
+        </Fact>
         {money.visible ? (
-          <>
-            <Fact label="Contract type">
-              {data.contract_type ? CONTRACT_TYPE_LABELS[data.contract_type] : notSet}
-            </Fact>
-            <Fact label="Contract value">
-              {money.value !== null ? formatMoney(money.value) : notSet}
-            </Fact>
-          </>
+          <Fact label="Contract value">
+            {money.value !== null ? formatMoney(money.value) : notSet}
+          </Fact>
         ) : null}
       </dl>
       <ProjectPeopleSection projectId={data.id} />

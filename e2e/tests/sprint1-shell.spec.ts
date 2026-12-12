@@ -4,8 +4,6 @@ import { expect, test, type Page } from "@playwright/test";
 // (AC11), and every new screen fits 375 px with 44 px navigation targets (AC8).
 test.use({ timezoneId: "America/Chicago" });
 
-const projectId = "0198f0a0-0000-7000-8000-00000000f001";
-
 async function signUpAndCreateCompany(page: Page, stamp: string) {
   await page.goto("/sign-up");
   await page.getByLabel("Name").fill("E2E Owner");
@@ -44,19 +42,21 @@ test("company time zone, navigation and placeholder screens", async ({ page }, t
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Time zone" })).toHaveValue("America/Denver");
 
-  // AC2, AC3, AC8: each new screen renders and has no sideways scroll.
+  // AC2, AC3, AC8: each new screen renders and has no sideways scroll. The project screens are
+  // real since S1-008 (tests/projects.spec.ts covers them); here only the list must render.
   for (const [path, heading] of [
     ["/leads", "Leads"],
     ["/contacts", "Contacts"],
-    ["/projects", "Projects"],
-    [`/projects/${projectId}`, "Overview"],
-    [`/projects/${projectId}/files`, "Files"],
   ] as const) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: heading, exact: true })).toBeVisible();
     await expect(page.getByText("Coming soon in this sprint")).toBeVisible();
     await expectNoHorizontalScroll(page);
   }
+  await page.goto("/projects");
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeVisible();
+  await expect(page.getByText("Create your first project")).toBeVisible();
+  await expectNoHorizontalScroll(page);
 
   // AC8: on a phone the areas are in the menu sheet, each at least 44 px tall.
   const menu = page.getByRole("button", { name: "Open menu" });

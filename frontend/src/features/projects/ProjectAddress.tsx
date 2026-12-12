@@ -15,7 +15,7 @@ export function ProjectAddress({ address, className }: { address: Address; class
   }
   return (
     <span className={cn("flex min-w-0 flex-col items-start gap-0.5", className)}>
-      <span className="break-words">{line}</span>
+      <span className="max-w-full min-w-0 [overflow-wrap:anywhere]">{line}</span>
       <a
         href={url}
         target="_blank"

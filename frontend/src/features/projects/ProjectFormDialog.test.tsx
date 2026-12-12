@@ -255,7 +255,7 @@ describe("server answers", () => {
 });
 
 describe("money visibility in the form (AC9)", () => {
-  it("a role that manages projects but can't see money gets no contract fields", async () => {
+  it("a role that manages projects but can't see money gets no contract value", async () => {
     const user = userEvent.setup();
     const permissions = ROLE_PERMISSIONS.project_manager.filter((p) => p !== "financials.view");
     const { stub } = openCreate(() => jsonResponse(makeProject(), 201), {
@@ -264,10 +264,11 @@ describe("money visibility in the form (AC9)", () => {
     });
     const form = await dialog();
     expect(form.queryByLabelText("Contract value ($)")).not.toBeInTheDocument();
-    expect(form.queryByLabelText("Contract type")).not.toBeInTheDocument();
+    // The contract type isn't a financial figure: projects.manage is enough to set it.
+    await user.selectOptions(form.getByLabelText("Contract type"), "Cost-plus");
     await user.type(form.getByLabelText("Project name"), "Oak");
     await user.click(form.getByRole("button", { name: "Create project" }));
-    expect(await sentBody(stub)).toEqual({ name: "Oak" });
+    expect(await sentBody(stub)).toEqual({ name: "Oak", contract_type: "cost_plus" });
   });
 });
 
