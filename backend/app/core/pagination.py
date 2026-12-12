@@ -21,6 +21,7 @@ query without the organization filter.
 import base64
 import binascii
 import json
+import unicodedata
 from collections.abc import Sequence
 from datetime import date, datetime
 from typing import Annotated, Any
@@ -73,7 +74,9 @@ def encode_cursor(values: Sequence[CursorValue]) -> str:
 
 def decode_cursor(cursor: str | None, *, arity: int) -> list[Any] | None:
     """`None` for no cursor (first page); otherwise the `arity` JSON values (str, int or None).
-    Anything else, including a cursor of the wrong length, raises `InvalidCursorError` (422)."""
+    Anything else, including a cursor of the wrong length or a string value holding NUL, another
+    control character (tab, newline and carriage return excepted) or a lone surrogate, raises
+    `InvalidCursorError` (422)."""
     if cursor is None:
         return None
     if not cursor or len(cursor) > MAX_CURSOR_LENGTH or not cursor.isascii():
@@ -88,4 +91,21 @@ def decode_cursor(cursor: str | None, *, arity: int) -> list[Any] | None:
     for value in values:
         if value is not None and (isinstance(value, bool) or not isinstance(value, str | int)):
             raise InvalidCursorError
+        if isinstance(value, str) and _has_forbidden_characters(value):
+            raise InvalidCursorError
     return values
+
+
+# Control characters (Cc, including NUL) and lone surrogates (Cs). NUL makes Postgres fail with
+# "invalid byte sequence" and a lone surrogate can't be encoded as UTF-8, so either would be a 500
+# if it reached a query. Tab, newline and carriage return stay allowed: they are harmless in SQL
+# and a list may legitimately sort on multi-line text, whose cursors must keep working.
+_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cs"})
+_ALLOWED_CONTROLS = frozenset({"\t", "\n", "\r"})
+
+
+def _has_forbidden_characters(value: str) -> bool:
+    return any(
+        unicodedata.category(char) in _FORBIDDEN_CATEGORIES and char not in _ALLOWED_CONTROLS
+        for char in value
+    )

@@ -27,6 +27,8 @@ import { Route as PortalIndexRouteImport } from './routes/portal/index'
 import { Route as SubIndexRouteImport } from './routes/sub/index'
 import { Route as AccountOnboardingCompanyRouteImport } from './routes/_account/onboarding/company'
 import { Route as BuilderContactsIndexRouteImport } from './routes/_builder/contacts/index'
+import { Route as BuilderContactsContactIdRouteImport } from './routes/_builder/contacts/$contactId'
+import { Route as BuilderContactsNewRouteImport } from './routes/_builder/contacts/new'
 import { Route as BuilderLeadsIndexRouteImport } from './routes/_builder/leads/index'
 import { Route as BuilderProjectsIndexRouteImport } from './routes/_builder/projects/index'
 import { Route as BuilderProjectsProjectIdRouteImport } from './routes/_builder/projects/$projectId'
@@ -124,6 +126,17 @@ const BuilderContactsIndexRoute = BuilderContactsIndexRouteImport.update({
   path: '/contacts/',
   getParentRoute: () => BuilderRoute,
 } as any)
+const BuilderContactsContactIdRoute =
+  BuilderContactsContactIdRouteImport.update({
+    id: '/contacts/$contactId',
+    path: '/contacts/$contactId',
+    getParentRoute: () => BuilderRoute,
+  } as any)
+const BuilderContactsNewRoute = BuilderContactsNewRouteImport.update({
+  id: '/contacts/new',
+  path: '/contacts/new',
+  getParentRoute: () => BuilderRoute,
+} as any)
 const BuilderLeadsIndexRoute = BuilderLeadsIndexRouteImport.update({
   id: '/leads/',
   path: '/leads/',
@@ -178,6 +191,8 @@ export interface FileRoutesByFullPath {
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/contacts/$contactId': typeof BuilderContactsContactIdRoute
+  '/contacts/new': typeof BuilderContactsNewRoute
   '/projects/$projectId': typeof BuilderProjectsProjectIdRouteWithChildren
   '/settings/account': typeof BuilderSettingsAccountRoute
   '/settings/company': typeof BuilderSettingsCompanyRoute
@@ -200,6 +215,8 @@ export interface FileRoutesByTo {
   '/portal': typeof PortalIndexRoute
   '/sub': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/contacts/$contactId': typeof BuilderContactsContactIdRoute
+  '/contacts/new': typeof BuilderContactsNewRoute
   '/settings/account': typeof BuilderSettingsAccountRoute
   '/settings/company': typeof BuilderSettingsCompanyRoute
   '/contacts': typeof BuilderContactsIndexRoute
@@ -227,6 +244,8 @@ export interface FileRoutesById {
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/_account/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/_builder/contacts/$contactId': typeof BuilderContactsContactIdRoute
+  '/_builder/contacts/new': typeof BuilderContactsNewRoute
   '/_builder/projects/$projectId': typeof BuilderProjectsProjectIdRouteWithChildren
   '/_builder/settings/account': typeof BuilderSettingsAccountRoute
   '/_builder/settings/company': typeof BuilderSettingsCompanyRoute
@@ -253,6 +272,8 @@ export interface FileRouteTypes {
     | '/portal/'
     | '/sub/'
     | '/onboarding/company'
+    | '/contacts/$contactId'
+    | '/contacts/new'
     | '/projects/$projectId'
     | '/settings/account'
     | '/settings/company'
@@ -275,6 +296,8 @@ export interface FileRouteTypes {
     | '/portal'
     | '/sub'
     | '/onboarding/company'
+    | '/contacts/$contactId'
+    | '/contacts/new'
     | '/settings/account'
     | '/settings/company'
     | '/contacts'
@@ -301,6 +324,8 @@ export interface FileRouteTypes {
     | '/portal/'
     | '/sub/'
     | '/_account/onboarding/company'
+    | '/_builder/contacts/$contactId'
+    | '/_builder/contacts/new'
     | '/_builder/projects/$projectId'
     | '/_builder/settings/account'
     | '/_builder/settings/company'
@@ -448,6 +473,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BuilderContactsIndexRouteImport
       parentRoute: typeof BuilderRoute
     }
+    '/_builder/contacts/$contactId': {
+      id: '/_builder/contacts/$contactId'
+      path: '/contacts/$contactId'
+      fullPath: '/contacts/$contactId'
+      preLoaderRoute: typeof BuilderContactsContactIdRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/contacts/new': {
+      id: '/_builder/contacts/new'
+      path: '/contacts/new'
+      fullPath: '/contacts/new'
+      preLoaderRoute: typeof BuilderContactsNewRouteImport
+      parentRoute: typeof BuilderRoute
+    }
     '/_builder/leads/': {
       id: '/_builder/leads/'
       path: '/leads'
@@ -551,6 +590,8 @@ const BuilderProjectsProjectIdRouteWithChildren =
 
 interface BuilderRouteChildren {
   BuilderIndexRoute: typeof BuilderIndexRoute
+  BuilderContactsContactIdRoute: typeof BuilderContactsContactIdRoute
+  BuilderContactsNewRoute: typeof BuilderContactsNewRoute
   BuilderProjectsProjectIdRoute: typeof BuilderProjectsProjectIdRouteWithChildren
   BuilderSettingsAccountRoute: typeof BuilderSettingsAccountRoute
   BuilderSettingsCompanyRoute: typeof BuilderSettingsCompanyRoute
@@ -561,6 +602,8 @@ interface BuilderRouteChildren {
 
 const BuilderRouteChildren: BuilderRouteChildren = {
   BuilderIndexRoute: BuilderIndexRoute,
+  BuilderContactsContactIdRoute: BuilderContactsContactIdRoute,
+  BuilderContactsNewRoute: BuilderContactsNewRoute,
   BuilderProjectsProjectIdRoute: BuilderProjectsProjectIdRouteWithChildren,
   BuilderSettingsAccountRoute: BuilderSettingsAccountRoute,
   BuilderSettingsCompanyRoute: BuilderSettingsCompanyRoute,

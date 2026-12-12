@@ -71,6 +71,46 @@ def test_bad_cursor_is_invalid(cursor: str) -> None:
     assert exc.value.code == "invalid_cursor"
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a\u0000",  # NUL: Postgres rejects it ("invalid byte sequence"), a 500 otherwise
+        "\u0000",
+        "a\u0007b",  # BEL
+        "\u001b[0m",  # ESC
+        "a\u007f",  # DEL
+        "a\u0085",  # C1 control (NEL)
+        "a\ud800",  # lone high surrogate: can't be encoded as UTF-8
+        "\udc00b",  # lone low surrogate
+    ],
+)
+@pytest.mark.parametrize("position", [0, 1])
+def test_control_characters_or_surrogates_in_a_value_are_invalid(value: str, position: int) -> None:
+    values: list[str] = ["ok", str(uuid4())]
+    values[position] = value
+    cursor = encode_cursor(values)
+    with pytest.raises(InvalidCursorError) as exc:
+        decode_cursor(cursor, arity=2)
+    assert exc.value.code == "invalid_cursor"
+
+
+def test_raw_escaped_nul_in_json_is_invalid() -> None:
+    with pytest.raises(InvalidCursorError):
+        decode_cursor(_b64(b'["a\\u0000", 1]'), arity=2)
+
+
+@pytest.mark.parametrize("value", ["line one\nline two", "a\tb", "a\r\nb", "Zoë 名前 ✓"])
+def test_tab_newline_and_non_ascii_text_still_round_trip(value: str) -> None:
+    assert decode_cursor(encode_cursor([value, 7]), arity=2) == [value, 7]
+
+
+async def test_nul_cursor_is_422_through_a_real_route() -> None:
+    async with ApiClient(_app()) as client:
+        r = await client.get("/items", params={"cursor": encode_cursor(["x\u0000"])})
+    assert r.status_code == 422
+    assert r.json()["error"]["code"] == "invalid_cursor"
+
+
 def test_encode_rejects_unsupported_values() -> None:
     with pytest.raises(TypeError):
         encode_cursor([True])

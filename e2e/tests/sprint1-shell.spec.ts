@@ -44,10 +44,10 @@ test("company time zone, navigation and placeholder screens", async ({ page }, t
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Time zone" })).toHaveValue("America/Denver");
 
-  // AC2, AC3, AC8: each new screen renders and has no sideways scroll.
+  // AC2, AC3, AC8: each placeholder screen renders and has no sideways scroll.
+  // Contacts is a real screen now (S1-002); contacts.spec.ts covers it.
   for (const [path, heading] of [
     ["/leads", "Leads"],
-    ["/contacts", "Contacts"],
     ["/projects", "Projects"],
     [`/projects/${projectId}`, "Overview"],
     [`/projects/${projectId}/files`, "Files"],

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM (contacts); feeds M3, M14 |
 | Size | M |
@@ -170,10 +170,69 @@ async def system_get_or_create_by_email(db, *, organization_id: UUID, email: str
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (backend-dev, 2026-12-12)**
+
+Files: `backend/app/modules/contacts/{models,schemas,service,router}.py`; migration `backend/migrations/versions/20261213_c0a7a1c70001_contacts.py` (down_revision `60fe6178a92d`, add-only, `alembic check` clean, downgrade verified); tenancy section `backend/tests/tenancy/sections/contacts.py`; tests in `backend/tests/contacts/`. No shared files touched.
+
+Interface implemented exactly as in the Technical approach (names, signatures, return types). Notes:
+- `PossibleDuplicateError(ConflictError)` (code `possible_duplicate`, `.duplicates`) and `ContactArchivedError(BusinessRuleError)` (code `contact_archived`, 422) live in `service.py`.
+- `get_or_create_by_email` / `system_get_or_create_by_email` take a transaction-scoped advisory lock on (organization, email), so concurrent calls create one contact (tested with real concurrent sessions). They validate input with the `ContactCreate` rules and raise 422 `BusinessRuleError` on bad email, blank or overlong name, or bad phone, so a caller (S1-006) should validate first for friendly errors. An existing contact is never modified.
+- Deviation (small): the digits-only phone search form is only added when the query looks like a phone number (digits and phone punctuation only), so "john2" does not match everything containing a 2.
+- Deviation (small): the name-or-company error on create is a field validator on `name` (declared after `company`), giving `details[].field = "body.name"`. On PATCH the merged-result check raises 422 `validation_error` with field `body.name`.
+- `ContactUpdate.type` rejects explicit null (422).
+- Router uses `response_model=ContactOut` on POST because it can also return the 409 `JSONResponse`; the 409 is documented as `ContactDuplicateConflict` in OpenAPI.
+
+**API contract for frontend-dev:** operationIds `contacts_list_contacts` (GET /api/v1/contacts?q&type&cursor&limit, `ContactPage{items,next_cursor}`), `contacts_create_contact` (POST, 201 `ContactOut`, 409 `ContactDuplicateConflict{error{code:"possible_duplicate"},duplicates[ContactSummary]}`, 422), `contacts_get_contact`, `contacts_update_contact` (PATCH, only sent fields change, null clears), `contacts_archive_contact` (DELETE, 204). 403 for Field/Client/Sub, 404 for foreign or unknown ids (PATCH/DELETE of an archived contact is 404; GET still works with `archived: true`). Validation errors: `details[].field` is `body.<field>`; name-or-company error is on `body.name`.
+
+**Review round 1 fixes (backend, backend-dev, 2026-12-12)**
+
+Files: `backend/app/modules/contacts/schemas.py`, `backend/app/modules/contacts/service.py`, `backend/app/modules/orgs/service.py` (one new system function, appended), `backend/tests/contacts/test_contacts_api.py`, `test_contacts_search.py`, `test_contacts_interface.py`. No migration, no OpenAPI change (validators only; the generated client is unaffected).
+- **B1:** the shared schema validator (`_blank_to_none`) now rejects control characters (Unicode `Cc`, NUL included) and lone surrogates (`Cs`, which can't be UTF-8 encoded for Postgres) with 422 `invalid_characters` / "Remove unsupported characters." on the field (`body.<field>`). Address and notes use a multi-line variant that keeps `\n`, `\r` and `\t`; name, company, email, phone and trade are single-line. The check runs after trimming, so leading/trailing whitespace is still trimmed, not rejected. `_clean_query` applies the same check to `q` (422, field `q`), which covers `GET /contacts?q=` and `search_contact_ids`. `_validated_new` reuses `ContactCreate`, so `get_or_create_by_email`, `system_get_or_create_by_email` and `create_linked_contact` all get the 422. Grep of the rest of the module found one more path: the list **cursor**'s sort name is decoded JSON from the client and went straight into the keyset comparison, so a cursor carrying `\u0000` would also have been a 500; it is now `invalid_cursor` (422). Other inputs are typed (UUIDs, the `type` literal, ints) and `jobs.py` is empty. Follow-up worth raising: `app.core.pagination.decode_cursor` accepts NUL for every module; this ticket only guards the contacts use.
+- **A2:** `system_get_or_create_by_email` first calls the new `orgs.service.system_organization_is_active(db, organization_id)` and raises `NotFoundError("Organization not found.")` for an unknown or soft-deleted organization, instead of an `IntegrityError` 500. Contacts calls the orgs service (not its model), per the layering rule.
+- **A3:** the contacts service module docstring, `_validated_new` and `system_get_or_create_by_email` now state that interface errors use contact field names with no `body.` prefix (`name`, `email`, `phone`, `type`; `q` for search) and callers re-map them. No behaviour change.
+- **A4:** the name-or-company validator skips when `company` failed its own validation (it is then absent from `info.data`; an omitted company is present as its default `None`), so a 121-character company with a blank name reports only `body.company`. Both blank still gives `body.name`.
+- **A8: not changed.** AC5 is about creating a contact, and the Technical approach puts the duplicate rule in `create_contact` only (`ContactUpdate` has no `confirm_duplicate`). A PATCH 409 would also need new frontend handling in the edit form. Left as the reviewer's advisory; if wanted, it should be a follow-up ticket for both backend and frontend.
+- **Cursor guard moved to core (orchestrator request):** `app.core.pagination.decode_cursor` now raises `InvalidCursorError` (422 `invalid_cursor`) for any string value with NUL, another control character or a lone surrogate, for every module. Tab, newline and carriage return stay allowed, so a list sorted on multi-line text keeps paging. The contacts-specific cursor check was removed as redundant; its route tests stay (`test_contacts_search.py::test_bad_cursor_is_422`). New unit tests in `backend/tests/core/test_pagination.py`. This touches a shared core file (`app/core/pagination.py`).
+
+**Frontend (frontend-dev, 2026-12-12)**
+
+Files: `frontend/src/features/contacts/` (`ContactsPage`, `ContactList`, `ContactLinks`, `ContactForm`, `DuplicateContactDialog`, `ArchiveContactButton`, `NewContactPage`, `ContactDetailPage`, `ContactPicker`, `queries.ts`, `schemas.ts`, test helper `testData.ts`); new thin routes `routes/_builder/contacts/new.tsx` and `$contactId.tsx` (both `RequirePermission` on `contacts.manage`); regenerated `api/schema.d.ts` and `routeTree.gen.ts`. The S1-001 route file `contacts/index.tsx` is untouched. `app/placeholders.test.tsx`: removed the `/contacts` "coming soon" row (the screen is real now); the Field not-allowed row stays.
+
+- `q` and `type` live in the URL (Zod-parsed inside `ContactsPage`, invalid values ignored); search box debounced 250 ms; type filter is a native `<select>`; list is cards below `md`, table from `md`, with `Load more`; "Add contact" header button is sticky.
+- Create and edit share `ContactForm` (RHF + Zod mirror of AC2). A 409 `possible_duplicate` opens `DuplicateContactDialog` (Open link per duplicate, Save anyway resubmits with `confirm_duplicate: true`, Go back). Server 422 field errors map to plain wording (never raw validator text); other failures show a friendly alert and never a success toast.
+- Detail page has Edit mode (PATCH) and Archive (alert dialog, DELETE); archived contacts are read-only; 404 shows "Contact not found".
+- `ContactPicker` exported as specified (`{ kind: "existing", contact } | { kind: "new", name }`); needs `contacts.manage`. It uses `role="combobox"` on the input with `role="listbox"` / `role="option"` results and arrow/Enter keys.
+- Deviation (small): the type selector is three native radio inputs styled as a segmented control (keyboard and screen-reader friendly), not a custom widget.
+- Mobile 375 px: single column, `h-11` controls, 44 px links; not checked in a real browser (no browser available here), only by class assertions.
+
+**Review round 1 fixes (frontend, frontend-dev, 2026-12-12)**
+- A1: `features/contacts/mailto.ts` `mailtoHref` percent-encodes the local part and the domain separately (the `@` stays literal), so `a?cc=evil@x.com` becomes `mailto:a%3Fcc%3Devil@x.com`; `EmailLink` uses it; `PhoneLink` also encodes its digits-only value. The helper lives in its own file because the react-refresh lint rule forbids non-component exports from `ContactLinks.tsx`.
+- A5: `ContactsPage` re-syncs the search box from the URL `q` when it changes from outside (for example the Contacts nav link); the debounce's own writes match the box and are ignored, so typing a trailing space is not reset.
+- A6: Trade's 80-character limit moved into the schema `superRefine` and applies only when the type is not Client, so a hidden over-long Trade can't block submit (the payload already sends `trade: null` for clients).
+- A7: `maxLength={100}` on the `ContactPicker` input (the list search box already had it; now tested).
+- A9: new Playwright spec `e2e/tests/contacts.spec.ts` (desktop and 375 px mobile projects): sign up and create a company, see the empty state, create a subcontractor with long values, see it in the list, open it, and assert no horizontal overflow on each screen. First loads of routes compile on the dev server, so the spec allows 20 s on those assertions.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+**Backend (Docker, worktree S1-002):** `ruff check` and `ruff format --check` clean; `mypy app` clean (88 files); `mypy --explicit-package-bases -p tests.tenancy` clean; `pytest` 923 passed (new: `tests/contacts/` plus the `contact` tenancy resource, its 2 service actions and the POST scoped-route proof); `alembic downgrade 60fe6178a92d` then `upgrade head` then `alembic check` clean (no drift). Includes a real-concurrency test (6 parallel sessions create one contact).
+
+**Frontend (Docker, worktree S1-002):** `npm test` 40 files, 365 tests passed (new: `schemas.test.ts`, `ContactsPage.test.tsx` for AC3/AC6/AC9/AC10, `ContactForm.test.tsx` for AC1/AC2/AC5, `ContactDetail.test.tsx` for AC4, `ContactPicker.test.tsx`); `npm run lint`, `typecheck`, `format:check` clean; `npm run check:api` "API client is up to date".
+
+**Review round 1 fixes, backend (Docker, worktree S1-002):** `ruff check .` clean; `ruff format --check .` clean (185 files); `mypy app` clean (88 files); `mypy --explicit-package-bases -p tests.tenancy` clean (13 files); `pytest` **958 passed** (was 923; 35 new). New tests: B1 — 11 rows in `test_contacts_api.py::test_validation` (NUL in name, company, email, phone, trade, address, notes; BEL; newline in name; lone surrogate; ESC in notes), `::test_invalid_characters_error_shape_and_nothing_saved`, `::test_multiline_fields_keep_line_breaks_and_tabs`, `::test_update_rejects_invalid_characters` (8 PATCH cases, row unchanged), `test_contacts_search.py::test_query_with_control_characters_is_422` plus 2 NUL/surrogate cursors in `::test_bad_cursor_is_422`, `test_contacts_interface.py::test_get_or_create_rejects_control_characters` (5 cases, also `create_linked_contact`), `::test_system_get_or_create_rejects_control_characters` (5 cases), `::test_search_contact_ids_rejects_control_characters`; A2 — `::test_system_get_or_create_unknown_or_deleted_org_is_not_found`; A4 — `test_contacts_api.py::test_company_too_long_with_blank_name_reports_company_only`.
+
+**Review round 1 fixes, frontend (Docker, worktree S1-002):** `npm test` 41 files, 372 tests passed (new: `ContactLinks.test.tsx` for A1, A5 test in `ContactsPage.test.tsx`, A6 in `schemas.test.ts` and `ContactForm.test.tsx`, A7 in `ContactPicker.test.tsx`); `npm run lint`, `typecheck`, `format:check` clean; e2e `tsc` clean. `docker compose --profile e2e run --rm playwright npx playwright test tests/contacts.spec.ts` (rate-limit keys cleared first): 2 passed (desktop-chromium and mobile-chromium 375 px, no horizontal overflow on the empty list, form, list and detail).
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (code-reviewer, 2026-12-12): CHANGES REQUESTED.** See [`docs/reviews/S1-002-review-1.md`](../reviews/S1-002-review-1.md). Re-ran in Docker: backend 923 passed, ruff and mypy clean; frontend 365 passed, lint, typecheck and `check:api` clean. Tenancy, permissions (all 5 routes, Field/Client/Sub 403), the get-or-create advisory lock, the 409 duplicate flow (own org only), archive handling, the service interface and AC coverage all check out.
+- **B1 (blocking):** a NUL character (`\u0000`) in any text field or in `q` gets past validation and returns a 500 from Postgres instead of a 422 (verified on POST, PATCH and `GET ?q=`). It also reaches `system_get_or_create_by_email`, which the public form (S1-006) will use. Reject NUL in the schema types and in `_clean_query`, and add tests.
+- 10 advisories (unencoded `mailto:`, `system_` variant with an unknown org gives 500, interface error field paths, a spurious name error next to company-too-long, search box not re-synced from the URL, hidden Trade still validated, no `maxLength` on the picker, no duplicate check on PATCH email, 375 px not browser-checked, AC11 PM confirmation).
+
+**Round 2 (code-reviewer, 2026-12-12): APPROVE.** See [`docs/reviews/S1-002-review-2.md`](../reviews/S1-002-review-2.md). Re-ran in Docker at `f63c4ec`: backend 980 passed, ruff, format and mypy clean; frontend 41 files, 374 passed, lint, typecheck and `check:api` clean.
+- **B1 closed.** A 43-case probe got 422s, never 500s, from NUL, C1 and lone-surrogate input on POST and PATCH (all 7 text fields), `q` (including raw invalid UTF-8 bytes), cursors, `get_or_create_by_email`, `system_get_or_create_by_email` and `create_linked_contact`. The core `decode_cursor` guard is correct: contacts is its only caller, and cursors the server issued still decode.
+- A1, A2, A4–A7 and A9 are fixed and tested (the Playwright spec covers 375 px). A3 is documented. A8 (no duplicate warning on a PATCH email change) is accepted as out of scope for AC5 and can be a follow-up ticket. A10 (PM sign-off on AC11) is still open but doesn't block.
+- 4 new advisories: the IDN domain is percent-encoded in `mailto`, a rare keystroke-drop race in the search box re-sync, the e2e sign-ups are nearing the per-IP rate limit, and a platform follow-up for NUL in older modules.
