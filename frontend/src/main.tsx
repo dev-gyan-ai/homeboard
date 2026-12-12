@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { AppErrorBoundary } from "@/components/AppErrorBoundary";
+import { installSessionExpiredHandler } from "@/features/auth/sessionExpired";
 import { initSentry } from "@/lib/sentry";
 import { createAppRouter } from "./router";
 import "./styles/globals.css";
@@ -11,6 +12,8 @@ initSentry();
 
 const queryClient = new QueryClient();
 const router = createAppRouter(queryClient);
+
+installSessionExpiredHandler(router, queryClient);
 
 const root = document.getElementById("root");
 if (!root) throw new Error("Missing #root element");

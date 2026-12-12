@@ -4,7 +4,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import AliasChoices, Field, ValidationError, field_validator
+from pydantic import AliasChoices, Field, ValidationError, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +15,10 @@ class SettingsError(RuntimeError):
 def _rebuild(url: str, scheme: str, query: list[tuple[str, str]]) -> str:
     parts = urlsplit(url)
     return urlunsplit((scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
+
+
+# The value in .env.example is public: it must never be accepted in a deployed environment.
+PUBLIC_DEV_SECRET_KEY = "local-dev-secret-not-for-prod-0123456789abcdef"  # noqa: S105
 
 
 class Settings(BaseSettings):
@@ -29,15 +33,79 @@ class Settings(BaseSettings):
     git_commit_sha: str | None = Field(
         default=None, validation_alias=AliasChoices("GIT_COMMIT_SHA", "VERCEL_GIT_COMMIT_SHA")
     )
-    # Used by the local-only dev router (smoke receivers).
-    upstash_redis_rest_url: str | None = Field(
-        default=None, validation_alias=AliasChoices("UPSTASH_REDIS_REST_URL", "KV_REST_API_URL")
+    # Redis over the Upstash REST API: rate limits (and the local-only dev router).
+    upstash_redis_rest_url: str = Field(
+        validation_alias=AliasChoices("UPSTASH_REDIS_REST_URL", "KV_REST_API_URL")
     )
-    upstash_redis_rest_token: str | None = Field(
-        default=None,
+    upstash_redis_rest_token: str = Field(
         validation_alias=AliasChoices("UPSTASH_REDIS_REST_TOKEN", "KV_REST_API_TOKEN"),
     )
     cron_secret: str | None = None
+
+    # --- Auth (S0-006) ---
+    secret_key: str = Field(min_length=32)
+    vercel_branch_url: str | None = None
+    app_base_url: str = Field(default="", validate_default=True)
+    access_token_ttl_seconds: int = 900
+    refresh_token_ttl_days: int = 30
+    argon2_time_cost: int = 3
+    argon2_memory_kib: int = 65536
+    argon2_parallelism: int = 1
+    client_ip_header: str | None = Field(default=None, validate_default=True)
+    resend_api_key: str | None = None
+    rate_limit_prefix: str = "rl"
+    smtp_host: str | None = None
+    smtp_port: int = 1025
+    email_from: str = "Builders <no-reply@builders.local>"
+
+    # --- Background jobs ---
+    jobs_backend: Literal["qstash", "inline"] = "qstash"
+    jobs_callback_base_url: str = Field(default="", validate_default=True)
+    jobs_protection_bypass_secret: str | None = None
+    qstash_url: str | None = None
+    qstash_token: str | None = None
+    qstash_current_signing_key: str | None = None
+    qstash_next_signing_key: str | None = None
+
+    @field_validator("secret_key")
+    @classmethod
+    def _no_public_secret_in_deployments(cls, value: str, info: ValidationInfo) -> str:
+        if info.data.get("app_env") not in ("local", "test") and (
+            value == PUBLIC_DEV_SECRET_KEY or len(set(value)) < 16
+        ):
+            raise ValueError("must be a real random secret outside local and test")
+        return value
+
+    @field_validator("client_ip_header")
+    @classmethod
+    def _client_ip_header_required_behind_proxy(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
+        if value is None and info.data.get("app_env") in ("preview", "staging", "production"):
+            raise ValueError("is required on preview, staging and production (x-real-ip on Vercel)")
+        return value
+
+    @field_validator("app_base_url")
+    @classmethod
+    def _default_app_base_url(cls, value: str, info: ValidationInfo) -> str:
+        if not value:
+            branch = info.data.get("vercel_branch_url")
+            if info.data.get("app_env") == "preview" and branch:
+                return f"https://{branch}"
+            raise ValueError("is required")
+        return value.rstrip("/")
+
+    @field_validator("jobs_backend")
+    @classmethod
+    def _inline_jobs_only_locally(cls, value: str, info: ValidationInfo) -> str:
+        if value == "inline" and info.data.get("app_env") not in ("local", "test"):
+            raise ValueError("inline is only allowed when APP_ENV is local or test")
+        return value
+
+    @field_validator("jobs_callback_base_url")
+    @classmethod
+    def _default_jobs_callback(cls, value: str, info: ValidationInfo) -> str:
+        return (value or str(info.data.get("app_base_url", ""))).rstrip("/")
 
     @field_validator("database_url")
     @classmethod
@@ -50,14 +118,25 @@ class Settings(BaseSettings):
         "database_url_unpooled",
         "sentry_dsn",
         "git_commit_sha",
-        "upstash_redis_rest_url",
-        "upstash_redis_rest_token",
         "cron_secret",
+        "vercel_branch_url",
+        "client_ip_header",
+        "resend_api_key",
+        "smtp_host",
+        "jobs_protection_bypass_secret",
+        "qstash_url",
+        "qstash_token",
+        "qstash_current_signing_key",
+        "qstash_next_signing_key",
         mode="before",
     )
     @classmethod
     def _empty_to_none(cls, value: object) -> object:
         return None if value == "" else value
+
+    @property
+    def cookie_secure(self) -> bool:
+        return self.app_env not in ("local", "test")
 
     @property
     def async_database_url(self) -> str:
@@ -82,7 +161,7 @@ def load_settings() -> Settings:
         return Settings()
     except ValidationError as exc:
         problems = ", ".join(
-            f"{str(err['loc'][0]).upper()} "
+            f"{str(err['loc'][0] if err['loc'] else 'settings').upper()} "
             f"({'missing' if err['type'] == 'missing' else err['msg']})"
             for err in exc.errors()
         )

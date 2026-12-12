@@ -12,4 +12,5 @@ regexes = [
   '''(?m)^QSTASH_TOKEN=eyJVc2VySUQiOiJkZWZhdWx0VXNlciIsIlBhc3N3b3JkIjoiZGVmYXVsdFBhc3N3b3JkIn0=[ \t]*\r?$''',
   '''(?m)^QSTASH_CURRENT_SIGNING_KEY=sig_7kYjw48mhY7kAjqNGcy6cr29RJ6r[ \t]*\r?$''',
   '''(?m)^QSTASH_NEXT_SIGNING_KEY=sig_5ZB6DVzB1wjE8S6rZ7eenA8Pdnhs[ \t]*\r?$''',
+  '''(?m)^SECRET_KEY=local-dev-secret-not-for-prod-0123456789abcdef[ \t]*\r?$''',
 ]

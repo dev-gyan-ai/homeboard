@@ -8,11 +8,28 @@ export function scrubUrl(url: string): string {
   return cut === -1 ? url : url.slice(0, cut);
 }
 
+/** Masks emailed single-use tokens (`#token=...`, `?token=...`) wherever they appear in text. */
+export function scrubTokens(text: string): string {
+  return text.replace(/([#?&]token=)[^\s&#"']*/gi, "$1[redacted]");
+}
+
 export function scrubEvent(event: Sentry.ErrorEvent): Sentry.ErrorEvent {
   if (event.request) {
     if (event.request.url) event.request.url = scrubUrl(event.request.url);
     delete event.request.query_string;
+    if (event.request.headers) {
+      event.request.headers = Object.fromEntries(
+        Object.entries(event.request.headers).filter(([name]) => name.toLowerCase() !== "referer"),
+      );
+    }
   }
+  // SPA transaction names and messages can be the full location, fragment included.
+  if (event.transaction) event.transaction = scrubTokens(scrubUrl(event.transaction));
+  if (event.message) event.message = scrubTokens(event.message);
+  for (const exception of event.exception?.values ?? []) {
+    if (exception.value) exception.value = scrubTokens(exception.value);
+  }
+  for (const crumb of event.breadcrumbs ?? []) scrubBreadcrumb(crumb);
   return event;
 }
 
@@ -24,6 +41,7 @@ export function scrubBreadcrumb(breadcrumb: Sentry.Breadcrumb): Sentry.Breadcrum
       if (typeof value === "string") data[key] = scrubUrl(value);
     }
   }
+  if (breadcrumb.message) breadcrumb.message = scrubTokens(breadcrumb.message);
   return breadcrumb;
 }
 
