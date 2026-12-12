@@ -36,6 +36,10 @@ async function openDetail(lead: Lead = makeLead(), routes: Record<string, Handle
     [GET_LEAD]: () => jsonResponse(current),
     [LEADS]: () => jsonResponse(leadPage([])),
     [TEAM]: () => jsonResponse(team),
+    // S1-005 slots: an empty timeline and no follow-up.
+    [`GET ${leadPath()}/timeline`]: () => jsonResponse([]),
+    [`GET ${leadPath()}/follow-up`]: () =>
+      jsonResponse({ follow_up: null, org_today: "2026-12-12" }),
     [STATUS]: async (request) => {
       const body = (await request.clone().json()) as {
         status: Lead["status"];

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM |
 | Size | M |
@@ -193,8 +193,46 @@ Rules:
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend** (`backend/app/modules/leads/activity/`: `models.py`, `schemas.py`, `service.py`, `router.py`; migration `20261212_8736c4be61d8_lead_activity.py`, revises `bf61fe995742`, add-only):
+- Tables, indexes, endpoints, function names and service signatures as designed. No S1-003 file changed: lead data comes only from `get_lead_brief`, `get_lead_briefs` and `list_status_history`; people from `orgs.service` (`get_display_names`, `get_team_member`); "today" from `orgs.service.org_today` (every date-dependent service takes an optional `now`; routers never pass it).
+- **Concurrency:** `set_follow_up` takes a transaction-scoped advisory lock per lead (`pg_advisory_xact_lock(5100501, hashtext(lead_id))`) before locking and replacing the open row, so concurrent sets serialize; the partial unique index `uq_lead_follow_ups_open` stays as the backstop. (The design's "retry once on IntegrityError" was not enough: with 4 concurrent sets a second race could still lose. Tested with 4 parallel sessions.) `complete_follow_up` / `clear_follow_up` lock the row `FOR UPDATE`; two concurrent completes give one 204 and one 422 `follow_up_closed` and exactly one timeline entry (tested).
+- **Input:** activity body trimmed, 1–2000 chars, newlines/tabs allowed; follow-up note one line, ≤200. Control characters, lone surrogates and bidi embedding/override/isolate controls give 422. `occurred_at` must be timezone-aware and between 1900 and 2100 after conversion to UTC (conversion inside the validator, so offset overflow such as `9999-12-31T23:59:59-14:00` is a 422, not a 500). PATCH fields may be omitted but not null.
+- **Small schema additions (deviation, additive):** `TimelineEntry` also carries `removed_kind` (what a tombstone was: note/call/email) and `edited_at` (for the "edited" marker). `ActivityOut.kind` also allows `follow_up_completed`, so `GET /lead-activities/{id}` on a system entry returns it (with `can_edit=false`) instead of failing.
+- Tombstone (`type=removed`): `occurred_at` is when it was removed and `author` is who removed it; the removed text is not returned.
+- `set_follow_up` default assignee: the lead's salesperson if still a team member, otherwise the caller (a former salesperson doesn't make the default fail).
+- `clear_follow_up` on a closed follow-up is 422 `follow_up_closed` (same as complete).
+- `count_follow_ups_due(db, ctx, *, scope="mine", now=None) -> FollowUpCounts{overdue, due_today}` is the S1-014 interface (archived leads excluded via `get_lead_briefs`).
+- Tenancy section `tests/tenancy/sections/leads_activity.py`: `lead_activity` and `lead_follow_up` resources (service get/list/update/delete, follow-up actions complete + lead follow-up state; API list/get/update/delete and actions) and the two scoped routes with their proofs.
+
+**Frontend** (`frontend/src/features/leads/activity/`): `queries.ts`, `time.ts`, `activityText.ts`, `KindPicker.tsx`, `ActivityComposer.tsx`, `LeadTimeline.tsx`, `FollowUpControl.tsx`, `OverdueBadge.tsx`, `FollowUpsDuePage.tsx` (replaces the placeholder; route file untouched); the three slot files filled.
+- Keys under `["org", orgId, "leads", …]` as designed; every mutation invalidates the leads prefix (complete/clear also on error, so a stale "already closed" state refreshes).
+- No client-side "today": buckets and `org_today` come from the server; the date input's `min` is `org_today`. The optional "When" (`datetime-local`) is read and written in the **organization's** time zone (`time.ts`), like every timestamp shown on the page.
+- The timeline shows absolute timestamps in the org zone (not relative "2 h ago"), so they are testable and unambiguous. A Lost status entry shows "Moved to Lost" without repeating the reason (the detail page already shows the current reason, and repeating it broke the S1-003 e2e text match); `lost_reason` is still in the API.
+- AC11: below `md` the composer comes after the timeline (`order-last`) and is `sticky bottom-0` with safe-area padding, so it stays pinned at the bottom while the activity section is in view; from `md` it is a card above the timeline. All buttons `min-h-11`.
+- Two S1-003 test files needed small updates (rebase note): `LeadDetail.test.tsx` `openDetail` stubs the timeline and follow-up endpoints (3 lines); `LeadsPage.test.tsx` drops the `/leads/follow-ups` row from the placeholder `it.each` (the page is no longer a placeholder).
+- `schema.d.ts` regenerated (orchestrator regenerates on rebase).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Backend tests in `backend/tests/leads/activity/`; frontend tests in `frontend/src/features/leads/activity/`; e2e `e2e/tests/leads-activity.spec.ts`.
+
+| AC | Tests |
+|---|---|
+| AC1 | `test_activities.py::test_add_each_kind[note/call/email]` (1 and 2000 ok, blank and 2001 → 422, default `occurred_at` ≈ now, top of timeline with author), `::test_add_with_explicit_time_and_bad_input` (offset → UTC; NUL, control, bidi, lone surrogate, naive/overflowing/out-of-range time, system kind → 422); FE `LeadActivity.test.tsx` "logs a call…", "reads the optional When in the organization's time zone", "catches an empty or overlong text…"; `time.test.ts`; e2e |
+| AC2 | `test_timeline.py::test_mixes_system_and_manual_in_order`, `::test_public_form_creation_has_no_author`; `test_activities.py::test_system_entry_not_editable`; FE "shows system entries and 'No notes yet'…" |
+| AC3 | `test_activities.py::test_author_can_edit_and_remove`, `::test_owner_can_edit_others`, `::test_other_pm_403` (PATCH + DELETE, 404 before 403), `::test_removed_is_soft_and_tombstoned`, `::test_system_entry_not_editable`; FE "offers Edit and Remove only where the server allows it…", "edits an entry", "removes after confirmation and explains a 403" |
+| AC4 | `test_follow_ups.py::test_set_uses_org_today_not_utc` (LA, `now`=2026-12-12T06:00Z: 12-11 ok, 12-10 `due_in_past`), `::test_set_follow_up_through_api` (incl. 422 inputs), `::test_replace_marks_old_replaced`, `::test_default_assignee_is_salesperson_else_caller`, `::test_mark_done_adds_timeline_entry`, `::test_clear`, `::test_concurrent_set_leaves_one_open` (4 sessions), `::test_concurrent_complete_adds_one_entry`; FE `FollowUpControl.test.tsx` (set with min = org_today, past date, done/clear); e2e |
+| AC5 | `test_follow_ups.py::test_due_list_buckets_and_scope`, `::test_due_list_api`, `::test_buckets_use_org_local_day` (Auckland vs Los Angeles vs default New York at the same instant; 1 minute before/at LA midnight); FE `FollowUpsDuePage.test.tsx` (groups, order, links, Mine/Everyone); e2e |
+| AC6 | FE `OverdueBadge.test.tsx` (badge only on the overdue lead, cards and table rows, one shared `scope=all` request; nothing on error) |
+| AC7 | `test_follow_ups.py::test_closed_lead_no_follow_up_but_notes_ok[won/lost]`; `test_activities.py::test_notes_allowed_on_closed_leads`; FE "Won and Lost leads can't get a new follow-up…" |
+| AC8 | `test_activity_permissions.py::test_owner_and_pm_reach_every_route`, `::test_other_roles_get_403_on_every_route[office/field/client/sub]`, `::test_service_calls_require_leads_manage[12 functions]` |
+| AC9 | `tests/tenancy/sections/leads_activity.py` (`lead_activity`, `lead_follow_up`: service + API get/list/update/delete/actions, mixed-parent paths) run by `tests/tenancy/test_isolation.py`; scoped-route proofs `test_activities.py::test_activity_on_foreign_lead_404`, `test_follow_ups.py::test_follow_up_on_foreign_lead_404`; `::test_assignee_from_other_org_rejected` (other org, Client, unknown → 422); `::test_service_follow_up_ids_are_org_scoped`; `test_activities.py::test_archived_lead_404`, `::test_service_get_foreign_activity_raises` |
+| AC10 | `test_follow_up_counts.py::test_counts_match_list_scope_and_archived`, `::test_counts_require_leads_manage`, `::test_counts_ignore_other_orgs` |
+| AC11 | FE "is pinned to the bottom below md…" (sticky/order/safe-area classes, 44 px); quick-pick 44 px in "logs a call…"; e2e mobile project (375 px, no sideways scroll on lead detail and follow-ups) |
+| AC12 | `test_timeline.py::test_new_lead_has_only_system_entries`; FE "No notes yet" and "says Nothing due…"; e2e |
+
+Runs (Docker, worktree `hb-s1005`): ruff check, ruff format --check, `mypy app`, `mypy -p tests.tenancy` clean; **pytest 1412 passed** (full suite). Web: lint, typecheck, format:check, check:api clean; **vitest 543 passed** (57 files). E2E typecheck clean; **Playwright full suite 12 passed** (desktop + mobile, `--workers=1`).
 
 ---
 
