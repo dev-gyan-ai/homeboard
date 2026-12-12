@@ -127,3 +127,17 @@ def bind_tenant_to_log(ctx: TenantContext) -> None:
 
 
 CurrentTenant = Annotated[TenantContext, Depends(get_tenant_context)]
+
+
+async def require_app_access(ctx: CurrentTenant) -> TenantContext:
+    """Builder-app gate: a member of the organization who also holds `app.access`."""
+    ctx.require(Perm.APP_ACCESS)
+    return ctx
+
+
+# Builder-app endpoints MUST use `BuilderTenant` (or a stricter `require_permission(...)`), never
+# bare `CurrentTenant`: Client and Sub members resolve a TenantContext too, and only `app.access`
+# keeps them out of builder data (spec §4, rule 7). They get 403; non-members still get 404.
+# `CurrentTenant` is only for endpoints every member may call (e.g. GET /organizations/current)
+# and, later, the client and sub portals.
+BuilderTenant = Annotated[TenantContext, Depends(require_app_access)]

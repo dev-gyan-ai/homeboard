@@ -86,6 +86,10 @@ def upgrade() -> None:
         sa.Column("organization_id", sa.Uuid(), nullable=False),
         sa.Column("role", sa.String(length=30), nullable=False),
         sa.Column("permission", sa.String(length=60), nullable=False),
+        sa.CheckConstraint(
+            "role IN ('owner', 'project_manager', 'field', 'office', 'client', 'sub')",
+            name=op.f("ck_role_permissions_role"),
+        ),
         sa.ForeignKeyConstraint(
             ["organization_id"],
             ["organizations.id"],

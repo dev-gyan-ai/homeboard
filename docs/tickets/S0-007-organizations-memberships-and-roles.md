@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | M1 (organization part), Users and roles (spec §4) |
 | Size | M |
@@ -370,6 +370,9 @@ Field has no `financials.*`, `invoices.*`, `payments.*`, `estimates.*`, `change_
 
 The orchestrator or a Playwright pass should confirm this visually.
 
+- Review advisory A1 fixed (frontend): `readCsrfToken` in `frontend/src/api/client.ts` now reads only `__Host-csrf_token` on https pages and only `csrf_token` on http, so a planted unprefixed cookie is ignored and `/csrf` is fetched (also on the `csrf_failed` retry); tests added in `client.csrf.test.ts`.
+- Review advisories A2 and A5 applied (backend): `BuilderTenant` (`Annotated[TenantContext, Depends(require_app_access)]`, requires `app.access`) added to `backend/app/core/tenancy.py` and documented as mandatory for builder-app endpoints (Client/Sub get 403, non-members 404); `GET /organizations/current` keeps `CurrentTenant` because any member may call it; tested via a test-only route in `tests/core/test_tenancy.py` (owner 200, client/sub 403, outsider 404). `ck_role_permissions_role` CHECK added to the `RolePermission` model and the S0-007 migration `a517af8c8781` (edited in place, not merged yet), tested in `tests/orgs/test_create_org.py`. Docker: ruff, format check, mypy clean; pytest 356 passed; downgrade -1 / upgrade head round trip verified on the test DB.
+
 ## Test evidence
 *(backend-dev)*
 
@@ -419,3 +422,13 @@ Commands, all run in Docker:
 | AC10 | `src/components/layout/BuilderShell.test.tsx::shows the organization name and the user's role in the top bar`, `::labels the project_manager/field/office role as …`; `src/features/orgs/OrgSwitcher.test.tsx::switching calls activate, clears ['org'] queries, stores the ID and shows the new company`, `::keeps the current company and toasts plain wording when the switch fails`, `::on a 404 says the company is gone and refreshes the membership list`, `::shows no switcher with a single membership`, `::works inside the mobile navigation sheet`; `CreateCompanyForm.test.tsx::shows the loading state while creating`, `::shows a friendly error and stays on the form when creation fails`, `::treats an empty-body error response as a failure`, `::shows the wait time on 429`, `::offers sign-out in the account layout`; 375 px **not checked in a browser** (see Build notes) |
 | `usePermission` | `src/features/orgs/usePermission.test.tsx` (true only for held permissions; false while not loaded) |
 | S0-006 A5 (FE) | `src/api/client.csrf.test.ts` › cookie names: `echoes __Host-csrf_token on Secure deployments, without calling /csrf`, `prefers __Host-csrf_token when both cookies are present`, `falls back to csrf_token locally`, `fetches /csrf when neither cookie exists, then echoes the __Host- cookie it set`, `re-reads the rotated __Host- cookie on a csrf_failed retry` |
+
+## Review
+*(code-reviewer)*
+
+**Round 1 (2026-12-12, full review, commit `a6f408a`): APPROVE.** 0 blocking, 7 advisory. See [docs/reviews/S0-007-review-1.md](../reviews/S0-007-review-1.md).
+- Re-ran in Docker: backend pytest 351 passed, ruff and mypy clean; frontend 141 tests passed, lint, typecheck and `check:api` clean.
+- Tenancy, 404-before-403, per-org permission rows, org-scoped member lookups, the last-owner lock, atomic org creation, audit rows and both carry-forwards (S0-004 A6, S0-006 A5) verified.
+- Recommended before merge (advisory): A1, the frontend CSRF retry can't recover from a stray unprefixed `csrf_token` cookie on https (lock-out, not bypass); A6, record the 375 px browser check for AC10.
+
+Orchestrator follow-up (2026-12-12): round 1 APPROVE (0 blocking). Advisories applied: A1 (on https the client reads only `__Host-csrf_token`; a planted `csrf_token` is ignored and `/csrf` is re-fetched, with tests), A2 (`BuilderTenant` alias requiring `app.access`; Client/Sub 403, outsider 404, tested; builder endpoints must use it), A5 (`ck_role_permissions_role` CHECK, tested). A6: manual 375 px check done in the in-app browser at 375x812 on the dev stack: create-company form full width, empty submit shows "Company name is required.", creating "Gate Check Remodeling" lands on Home with the company name and "Owner" in the top bar, no horizontal overflow (scrollWidth 375). Left as follow-ups: A3 (rate-limit org creation), A4 (user hard-delete cascade vs last-owner rule; nothing deletes users yet), A7 (UI permissions stale until reload; server enforces). Note: downgrading `a517af8c8781` and re-upgrading fails if `audit_log` holds org-scoped rows (the FK cannot be re-added); acceptable for an add-only migration, but don't downgrade dev databases that have audit rows.

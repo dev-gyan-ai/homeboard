@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -232,3 +233,16 @@ async def test_atomic_on_failure(
     assert response.json()["error"]["code"] == "internal_error"
     for model in (Organization, Membership, RolePermission):
         assert await _count(db_session, model) == 0, model
+
+
+async def test_role_permissions_role_check_constraint(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    """S0-007 A5: an unknown role is rejected by `ck_role_permissions_role`, like memberships."""
+    user = await make_user(db_session, settings)
+    org = await service.create_organization(db_session, principal_of(user), name="Checked")
+    savepoint = await db_session.begin_nested()
+    db_session.add(RolePermission(organization_id=org.id, role="ownr", permission="app.access"))
+    with pytest.raises(IntegrityError, match="ck_role_permissions_role"):
+        await db_session.flush()
+    await savepoint.rollback()

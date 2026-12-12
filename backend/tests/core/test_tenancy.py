@@ -11,13 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.permissions import Perm, Role, require_permission
-from app.core.tenancy import ORG_HEADER, CurrentTenant, TenantContext
+from app.core.tenancy import ORG_HEADER, BuilderTenant, CurrentTenant, TenantContext
 from tests.factories import add_member, make_org, make_user
 from tests.helpers.auth import signed_in_client
 from tests.helpers.client import ApiClient
 
 TENANT_PATH = "/api/_test/tenant"
 FINANCIALS_PATH = "/api/_test/financials"
+BUILDER_PATH = "/api/_test/builder"
 
 
 @pytest.fixture(autouse=True)
@@ -30,6 +31,10 @@ def _test_routes(app: FastAPI) -> None:
     async def financials(
         ctx: Annotated[TenantContext, require_permission(Perm.FINANCIALS_VIEW)],
     ) -> dict[str, str]:
+        return {"organization_id": str(ctx.organization_id)}
+
+    @app.get(BUILDER_PATH)
+    async def builder(ctx: BuilderTenant) -> dict[str, str]:
         return {"organization_id": str(ctx.organization_id)}
 
 
@@ -246,3 +251,43 @@ def test_get_tenant_context_is_async() -> None:
     from app.core.tenancy import get_tenant_context
 
     assert inspect.iscoroutinefunction(get_tenant_context)
+
+
+async def test_builder_tenant_owner_200(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    """S0-007 A2: `BuilderTenant` admits builder-side members."""
+    owner = await make_user(db_session, settings)
+    org = await make_org(db_session, owner)
+    async with await signed_in_client(app, db_session, owner.id, org_id=org.id) as c:
+        response = await c.get(BUILDER_PATH)
+    assert response.status_code == 200
+    assert response.json() == {"organization_id": str(org.id)}
+
+
+@pytest.mark.parametrize("role", [Role.CLIENT, Role.SUB])
+async def test_builder_tenant_client_and_sub_403(
+    app: FastAPI, db_session: AsyncSession, settings: Settings, role: Role
+) -> None:
+    """S0-007 A2: Client and Sub members resolve a tenant but have no `app.access`: 403."""
+    owner = await make_user(db_session, settings)
+    portal_user = await make_user(db_session, settings)
+    org = await make_org(db_session, owner)
+    await add_member(db_session, org.id, portal_user, role)
+    async with await signed_in_client(app, db_session, portal_user.id, org_id=org.id) as c:
+        response = await c.get(BUILDER_PATH)
+        assert (await c.get(TENANT_PATH)).status_code == 200  # a member, just not a builder
+    assert response.status_code == 403
+    assert _error(response)["code"] == "permission_denied"
+
+
+async def test_builder_tenant_outsider_404(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    """S0-007 A2: a non-member gets 404 (existence not revealed), not 403."""
+    owner = await make_user(db_session, settings)
+    outsider = await make_user(db_session, settings)
+    org = await make_org(db_session, owner)
+    async with await signed_in_client(app, db_session, outsider.id, org_id=org.id) as c:
+        response = await c.get(BUILDER_PATH)
+    assert response.status_code == 404

@@ -34,17 +34,13 @@ export function readCookie(name: string): string | undefined {
 }
 
 /**
- * Secure deployments use `__Host-csrf_token`; local and test (plain http) use `csrf_token`.
- * The server checks only its own environment's name, so whichever is present is echoed.
+ * Secure pages (https) use only `__Host-csrf_token`; plain http (local and test) uses only
+ * `csrf_token`. Never falling back across the two means a planted unprefixed cookie on an https
+ * page is ignored, so the client fetches /csrf instead of echoing a token the server rejects.
  */
-const CSRF_COOKIES = ["__Host-csrf_token", "csrf_token"] as const;
-
 export function readCsrfToken(): string | undefined {
-  for (const name of CSRF_COOKIES) {
-    const value = readCookie(name);
-    if (value) return value;
-  }
-  return undefined;
+  const name = globalThis.location.protocol === "https:" ? "__Host-csrf_token" : "csrf_token";
+  return readCookie(name) || undefined;
 }
 
 export const ORG_HEADER = "X-Organization-Id";

@@ -50,6 +50,7 @@ class Membership(UUIDPk, Timestamps, Base):
 
 class RolePermission(Base):
     __tablename__ = "role_permissions"
+    __table_args__ = (CheckConstraint(f"role IN ({_ROLE_VALUES})", name="role"),)
 
     organization_id: Mapped[UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="RESTRICT"), primary_key=True

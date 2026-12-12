@@ -48,6 +48,13 @@ describe("client CSRF middleware (AC7 / AC12)", () => {
     const setHostCookie = (value: string) => {
       document.cookie = `__Host-csrf_token=${value}; path=/; secure`;
     };
+    const useHttps = () => {
+      vi.stubGlobal("location", { origin: globalThis.location.origin, protocol: "https:" });
+    };
+    beforeEach(useHttps);
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
 
     it("echoes __Host-csrf_token on Secure deployments, without calling /csrf", async () => {
       setHostCookie("hosttok");
@@ -55,6 +62,43 @@ describe("client CSRF middleware (AC7 / AC12)", () => {
       await api.POST("/api/v1/auth/sign-out");
       expect(stub.count("GET /api/v1/auth/csrf")).toBe(0);
       expect(stub.calls[0]?.request.headers.get("X-CSRF-Token")).toBe("hosttok");
+    });
+
+    it("ignores a planted csrf_token on https and fetches /csrf instead", async () => {
+      document.cookie = "csrf_token=planted; path=/";
+      const stub = stubApi({
+        "GET /api/v1/auth/csrf": () => {
+          setHostCookie("issued");
+          return noContent();
+        },
+        "POST /api/v1/auth/sign-out": noContent,
+      });
+      expect(readCsrfToken()).toBeUndefined();
+      await api.POST("/api/v1/auth/sign-out");
+      expect(stub.count("GET /api/v1/auth/csrf")).toBe(1);
+      expect(stub.calls.at(-1)?.request.headers.get("X-CSRF-Token")).toBe("issued");
+    });
+
+    it("re-fetches /csrf on a csrf_failed retry rather than reusing a stray cookie", async () => {
+      setHostCookie("old");
+      let attempts = 0;
+      const stub = stubApi({
+        "GET /api/v1/auth/csrf": () => {
+          setHostCookie("new");
+          return noContent();
+        },
+        "POST /api/v1/auth/sign-out": () => {
+          attempts += 1;
+          if (attempts > 1) return noContent();
+          document.cookie = "__Host-csrf_token=; max-age=0; path=/; secure";
+          document.cookie = "csrf_token=stray; path=/";
+          return errorResponse(403, "csrf_failed", "CSRF token missing or wrong");
+        },
+      });
+      const result = await api.POST("/api/v1/auth/sign-out");
+      expect(result.response.status).toBe(204);
+      expect(stub.count("GET /api/v1/auth/csrf")).toBe(1);
+      expect(stub.calls.at(-1)?.request.headers.get("X-CSRF-Token")).toBe("new");
     });
 
     it("prefers __Host-csrf_token when both cookies are present", async () => {
@@ -65,7 +109,16 @@ describe("client CSRF middleware (AC7 / AC12)", () => {
       expect(stub.calls[0]?.request.headers.get("X-CSRF-Token")).toBe("real");
     });
 
+    it("reads only csrf_token on http, ignoring __Host-", () => {
+      vi.unstubAllGlobals();
+      setHostCookie("hosttok");
+      expect(readCsrfToken()).toBeUndefined();
+      document.cookie = "csrf_token=local; path=/";
+      expect(readCsrfToken()).toBe("local");
+    });
+
     it("falls back to csrf_token locally", () => {
+      vi.unstubAllGlobals();
       document.cookie = "csrf_token=local; path=/";
       expect(readCsrfToken()).toBe("local");
     });
