@@ -291,6 +291,16 @@ Resolution rules in `complete_oidc_sign_in`:
 - **A2** (`test_prehijack.py`): `_wait_until_blocked` now counts only backends whose `pg_blocking_pids(pid)` contains the lock holder's `pg_backend_pid()`. It also ends its own transaction after every poll. Postgres snapshots `pg_stat_activity` once per transaction, so the old poller never saw a request that reached the lock after its first poll. A password sign-in reaches the lock late because Argon2 runs first, which is why the reviewer's probe timed out waiting for it. On timeout the assertion now prints the database activity. The harness is generalized into `_race_with_lock_holder(engine, user_id, request, holder_action)`, and `_race_with_takeover` is built on it.
 - **For frontend-dev:** `rate_limited` can now arrive on the **link return page** (`/settings/account?error=rate_limited&provider=google`). Add a `linkErrorMessage` case for it, for example the same text as on `/sign-in`. No OpenAPI change.
 
+**Rebase onto main (2026-12-12)**: `git rebase main` (main at `4fe5525`: S0-010 tenancy harness and CI, S0-009 magic link and DEV_LOGIN, the CI mirror change, Sprint 2–6 docs). The branch had never been pushed, so no force-push was needed.
+- **Conflicts resolved:** `GET /auth/config` is now one endpoint returning `providers` (S0-008, from `enabled_providers`) and `dev_login` (S0-009, `settings.dev_login_enabled`). `AuthConfigResponse` uses the union of both schemas (`providers: list[ProviderName]`, required; `dev_login`, default false). Settings validators, `main.py` router includes and the `test_settings.py` env list take both sides. `test_table_registry.py` takes main's version (table classification moved to `tests/tenancy/registry.py`). `sign-in.tsx` keeps S0-009's `DevLoginPanel` wrapper and S0-008's `signInErrorMessage(error, provider)`. `service.py` keeps S0-009's `find_user_by_email` and S0-008's `_lock_user_row` and `_current_password_hash`. `authConfig.ts` was byte-identical. `schema.d.ts` was taken from main, then regenerated. `routeTree.gen.ts` regenerated without changes. Alembic has a single head (`8a94a792477f`, down_revision `a517af8c8781`; main added no migration).
+- **Tenancy registry:** `auth_identities` is in `GLOBAL_TABLES` (user-owned). The six new routes are in `GLOBAL_ROUTES` with reasons: `oidc/{provider}/start`, `oidc/{provider}/callback`, `sign-in-methods`, `DELETE identities/{identity_id}`, `PUT password`, `DELETE password`. The `/auth/config` reason now mentions providers.
+- **Magic-link consume under the user lock** (rebase note above): `sign_in_with_link` reads the user with `_lock_user_row`, so the `user.email == record.email` check and the `email_verified_at` write run under the same lock as the takeover and password changes. **Lock order:** this path spends its `auth_tokens` row and then waits for the user row. `reset_password` used to lock the user and then void the user's sign-in links (S0-009's `_void_sign_in_links`), which is a user → token order and could deadlock with a concurrent link consume. It now voids the links after hashing and **before** taking the user lock. The write is still in the same transaction. So every path takes token rows first and the user row last. Test: `test_prehijack.py::test_magic_link_consume_waits_for_the_user_lock`. An address change committed while the consume waits makes the link invalid, and no session is created.
+- **Review round 3 A1:** `test_reset_waits_for_a_password_sign_in_holding_the_user_lock`. The password sign-in passes its re-check and pauses while holding the user lock (`create_session` is wrapped). `reset_password` runs in its own task and must be shown blocked by the sign-in's backend pid. The sign-in's session is then revoked with `password_reset`. The user is verified first, because an unverified user's `email_verified_at` write blocks on the lock anyway and would hide a missing lock.
+- **Review round 3 A2:** the Argon2 rehash-on-upgrade in `sign_in_with_password` is computed before the user lock and written only if the re-check passes.
+- **S0-009 test adjusted:** `test_auth_config_reports_dev_login_off_in_test` asserted `providers == []`. With the Google mock configured (as in `.env.example`, so also in CI), providers is `["google"]`. The test now checks the keys and `dev_login is False`. Provider listing is covered by `tests/auth/oidc/test_oidc_config.py`.
+- **Formatting:** a missing blank line in `config.py` from the conflict resolution was fixed (`ruff format --check`).
+- **Frontend:** `linkErrorMessage` handles `rate_limited` with the same text as `/sign-in` ("Too many sign-in attempts. Wait a few minutes and try again."). Tested in `oidc.test.ts` and in the `AccountSettings.test.tsx` `?error=` table.
+
 ## Test evidence (backend)
 *(all in Docker, worktree `C:\Code\hb-wt\S0-008`, compose project `hb-s0008`, 2026-12-12)*
 
@@ -354,6 +364,26 @@ New tests (109, `backend/tests/auth/oidc/`), mapped to ACs:
 | B1 (AC4) | `test_prehijack.py::test_password_sign_in_waiting_on_the_takeover_gets_no_session` (two connections: the lock holder runs `reclaim_unverified_account` after the sign-in is shown blocked by its pid. Result: `refused`, no live session, audit reason `credential_changed`, no credential), `::test_old_password_sign_in_waiting_on_a_reset_gets_no_session` (the lock holder runs `reset_password` with a real token. Result: `refused`, no live session, every session revoked with `password_reset`), `::test_password_sign_in_that_wins_the_lock_is_revoked_by_the_takeover` (the other order: the session is revoked by the takeover). Existing `test_sign_in.py` and `test_password_reset.py` still pass. |
 | A1 | `test_oidc_hardening.py::test_rate_limited_link_callback_returns_to_the_link_page` (signed-in link flow over the cap → `/settings/account?error=rate_limited&provider=google`, `oidc_tx` cleared, no token request. A sign-in flow, and a link transaction signed with another key, still go to `/sign-in?error=rate_limited`) |
 | A2 | `_wait_until_blocked` filters on `pg_blocking_pids` for the holder's pid and polls with a fresh snapshot. All 6 race tests use it. |
+
+**Rebase onto main (2026-12-12, Docker, compose project `hb-s0008`, image `builders-api:hb-s0008` rebuilt)**, mirroring `.github/workflows/ci.yml` / `Makefile`
+
+| Command | Result |
+|---|---|
+| `docker compose run --rm api alembic heads` | one head: `8a94a792477f` |
+| `ruff check .` / `ruff format --check .` | All checks passed / 126 files already formatted |
+| `mypy app` | Success: no issues found in 49 source files |
+| `mypy --explicit-package-bases -p tests.tenancy` | Success: no issues found in 8 source files |
+| `pytest` (full, including `tests/tenancy`) | **646 passed**, 3 warnings (the known Sentry deprecation) |
+| `pytest tests/tenancy` / `pytest --ignore=tests/tenancy` | 72 passed / 574 passed (the CI `tenant-isolation` and `test-api` jobs) |
+| `pytest tests/auth/oidc/test_prehijack.py`, 5 runs | 11 passed each time (4.8 to 5.9 s) |
+| Mutation: `reset_password`'s `_lock_user_row` → `db.get` (scratch copy mounted read-only) | `test_reset_waits_for_a_password_sign_in_holding_the_user_lock` **fails** (the reset never waits) |
+| Mutation: `sign_in_with_link`'s `_lock_user_row` → `db.get` | `test_magic_link_consume_waits_for_the_user_lock` **fails** (`'signed in' == 'refused'`) |
+| `web npm test` | **236 passed** (28 files) |
+| `web npm run lint` / `typecheck` / `format:check` | clean / clean / clean |
+| `web npm run gen:api`, then `npm run check:api` | API client is up to date |
+| `playwright npm run typecheck` (`make lint-e2e`) | clean (`tsc --noEmit`) |
+
+Not run: the Playwright end-to-end suite (`make e2e`), which needs the full stack. CI runs it.
 
 ## Build notes (frontend-dev)
 *(2026-12-12, Google only; Apple deferred)*
