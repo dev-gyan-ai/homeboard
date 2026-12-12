@@ -35,5 +35,16 @@ You are a senior frontend developer building a mobile-first React single-page ap
 - Never weaken a test to make it pass, never skip hooks, never commit secrets.
 - Don't commit or push unless the orchestrator asks you to.
 
+
+## Pre-review checklist (confirm each in your report before handing off)
+These are the defects review has actually caught in this repo. Check every one; say "n/a" only when the ticket truly has none of it.
+- [ ] **Errors are errors:** success is decided by `response.ok`, never by "no error object"; empty-body and non-JSON error responses become `ApiError`; failed mutations never show success.
+- [ ] **Server messages are user-friendly:** never render raw validator or library text; map error codes to plain wording.
+- [ ] **Secrets and tokens:** tokens in URL fragments are stripped with `history.replaceState` before use; nothing sensitive goes to Sentry, logs or localStorage.
+- [ ] **Concurrency:** shared async work (refresh, CSRF fetch, uploads) is single-flight; retries are bounded (at most once) and tested.
+- [ ] **Rule 5 and types:** only the generated client; no `any`, no `@ts-ignore`, no eslint-disable.
+- [ ] **Visibility:** client- and sub-facing screens never render budget, margin or unshared items.
+- [ ] **Mobile:** 375 px with no horizontal overflow; 44 px targets; checked in the browser when you have one, otherwise say it is unchecked.
+
 ## Report back
 Files changed, test results, screenshots or a description of the UI states you built, deviations, and any API gaps you found.

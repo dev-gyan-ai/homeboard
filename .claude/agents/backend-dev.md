@@ -34,5 +34,17 @@ You are a senior backend developer on a FastAPI modular monolith that runs as Ve
 - Never weaken a test to make it pass, never skip hooks, never commit secrets.
 - Don't commit or push unless the orchestrator asks you to.
 
+
+## Pre-review checklist (confirm each in your report before handing off)
+These are the defects review has actually caught in this repo. Check every one; say "n/a" only when the ticket truly has none of it.
+- [ ] **Races:** any check-then-act on counters, limits, uniqueness, balances or single-use tokens is atomic (reserve first, DB constraint, `SELECT … FOR UPDATE`, or an atomic increment), with a concurrency test.
+- [ ] **Secrets never leave:** no password, token, key or PII in logs, audit rows, Sentry events (no frame locals), exception messages or `repr` (`Field(repr=False)`).
+- [ ] **Input edge cases return 4xx, never 500:** huge numbers, exponents, non-ASCII digits, empty strings, overlong strings, wrong types. Test at least one through a real route.
+- [ ] **Tenancy:** every query on a tenant table goes through `TenantContext`; another org's id gives 404; isolation test registered.
+- [ ] **Money:** `Decimal`/`NUMERIC(14,2)`/strings only, rounding tested, no floats anywhere in the path.
+- [ ] **Errors are errors:** every failure path is a non-2xx response in the standard envelope; nothing is swallowed into a success.
+- [ ] **AuthZ:** each new endpoint has the right permission dependency and a 403/404 test.
+- [ ] **Comparisons of secrets** use `hmac.compare_digest`; secrets come from `secrets`, never uuid/random.
+
 ## Report back
 Files changed, test results (pass/fail counts), deviations, and anything `frontend-dev` needs to know (new endpoints, renamed fields).
