@@ -137,7 +137,7 @@ def test_backfill_migration_sets_default_only_where_missing(test_settings: Setti
     engine = create_engine(test_settings.sync_database_url, poolclass=NullPool)
     ids = [uuid.uuid4() for _ in range(3)]
     try:
-        command.downgrade(cfg, "a517af8c8781")  # just before the backfill
+        command.downgrade(cfg, "8a94a792477f")  # just before the backfill
         with engine.begin() as conn:
             for org_id, settings_json in zip(
                 ids,

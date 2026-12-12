@@ -25,6 +25,14 @@ async def record(
     user_agent: str | None = None,
     metadata: dict[str, Any] | None = None,
 ) -> None:
+    """Add one audit row to the caller's transaction.
+
+    Invariant (relied on by `users_seen_in_organization`, which makes names readable): a row with
+    an `organization_id` names as `actor_user_id` only the member acting in that organization
+    (for `org.created`, the creator, who becomes its Owner), never a user id taken from a request
+    payload or picked "on behalf of" someone. Only `orgs.service.remove_member` writes
+    `membership.removed`, with `metadata.user_id` from a membership of that same organization.
+    Breaking either rule lets an organization resolve the name of a user it never had."""
     db.add(
         AuditLog(
             action=action,
@@ -44,7 +52,11 @@ async def users_seen_in_organization(
 ) -> set[UUID]:
     """The ids in `user_ids` that this organization's audit trail ties to it: the actor of one
     of its rows, or the member a `membership.removed` row took out. Used to keep former members'
-    names resolvable without opening names of users the organization never had."""
+    names resolvable without opening names of users the organization never had.
+
+    Trusts the invariant in `record`: org-scoped rows name only the acting member (or the org's
+    creator) as actor, and only `orgs.service.remove_member` writes `membership.removed`. A row
+    whose actor or removed user comes from a payload would leak that user's name to this org."""
     ids = set(user_ids)
     if not ids:
         return set()
