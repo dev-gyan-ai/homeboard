@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid") |
 | MVP module | M12 Online payments |
 | Size | M |
@@ -29,8 +29,9 @@ MVP spec M12: "Option to pass card fees on to the client" and "Platform revenue:
 - [ ] AC9: Tenancy: settings belong to the organization (another organization gets 404); registered in the isolation registry.
 - [ ] AC10: Mobile: the settings switch and the client's payment-method choice are usable at 375 px with 44 px targets.
 
-## Notes (assumptions the human can override)
-- Fee pass-through stays test-mode only until counsel confirms the card surcharging rules, before Phase 2 (live mode).
+## Notes (decided by the human, 2026-12-12)
+- **Platform application fee: 0 %** (decided by the human, 2026-12-12). Configured as `PLATFORM_APPLICATION_FEE_BPS=0` in every environment; at 0 no `application_fee_amount` is sent to Stripe and no "Platform fee" line is shown (AC5). The non-zero path stays built and unit-tested (AC5 50 bps example) so a later human decision needs only an env change, never code.
+- Fee pass-through stays test-mode only until a lawyer reviews the card surcharging rules, before Phase 2 (live mode).
 
 ## Out of scope
 - Different fees by amount or plan, builder-editable platform fee, ACH fee pass-through, sales tax on fees, fee reports, live-mode legal review (human, Phase 2).
@@ -48,7 +49,7 @@ MVP spec M12: "Option to pass card fees on to the client" and "Platform revenue:
 Built after S6-006 on the same files (sequential, never in parallel with it). Opus (money). Owns `payments/fees.py`, `CardFeeSettingSlot.tsx`, `tests/payments/test_fees*.py`, section `payments_fees.py`; edits S6-006's `connect/router.py`, `connect/service.py`, `checkout/service.py`, `checkout/router.py`, `PaySlot.tsx`, S6-003's PDF render key and template, and the receipt template.
 
 ### Data / migrations
-None. `connected_accounts.pass_card_fees*` (S6-006) and `payments.card_fee_amount` / `application_fee_amount` (S6-004) and `checkout_sessions.card_fee_amount` / `application_fee_amount` (S6-006) already exist. Card rate, fixed fee and platform basis points come only from env settings (`CARD_FEE_PERCENT`, `CARD_FEE_FIXED`, `PLATFORM_APPLICATION_FEE_BPS`, S6-001).
+None. `connected_accounts.pass_card_fees*` (S6-006) and `payments.card_fee_amount` / `application_fee_amount` (S6-004) and `checkout_sessions.card_fee_amount` / `application_fee_amount` (S6-006) already exist. Card rate, fixed fee and platform basis points come only from env settings (`CARD_FEE_PERCENT`, `CARD_FEE_FIXED`, `PLATFORM_APPLICATION_FEE_BPS`, S6-001). **Human decision 2026-12-12: the platform fee is 0 %**, so `PLATFORM_APPLICATION_FEE_BPS=0` is the settings default, the `.env.example` value and the value for every deployed environment; the setting validates `0 <= bps <= 1000`. With 0, `application_fee()` is never called by checkout (no `payment_intent_data.application_fee_amount`, stored `application_fee_amount = 0.00`) and `FeesOut.platform_fee_label` is null. The > 0 path is covered only by unit and fake-Stripe tests (settings overridden in the test), never enabled in an environment without a new human decision. Card-fee pass-through remains test-mode only until a lawyer reviews surcharge rules (live keys are refused anyway, DR-0025).
 
 ### Backend
 **`payments/fees.py` (pure; Decimal only; `localcontext(prec=34)` for the division):**

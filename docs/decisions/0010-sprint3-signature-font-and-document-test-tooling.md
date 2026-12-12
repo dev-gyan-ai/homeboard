@@ -2,7 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | proposed |
+| Status | accepted |
+| Acceptance | Accepted by the human, 2026-12-12 |
 | Date | 2026-12-12 |
 | Author | cto-architect |
 | Related tickets | S3-003 (typed preview, axe check), S3-007 (PDF text tests), S3-009, S3-010 (axe), S3-011 (certificate page shows the typed signature), S3-014 (Playwright axe scans) |

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid") |
 | MVP module | M1 Self-serve onboarding and billing (team) |
 | Size | M |

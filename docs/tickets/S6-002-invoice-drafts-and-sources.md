@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid") |
 | MVP module | M12 Invoices (all three invoice types), M5 and M10 links |
 | Size | L (three parts; Part A first, then B and C; can be split back by part if the architect prefers) |

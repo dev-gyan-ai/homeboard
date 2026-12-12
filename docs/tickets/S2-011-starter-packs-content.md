@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 (seed data for M1 onboarding) |
 | Size | M |
@@ -28,7 +28,7 @@ Mission promise 1 ("start in minutes, using ready-made templates") and roadmap e
 - [ ] AC8: Content quality: names are plain builder language (no brand names), units are common (`sq ft`, `LF`, `ea`, `hr`, `CY`, `day`), no price or text claims to be a quote or a legal or tax statement, and pack descriptions say "A starting point you can edit."
 - [ ] AC9: No endpoint, screen, table or permission is added; tenancy and roles do not apply to the static definitions. Listing which packs exist is done through S2-012.
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
 - Three packs exactly as in the spec (home builder, remodeler, specialty trade). Specialty is deliberately trade-neutral; trade-specific packs (roofing, decks, electrical) can follow from beta feedback.
 - Pricing is rough national-average style numbers; the human (or a builder advisor) may want to review the Kitchen remodel numbers because the demo quotes the total.
 - All amounts in USD.
@@ -99,7 +99,7 @@ seeding/packs/
 
 **Risks / open questions:**
 - **Pricing realism:** numbers are rough national-average style. The human (or a builder advisor) should review the Kitchen remodel content before the demo, since the demo states its total.
-- **Assumption (the human can override):** every starter template's tax rate is `0.00` (sales tax varies by state; the builder sets it per estimate, and S2-014 sets a rate explicitly). Settled by the orchestrator, 2026-12-12. The Kitchen expected totals therefore have `tax = "0.00"`.
+- **Decided (human, 2026-12-12):** every starter template's tax rate is `0.00` (sales tax varies by state; the builder sets it per estimate, and S2-014 sets a rate explicitly). Settled by the orchestrator, 2026-12-12. The Kitchen expected totals therefore have `tax = "0.00"`.
 
 **Work split and order:** backend-dev only (sonnet is fine; content + tests). Start with codes/items/template structure; add `test_totals.py` once S2-003 is merged.
 

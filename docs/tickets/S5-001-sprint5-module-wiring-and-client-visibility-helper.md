@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S5 / Phase 1 MVP build ("Change and track") |
 | MVP module | Groundwork for M10, M11, M13 |
 | Size | S |
@@ -42,7 +42,8 @@ It also fixes the one test helper that the sprint's exit criterion depends on: *
 - [ ] AC11: Mobile: at 375 px the new builder tabs scroll inside the tab bar (no page-level horizontal scroll) and the portal tab bar does the same, with 44 px tap targets.
 - [ ] AC12: The generated API client is regenerated and committed; the existing S0 and S1 tests still pass.
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
+All recommended answers to this sprint's open product questions are decided; the full list is in [DR-0028](../decisions/0028-sprint2-6-product-decisions.md).
 - **Sprint shape:** Sprint 5 is 16 tickets (S5-001 to S5-016), consolidated to fit a one-day parallel build.
 - **Budget creation moment:** the original budget is created from the accepted estimate **when the lead is converted to a project on proposal acceptance** (S3 calls the budget service). Projects created manually can create it from an estimate or start empty (S5-003).
 - **Budget is cost, contract is price:** budget lines hold **cost** (before markup); the contract value and change-order totals hold **price**. Profit = contract value minus revised cost.
@@ -54,7 +55,7 @@ It also fixes the one test helper that the sprint's exit criterion depends on: *
 - **PDF export of the budget report** is deferred (CSV only).
 - Nothing in this sprint pays an invoice; "create invoice draft" is only a flag and an event until S6.
 
-**Settled by cto-architect, 2026-12-12 (assumptions the human can override):**
+**Settled by cto-architect, 2026-12-12 (decided by the human, 2026-12-12):**
 - **Portal link lifetime:** 72 hours (`PORTAL_LINK_TTL_MINUTES=4320`) for portal invitation, sign-in and change-order links; a signed-in client opening an old link skips it via `?next=`.
 - **Markup cap:** 0 to 999.99 % everywhere (S2 `PercentInput`, `NUMERIC(5,2)`); S5-005 AC3 amended to match.
 - **Budget lines lock** (original and manual lines) once the project has **any** non-void cost entry, not per cost code; adjustments after that go through change orders.

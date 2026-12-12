@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid") |
 | MVP module | Groundwork for M12, M14, M1 |
 | Size | S |
@@ -32,8 +32,10 @@ Interfaces this ticket assumes from earlier sprints (the architect reconciles na
 - [ ] AC10: Test doubles: given any backend test, then no test calls Stripe over the network; a reusable fake Stripe is available for S6 tickets and a test fails if a real Stripe call is attempted.
 - [ ] AC11: Mobile: at 375 px the new navigation entries are reachable through the mobile navigation pattern, tap targets are at least 44 px, and there is no horizontal scroll.
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
+All recommended answers to this sprint's open product questions are decided; the full list is in [DR-0028](../decisions/0028-sprint2-6-product-decisions.md).
 - Test mode only. No live keys, no real money. Switching Stripe to live mode is a Phase 2 human decision (roadmap Phase 2).
+- Platform application fee: **0 %** (decided by the human, 2026-12-12). `.env.example` and the settings default carry `PLATFORM_APPLICATION_FEE_BPS=0`. Card-fee pass-through stays test-mode only until a lawyer reviews the surcharge rules (S6-007).
 - Roles: Owner, Project Manager and Office create, edit and send invoices (`invoices.manage`). Owner and Office record offline payments (`payments.manage`). The Project Manager can see payments but not record them. Only the Owner sets up Stripe Connect and manages the subscription (`billing.manage`). Field has no access to any of it.
 - Currency is USD, US only (MVP spec open decision 2). Money is `NUMERIC(14,2)`, `Decimal`, strings in JSON; rounding is half-up to 2 places everywhere.
 - Invoice numbers look like `INV-0001`, sequential per organization. Default payment terms: due 14 days after sending, editable.
@@ -110,7 +112,7 @@ class Limit(StrEnum): INTERNAL_USERS, ACTIVE_PROJECTS
 
 **7. Test doubles (AC10).** `tests/fakes/__init__.py`, `tests/fakes/stripe_base.py` (recording base class: `calls: list[tuple[str, dict]]`, deterministic ids `acct_test_…`, `cs_test_…`); per-area fakes are added by their tickets. `tests/conftest.py` (frozen file, edited here): an autouse fixture sets the S6 settings to empty test values; `build_stripe_client` already refuses in `APP_ENV=test`, so any path that reaches the real SDK fails with `RealStripeCallInTestError`. Self-test: `tests/core/test_stripe_guard.py` calls `build_stripe_client` with a fake `sk_test_…` key in the test app and expects the error.
 
-**8. Compose and docs.** `docker-compose.yml` `stripe-cli` command: `listen --api-key ${STRIPE_SECRET_KEY} --forward-to api:8000/api/webhooks/stripe/platform --forward-connect-to api:8000/api/webhooks/stripe/connect`. `.env.example`: every variable in the layout doc with a comment and an empty value (or the stated default); `.gitleaks.toml` unchanged (no real values). README "Stripe locally" section is written by S6-005.
+**8. Compose and docs.** `docker-compose.yml` `stripe-cli` command: `listen --api-key ${STRIPE_SECRET_KEY} --forward-to api:8000/api/webhooks/stripe/platform --forward-connect-to api:8000/api/webhooks/stripe/connect`. `.env.example`: every variable in the layout doc with a comment and an empty value (or the stated default), including `PLATFORM_APPLICATION_FEE_BPS=0` with the comment "Platform fee in basis points; 0 decided by the human 2026-12-12; changing it needs a new human decision"; `.gitleaks.toml` unchanged (no real values). README "Stripe locally" section is written by S6-005.
 
 **9. Tenancy sections (AC4).** Create the twenty empty section files listed in the layout doc (`RESOURCES = []`, `GLOBAL_TABLES = {}`, `GLOBAL_ROUTES = {}`, `SCOPED_ROUTES = []`), fill `s6_system.py` with the five routes above. `tests/tenancy/harness.py`: `TENANT_DEPENDENCIES |= {get_sub_context}`.
 

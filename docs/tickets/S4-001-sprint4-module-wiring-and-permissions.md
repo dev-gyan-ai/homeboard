@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S4 / Phase 1 MVP build ("Plan and build") |
 | MVP module | Groundwork for M6, M7, M8 |
 | Size | S |
@@ -23,22 +23,23 @@ Sprint 4 ("Plan and build", roadmap Phase 1) adds M6 Scheduling, M7 Tasks / punc
 - [ ] AC3: Project tabs. Given a project the user can see, when its detail frame renders, then the tab bar shows Overview, Files, **Schedule**, **Tasks**, **Daily logs** in that order. Each new tab is its own placeholder screen that a later ticket can replace without editing the others. At 375 px the tab bar scrolls inside itself and the page has no horizontal scroll.
 - [ ] AC4: Schedule tab frame. Given the Schedule tab, then a view switcher offers **List**, **Calendar** and **Gantt**, the selected view is kept in the address (a `view` search parameter) so it survives refresh and can be shared, and each view is a separate placeholder that a later ticket replaces. When no `view` is given, the default is List below 768 px and Gantt at 768 px and wider. An unknown `view` value falls back to the default.
 - [ ] AC5: Backend modules. Given the backend starts, then module packages `schedule`, `tasks` and `daily_logs` are registered with the API (visible as tags in the OpenAPI document), their models are included in migration discovery and their background-job registries are merged with a duplicate-name check. Each package has router stubs for every area listed in the Dependencies section, so later tickets only add files inside their own area and never edit a module `router.py` created here.
-- [ ] AC6: Tenancy registry. Given the tenant-isolation registry (S1-001 sections package), then empty section files exist for each S4 area: `schedule_calendar`, `schedule_items`, `schedule_dependencies`, `schedule_shift`, `schedule_views`, `schedule_templates`, `schedule_notifications`, `files_attachments`, `tasks_core`, `tasks_media`, `tasks_mine`, `daily_logs_core`, `daily_logs_media`, `daily_logs_weather`, `assignees`, `plan_dashboard`. The registry coverage test still passes with the empty sections, and a duplicate key across sections still fails.
+- [ ] AC6: Tenancy registry. Given the tenant-isolation registry (S1-001 sections package), then empty section files exist for each S4 area: `schedule_calendar`, `schedule_items`, `schedule_dependencies`, `schedule_shift`, `schedule_views`, `schedule_templates`, `schedule_notifications`, `files_attachments`, `tasks_core`, `tasks_media`, `tasks_mine`, `daily_logs_core`, `daily_logs_media`, `assignees`, `plan_dashboard` (no weather section: manual weather has no table or route of its own, decided 2026-12-12). The registry coverage test still passes with the empty sections, and a duplicate key across sections still fails.
 - [ ] AC7: Permission map. Given the permission catalogue, then three permissions are added and seeded into every organization's role map: `schedule.progress` (Owner, Project Manager, Field), `tasks.view` and `daily_logs.view` (Owner, Project Manager, Field, Office). `schedule.edit` is held by **Owner and Project Manager only**; Field no longer holds it (data migration removes it from the Field role in existing organizations). `schedule.view` (Owner, PM, Field, Office), `tasks.manage` and `daily_logs.manage` (Owner, PM, Field) are unchanged. Client and Sub hold none of these.
 - [ ] AC8: Migration safety. The permission migration is idempotent (running it twice changes nothing more), adds before it removes, and is covered by a test that starts from an organization seeded with the old S0-007 map and ends with the new map. A new organization created after this ticket gets the new map directly.
 - [ ] AC9: Frontend permission constants and hooks for the new permissions exist (`PERM` object, `useAnyPermission` works with them), and a Field user's role-based UI checks use `schedule.progress` for progress-only controls and `schedule.edit` for structure controls.
 - [ ] AC10: Mobile navigation hook. Given the navigation items, then each item can carry a `mobilePrimary` flag (used by S4-015 for the phone bottom bar); Dashboard, Projects, Schedule and My Tasks are flagged. No visible change at 375 px except that the new entries are reachable through the existing mobile menu with 44 px targets.
 - [ ] AC11: The Schedule, Tasks and Daily logs cards on the project overview (S1-010) and the Today's schedule and Overdue items cards on the home dashboard (S1-014) are **not changed** by this ticket; each remains its own single-file slot that only S4-014 may replace.
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
+All recommended answers to this sprint's open product questions are decided; the full list is in [DR-0028](../decisions/0028-sprint2-6-product-decisions.md).
 - **Who can edit the schedule:** Owner and Project Manager can create, move, resize, link, delete, share and apply templates. **Field** (superintendent) can update **% complete and notes** on any item of a project they are on, but cannot move dates or change links. **Office** is read-only on the schedule, tasks and daily logs. This narrows the S0-007 map, where Field held `schedule.edit`; the reason is that one slipped date by a field user can silently move a whole chain of trades.
 - **Tasks:** Owner, PM and Field can create and edit tasks on projects they can see; Office can view, and any user can mark a task assigned to them as done.
 - **Daily logs:** Owner, PM and Field post logs; a Field user edits only their own logs; Owner and PM edit any log and are the only ones who remove one.
-- **Dates and units:** all "today" and overdue checks use the organization's time zone (S1-001). Weather is shown in US units (°F, mph, inches); the market is US-first.
+- **Dates and units:** all "today" and overdue checks use the organization's time zone (S1-001). Weather is entered by hand (no weather service, decided 2026-12-12) in US units (°F); the market is US-first.
 - **Sub assignees:** subs (contacts of type sub, S1-002) can be assigned to schedule items and tasks from this sprint; the sub portal (Sprint 6) shows them. No notification goes to subs until Sprint 6.
 - **Shared by choice:** every schedule item and daily log is created **not shared** with clients or subs; nothing is shared until the builder turns it on.
-- **Field loses `schedule.edit`** (assumption the human can override): Field keeps only `schedule.progress`.
-- **"Edit any log" uses `projects.manage`** (assumption the human can override): Owner and PM edit and remove any daily log through that permission rather than a new one.
+- **Field loses `schedule.edit`** (decided by the human, 2026-12-12): Field keeps only `schedule.progress`.
+- **"Edit any log" uses `projects.manage`** (decided by the human, 2026-12-12): Owner and PM edit and remove any daily log through that permission rather than a new one.
 - **Offline** is out of scope for the PWA (v2 native apps); the app only has to be installable and fast.
 - **Auto-shift rule** (decided in S4-005/S4-006): moving an item later pushes dependents later only as far as needed; moving earlier does not pull dependents earlier.
 - **Project size limit:** up to 1,000 schedule items per project (the Gantt must stay smooth at 500).
@@ -52,7 +53,7 @@ Sprint 4 ("Plan and build", roadmap Phase 1) adds M6 Scheduling, M7 Tasks / punc
 ## Dependencies
 - **Depends on:** S1-001 (module wiring pattern, tenancy sections, navigation, project frame), S1-008 and S1-010 (project frame and overview slots), S1-014 (home slots), S0-007 (permission map); S2-001, S3-001 (collectors for nav, project tabs and notification events) and S3-012 (`ProjectBrief`, which S4-001 extends) must be merged first (architect, 2026-12-12).
 - **Blocks:** every other S4 ticket except S4-002 (the spike) and half A of S4-015 (installable app).
-- **Router stubs to create (one per area):** schedule: `router_calendar`, `router_items`, `router_dependencies`, `router_shift`, `router_views`, `router_templates`; tasks: `router_core`, `router_media`, `router_mine`; daily_logs: `router_core`, `router_media`, `router_weather`; files: `router_attachments` (stub in the existing files module); assignees: `router_assignees` (stub in the schedule module); plan dashboard summaries: stubs inside schedule, tasks and daily_logs.
+- **Router stubs to create (one per area):** schedule: `router_calendar`, `router_items`, `router_dependencies`, `router_shift`, `router_views`, `router_templates`; tasks: `router_core`, `router_media`, `router_mine`; daily_logs: `router_core`, `router_media` (manual weather has no routes, decided 2026-12-12); files: `router_attachments` (stub in the existing files module); assignees: `router_assignees` (stub in the schedule module); plan dashboard summaries: stubs inside schedule, tasks and daily_logs.
 - **Can be built in parallel with:** S4-002 (spike), the attachment half of S4-011 and half A of S4-015 (PWA); none of them edit the frozen files. It should land within the first day so the rest can start.
 
 ---
@@ -94,7 +95,7 @@ class PersonOut(BaseModel): kind: PersonKind; id: UUID; name: str; role: Role | 
 ```
 **3. `core/storage.py`:** the `inline=True` allowlist gains `video/mp4`, `video/webm`, `video/quicktime` (S4-011 needs inline playback; one-line change, test extended).
 
-**4. Module packages (AC5).** Create exactly the trees in the layout doc for `schedule`, `tasks`, `daily_logs`: module `__init__.py`; module `router.py` (`APIRouter(tags=[...])`, **no prefix**, `include_router` of every sub-router in this order: schedule `calendar, assignees, items, dependencies, shift, views, templates, summary`; tasks `core, mine, media, summary`; daily_logs `core, media, weather, summary`); module `models.py` aggregator importing each sub-package `models` that will hold tables (`schedule.calendar/items/dependencies/shift/templates`, `tasks.core`, `daily_logs.core/weather`); `jobs.py` (`JOBS: dict[str, JobSpec] = {}`); each sub-package with `__init__.py`, `router.py` (`router = APIRouter(tags=["<module>"])`), and `models.py` (docstring) where it will hold tables. Frozen module-level files:
+**4. Module packages (AC5).** Create exactly the trees in the layout doc for `schedule`, `tasks`, `daily_logs`: module `__init__.py`; module `router.py` (`APIRouter(tags=[...])`, **no prefix**, `include_router` of every sub-router in this order: schedule `calendar, assignees, items, dependencies, shift, views, templates, summary`; tasks `core, mine, media, summary`; daily_logs `core, media, summary`); module `models.py` aggregator importing each sub-package `models` that will hold tables (`schedule.calendar/items/dependencies/shift/templates`, `tasks.core`, `daily_logs.core`); `jobs.py` (`JOBS: dict[str, JobSpec] = {}`; daily_logs keeps it empty, there is no weather job); each sub-package with `__init__.py`, `router.py` (`router = APIRouter(tags=["<module>"])`), and `models.py` (docstring) where it will hold tables. `daily_logs/weather/` (manual weather, S4-013) has **no router, model or job**: S4-001 creates only `__init__.py`, `schemas.py` (`WeatherCondition`, `WeatherIn` with `extra="forbid"`, `WeatherOut`, `CONDITION_LABELS` as empty placeholders) and `service.py` (`weather_columns`, `weather_out`, `format_weather_summary` with their final signatures returning empty results), which S4-013 fills. No weather settings or environment variables exist (DR-0017 rejected 2026-12-12). Frozen module-level files:
 - `schedule/enums.py`: `ScheduleColor(StrEnum)`: `blue, green, orange, red, purple, teal, yellow, gray` (`DEFAULT_COLOR = BLUE`).
 - `schedule/limits.py`: `MAX_ITEMS_PER_PROJECT = 1000`, `MAX_DURATION_WORKDAYS = 365`, `MAX_LAG_WORKDAYS = 365`, `MAX_ASSIGNEES_PER_ITEM = 10`, `MAX_HOLIDAYS = 500`, `MAX_TEMPLATE_SAVE_ITEMS = 300`.
 - `schedule/locks.py`: `async def lock_project_schedule(db, *, organization_id: UUID, project_id: UUID) -> None` = `SELECT pg_advisory_xact_lock(hashtextextended('schedule:' || :org || ':' || :project, 0))`.
@@ -103,7 +104,7 @@ class PersonOut(BaseModel): kind: PersonKind; id: UUID; name: str; role: Role | 
 - Dashboard: `dashboard/router_plan.py` stub included by `dashboard/router.py`.
 - `modules/registry.py`: add the three routers to `V1_MODULE_ROUTERS`, tags `schedule` ("Schedule items, links, calendar and templates"), `tasks` ("Tasks and punch items"), `daily_logs` ("Daily logs") to `MODULE_TAGS`, merge their `JOBS`. `models_registry.py` imports the three aggregators.
 
-**5. Projects interface (appended to `projects/service.py`, used by S4-006, S4-010, S4-013):**
+**5. Projects interface (appended to `projects/service.py`, used by S4-006, S4-010):**
 ```python
 class ProjectBrief(BaseModel): id; name; number; street; city; state; postal_code; start_date; end_date  # S1-008's projected completion; archived: bool
 # (if S3-012's ProjectBrief{id, number, name} already exists in projects.schemas, extend that class with these optional fields instead of adding a second one)
@@ -118,7 +119,7 @@ async def system_get_project_brief(db, *, organization_id: UUID, project_id: UUI
 
 **6b. CI post-build checks.** One CI step in the frontend job after `vite build`: `node scripts/postbuild-checks.mjs`, which runs every `frontend/scripts/postbuild-checks/*.mjs` (none yet; S4-008 adds `chunk-sizes.mjs`, S4-015 adds `service-worker.mjs`), so those tickets never edit the workflow.
 
-**7. Tenancy sections (AC6).** The 16 empty files listed in the AC under `tests/tenancy/sections/` (owners in the layout doc), each exporting the four standard names.
+**7. Tenancy sections (AC6).** The 15 empty files listed in the AC under `tests/tenancy/sections/` (owners in the layout doc), each exporting the four standard names.
 
 **8. `vercel.json` (backend-dev).** Entry 2 (app policy CSP): add `media-src 'self' blob: https://*.r2.cloudflarestorage.com`, `worker-src 'self'`, `manifest-src 'self'` (values otherwise unchanged). New entries: `{"source": "/sw.js", "headers": [{"key": "Cache-Control", "value": "no-cache, no-store, must-revalidate"}]}` and `{"source": "/manifest.webmanifest", "headers": [{"key": "Content-Type", "value": "application/manifest+json"}, {"key": "Cache-Control", "value": "public, max-age=3600"}]}`. Nobody else edits `vercel.json` in Sprint 4 (S4-011 and S4-015 rely on these).
 
@@ -147,7 +148,7 @@ async def system_get_project_brief(db, *, organization_id: UUID, project_id: UUI
 | AC3 | FE `projectFrame.test.tsx` (extended): Owner sees Schedule, Tasks, Daily logs after Files (and after Estimate/Proposals when present), before Discussion; Field sees exactly Overview, Files, Schedule, Tasks, Daily logs; tab row `overflow-x-auto` |
 | AC4 | FE `ScheduleTab.test.tsx`: `?view=calendar` selects Calendar; no `view` gives List at 375 px and Gantt at 1024 px (matchMedia mock); `?view=bogus` falls back; switching writes `view` to the URL |
 | AC5 | `tests/test_module_wiring.py` (extended): tags `schedule`, `tasks`, `daily_logs` in OpenAPI; `models_registry` imports the aggregators; `MODULE_JOBS` duplicate check; every sub-router included (route-table introspection of `router.routes` count per sub-package import) |
-| AC6 | existing `test_registry_coverage.py` passes with the 16 empty sections; `test_registry_sections.py` discovers them; duplicate-key self-test unchanged |
+| AC6 | existing `test_registry_coverage.py` passes with the 15 empty sections; `test_registry_sections.py` discovers them; duplicate-key self-test unchanged |
 | AC7 | `tests/core/test_permissions.py` (extended): exact role sets for the 7 schedule/task/log permissions; Client/Sub hold none; `test_create_org.py::test_role_permissions_seeded` uses the new map |
 | AC8 | `tests/migrations/test_s4_permissions_migration.py`: seed an org with the **old** S0-007 rows, run the upgrade, assert the new map, one `role_permissions.migrated` audit row; run the SQL again, assert no change and no second audit row; downgrade restores the old map |
 | AC9 | FE `perms.test.ts` (new keys exist; `useAnyPermission(PERM.scheduleProgress)` true for Field, `PERM.scheduleEdit` false) |
@@ -156,7 +157,7 @@ async def system_get_project_brief(db, *, organization_id: UUID, project_id: UUI
 
 ### Risks / open questions
 1. **S3 names** now follow `docs/architecture/sprint3-win-layout.md` (collectors, `NotificationEvent(required_any)`, `notifications.service.notify(db, *, organization_id, …)` which never commits). If S3-001 changes them while building, rename here; the three keys are what matters.
-2. **Field loses `schedule.edit`** for existing organizations. This is a product decision recorded in the ticket Notes (human can override); reverting is the downgrade path.
+2. **Field loses `schedule.edit`** for existing organizations. This is a product decision recorded in the ticket Notes (decided by the human, 2026-12-12); reverting is the downgrade path.
 3. The "Edit any log" rule uses `projects.manage` (Owner, PM) instead of a new permission, to keep AC7's permission list unchanged; product-manager may prefer a `daily_logs.moderate` permission later.
 
 ### Work split and order

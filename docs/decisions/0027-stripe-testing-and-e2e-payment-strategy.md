@@ -2,7 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | proposed |
+| Status | accepted |
+| Acceptance | Accepted by the human, 2026-12-12 |
 | Date | 2026-12-12 |
 | Author | cto-architect |
 | Related tickets | S6-001, S6-005, S6-006, S6-012, S6-016, S6-017 |

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | Groundwork for M4 |
 | Size | S |
@@ -29,7 +29,8 @@ Sprint 2 ("Estimate", roadmap Phase 1) delivers M4: cost codes, catalog items, t
 - [ ] AC9: Shared number types, browser: a money input, a percent input and a quantity input component exist. Each shows a numeric keypad on a phone, is at least 44 px tall, keeps the value as a string (never a JavaScript float), blocks more decimals than allowed and shows the same messages as the server. Display helpers format percent (`"12.50%"`) and quantity (`"2.500"` trimmed of trailing zeros to a minimum of 0 decimals) from strings without parsing to float. Unit tests cover them.
 - [ ] AC10: Mobile: at 375 px the new entries are reachable through the mobile navigation, tap targets are at least 44 px, the project tab bar scrolls inside itself and the page has no horizontal scroll.
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
+All recommended answers to this sprint's open product questions are decided; the full list is in [DR-0028](../decisions/0028-sprint2-6-product-decisions.md).
 - No new permission is added: `financials.view` (Owner, Project Manager, Office) reads estimates and the catalog; `estimates.manage` (Owner, Project Manager) writes estimates and templates; `catalog.manage` (Owner, Office) writes cost codes and catalog items. Field never sees any of it. Clients and subs never see estimates in the builder app.
 - Estimates live in an area of their own plus a project tab and a lead section, not as a separate top-level "Estimating" product.
 - Percent fields have 2 decimal places and a maximum of 999.99; quantities have up to 3 decimal places; unit costs and all money have 2 decimal places.

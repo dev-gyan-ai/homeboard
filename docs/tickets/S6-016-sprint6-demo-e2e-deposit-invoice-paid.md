@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid") |
 | MVP module | M12 (and M13 portal) |
 | Size | M |

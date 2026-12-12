@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S5 / Phase 1 MVP build ("Change and track") |
 | MVP module | M13 Client portal |
 | Size | M |
@@ -171,7 +171,7 @@ async def resolve_slug_with_history(db, slug: str) -> tuple[UUID, str] | None   
 
 ### Risks / open questions
 1. **Link lifetime (settled, S5-001 Notes):** portal links live 72 hours (`PORTAL_LINK_TTL_MINUTES=4320`); expired links offer "Email me a new link".
-2. **Builder contact details (settled, S5-001 Notes):** optional client-facing phone and email in the portal settings (`portal_branding.contact_phone/contact_email`); S5-008's `get_builder_contact` reads them. The human can override.
+2. **Builder contact details (settled, S5-001 Notes):** optional client-facing phone and email in the portal settings (`portal_branding.contact_phone/contact_email`); S5-008's `get_builder_contact` reads them. Decided by the human, 2026-12-12.
 3. Branded email (logo in emails) stays out of scope as written.
 
 ### Work split and order

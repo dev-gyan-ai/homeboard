@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -158,7 +158,7 @@ No HTTP route for re-pointing (Sprint 3 calls the service inside its conversion 
 | AC10, AC11 | FE `OwnerEstimatesList.test.tsx` (cards below md, 44 px, empty state with/without action for Office), `CreateEstimateDialog.test.tsx`, `LeadEstimatesSlot.test.tsx`, `EstimateEditorPage.test.tsx` (header read-only for Office; stale toast); manual 375 px check |
 
 **Risks / open questions:**
-- **Assumption (the human can override):** only a Draft v1 can be archived (AC7 read strictly); a Draft v2+ cannot, because earlier versions were sent. Settled by the orchestrator, 2026-12-12.
+- **Decided (human, 2026-12-12):** only a Draft v1 can be archived (AC7 read strictly); a Draft v2+ cannot, because earlier versions were sent. Settled by the orchestrator, 2026-12-12.
 - Lead estimates are visible to every `financials.view` holder (Office included) even though Office can't open leads; S2-013 AC3 asks for this.
 
 **Work split and order:** 1) backend-dev: migration, model, schemas, service (incl. lock helper, visibility clause, attach), router, section, tests. 2) frontend-dev: `make gen-api`; header queries, owner list, create dialog, lead slot, project tab, editor header area, tests.

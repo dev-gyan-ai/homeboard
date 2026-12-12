@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S4 / Phase 1 MVP build ("Plan and build") |
 | MVP module | PWA polish (roadmap Sprint 4), M7, M8, M9 |
 | Size | M |

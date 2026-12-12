@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S4 / Phase 1 MVP build ("Plan and build") |
 | MVP module | M6 Scheduling, M3 (org-wide schedule) |
 | Size | M |

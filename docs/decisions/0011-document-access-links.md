@@ -2,7 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | proposed |
+| Status | accepted |
+| Acceptance | Accepted by the human, 2026-12-12 |
 | Date | 2026-12-12 |
 | Author | cto-architect |
 | Related tickets | S3-008 (send, resend, revise, new link), S3-009 (client page), S3-010 (signing), S3-011 (signed-copy email, 90-day life); possibly reused by S6 invoice links (S5 change orders use portal sign-in links, DR-0021) |

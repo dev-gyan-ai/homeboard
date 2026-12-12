@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S5 / Phase 1 MVP build ("Change and track") |
 | MVP module | M13 Client portal (reads M6 schedule and M9 files) |
 | Size | M |

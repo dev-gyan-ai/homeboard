@@ -2,7 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | proposed |
+| Status | accepted |
+| Acceptance | Accepted by the human, 2026-12-12 |
 | Date | 2026-12-12 |
 | Author | cto-architect |
 | Related tickets | S4-002 (spike that validates this record), S4-007 (Gantt), S4-008 (calendar); reused read-only by S5-009 (client portal) and S6-010 (sub portal) |

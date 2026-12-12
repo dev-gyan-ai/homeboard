@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid") |
 | MVP module | M12 Online payments, M13 |
 | Size | L (three parts that must be reviewed together as one money flow; Part A can start as soon as S6-005 is merged) |

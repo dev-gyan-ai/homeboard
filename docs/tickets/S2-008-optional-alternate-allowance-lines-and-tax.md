@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -80,7 +80,7 @@ Ownership: `frontend/src/features/estimates/sheet/slots/LineOptionsSlot.tsx`, `T
 | AC11 | `::test_only_optional_or_alternate_grand_zero`, `::test_zero_tax_rate_no_tax`, `::test_zero_priced_taxable_line_adds_no_tax`, `::test_all_money_two_decimals` |
 
 **Risks / open questions:**
-- **Assumption (the human can override):** Equipment and Other cost types are taxable by default (as are Material and hand-typed lines); Labor and Subcontractor are not. Settled by the orchestrator, 2026-12-12; implemented in S2-006's `default_taxable`.
+- **Decided (human, 2026-12-12):** Equipment and Other cost types are taxable by default (as are Material and hand-typed lines); Labor and Subcontractor are not. Settled by the orchestrator, 2026-12-12; implemented in S2-006's `default_taxable`.
 
 **Work split and order:** 1) backend-dev: the acceptance tests (sonnet is fine; no new production code). 2) frontend-dev: `lineTypes.ts`, the three slots, tests. Either order.
 

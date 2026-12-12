@@ -56,10 +56,10 @@ backend/app/modules/tasks/              # tag "tasks"
 
 backend/app/modules/daily_logs/         # tag "daily_logs"
   __init__.py models.py router.py             # S4-001 (frozen)
-  jobs.py                                     # S4-001 stub -> S4-013
+  jobs.py                                     # S4-001 (empty JOBS; no weather job)
   core/   __init__ models schemas service router audience rich_notes   # -> S4-012
   media/  __init__ schemas service router                             # -> S4-012
-  weather/ __init__ models schemas service router hooks provider codes units   # stubs; hooks.py created by S4-012 -> S4-013
+  weather/ __init__ schemas service   # stubs by S4-001 -> S4-013 (manual weather: picklist, high/low °F, precipitation yes/no, note; no router, model, job, provider or settings; DR-0017 rejected 2026-12-12)
   summary/ __init__ schemas service router                            # -> S4-014
 
 backend/app/modules/files/
@@ -78,10 +78,10 @@ Rules (in addition to S1 and S2):
 - **Permission catalogue after S4-001:** `schedule.view` (Owner, PM, Field, Office), `schedule.edit` (Owner, PM), `schedule.progress` (Owner, PM, Field), `tasks.view` (Owner, PM, Field, Office), `tasks.manage` (Owner, PM, Field), `daily_logs.view` (Owner, PM, Field, Office), `daily_logs.manage` (Owner, PM, Field). "Edit any log" uses `projects.manage` (Owner, PM).
 
 ### Tenant-isolation sections (S4-001 creates each empty; one owner each)
-`schedule_calendar.py` and `assignees.py` (S4-003), `schedule_items.py` (S4-004), `schedule_dependencies.py` (S4-005), `schedule_shift.py` and `schedule_notifications.py` (S4-006), `schedule_views.py` (S4-008), `schedule_templates.py` (S4-009), `tasks_core.py` and `tasks_mine.py` (S4-010), `files_attachments.py` and `tasks_media.py` (S4-011), `daily_logs_core.py` and `daily_logs_media.py` (S4-012), `daily_logs_weather.py` (S4-013), `plan_dashboard.py` (S4-014).
+`schedule_calendar.py` and `assignees.py` (S4-003), `schedule_items.py` (S4-004), `schedule_dependencies.py` (S4-005), `schedule_shift.py` and `schedule_notifications.py` (S4-006), `schedule_views.py` (S4-008), `schedule_templates.py` (S4-009), `tasks_core.py` and `tasks_mine.py` (S4-010), `files_attachments.py` and `tasks_media.py` (S4-011), `daily_logs_core.py` and `daily_logs_media.py` (S4-012), `plan_dashboard.py` (S4-014). No weather section (manual weather is part of the `daily_log` row).
 
 ### Jobs
-`schedule.notify_batch`, `schedule.notify_assigned` (S4-006, `schedule/jobs.py`); `tasks.notify_assigned` (S4-010, `tasks/jobs.py`); `daily_logs.fetch_weather` (S4-013, `daily_logs/jobs.py`).
+`schedule.notify_batch`, `schedule.notify_assigned` (S4-006, `schedule/jobs.py`); `tasks.notify_assigned` (S4-010, `tasks/jobs.py`). `daily_logs/jobs.py` stays empty (no weather job).
 
 ## Frontend
 
@@ -125,7 +125,7 @@ src/features/tasks/tasksSearch.ts, mine/myTasksSearch.ts     # S4-001 (frozen)
 src/features/tasks/** (TasksTab, core, mine)                 # S4-010; slots/TaskPhotosSection.tsx, slots/PunchToolbar.tsx, slots/TaskPhotoBadge.tsx stubs -> S4-011
 src/features/tasks/media/**                                  # S4-011 (exports PunchCaptureButton, PunchSheet)
 src/features/daily-logs/dailyLogsSearch.ts                   # S4-001 (frozen)
-src/features/daily-logs/** (core form, list, detail)         # S4-012; weather/WeatherStatus.tsx stub -> S4-013
+src/features/daily-logs/** (core form, list, detail)         # S4-012; weather/{WeatherFields,WeatherSummary}.tsx stubs -> S4-013
 src/features/files/types.ts, FileRowMenu.tsx (remove confirm), media/FileThumb.tsx, media/FileViewer (video)  # S4-011
 src/features/files/attachments/**                            # S4-011 (AttachmentStrip, useAttachmentUploads; reused by S4-012)
 src/features/projects/overview/cards/{ScheduleCard,TasksCard,DailyLogsCard}.tsx   # S4-014
@@ -207,7 +207,7 @@ async def get_log_for_audience(db, ctx, *, log_id: UUID, audience: Audience) -> 
 async def system_list_logs_for_audience(db, *, organization_id: UUID, project_id: UUID, audience: Audience,
                                         cursor: str | None = None, limit: int = 20) -> CursorPage[AudienceLogOut]
     # AudienceLogOut{id, project_id, log_date, author_short_name, notes (sanitized doc), notes_text, work_completed,
-    #   weather_summary: str | None, has_delays, delay_reason,
+    #   weather_summary: str | None (from the manual weather fields, e.g. "Rain, 54/41 °F, precipitation"), has_delays, delay_reason,
     #   photos: list[{file_id, caption: None (reserved; captions not in S4), kind: "image"|"video", taken_at}],
     #   media: list[AudienceAttachmentOut]}; newest day first; never crew, flags, edit history
 async def get_log_refs(db, ctx, ids: Sequence[UUID]) -> dict[UUID, DailyLogRef]   # comment target resolution (S5)

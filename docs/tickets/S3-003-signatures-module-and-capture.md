@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S3 / Phase 1 MVP build ("Win") |
 | MVP module | M5 E-signature (reused by M10 change orders in Sprint 5) |
 | Size | L |

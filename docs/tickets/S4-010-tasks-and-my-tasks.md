@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S4 / Phase 1 MVP build ("Plan and build") |
 | MVP module | M7 Tasks / punch list |
 | Size | M |

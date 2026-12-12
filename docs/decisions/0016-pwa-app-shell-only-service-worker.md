@@ -2,7 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | proposed |
+| Status | accepted |
+| Acceptance | Accepted by the human, 2026-12-12 |
 | Date | 2026-12-12 |
 | Author | cto-architect |
 | Related tickets | S4-015 (installable app), S4-001 (`vercel.json` headers), S4-016 (install smoke) |

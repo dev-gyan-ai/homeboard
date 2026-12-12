@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S3 / Phase 1 MVP build ("Win") |
 | MVP module | M5 Proposals |
 | Size | L |

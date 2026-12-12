@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid") |
 | MVP module | M12 Invoices and payments, M3 dashboards |
 | Size | L (three parts; Part A first because Parts B and C and S6-006 reuse its balance rules) |

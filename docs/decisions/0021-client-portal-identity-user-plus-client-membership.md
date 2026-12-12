@@ -2,7 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | proposed |
+| Status | accepted |
+| Acceptance | Accepted by the human, 2026-12-12 |
 | Date | 2026-12-12 |
 | Author | cto-architect |
 | Related tickets | S5-001, S5-002, S5-007, S5-008 to S5-011, S5-015, S5-016; S0-006, S0-007, S0-009; DR-0011 (document links), DR-0026 (sub portal) |

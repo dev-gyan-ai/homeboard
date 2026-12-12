@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | S |
@@ -31,7 +31,7 @@ The calculation takes a list of lines and estimate-level settings and returns li
 - [ ] AC10: Tests: there are unit tests (no database) for every example above, for half-up versus banker's rounding at 0.005, 0.015 and 0.025, for inheritance of global markup, for optional included and excluded, for alternates, for allowances, for tax at total level (a case where per-line tax would differ by a cent), for the percentage formulas with zero denominators, and a property test that grand total equals the sum of the group price totals plus tax.
 - [ ] AC11: No endpoint, screen or table is added; permissions and tenancy do not apply (pure function), and the service is importable by other modules through the estimates module's public service interface.
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
 - Margin is profit divided by price (the number a builder compares with their target), and markup % is profit divided by cost.
 - Unit cost has 2 decimal places (matches `NUMERIC(14,2)`); costs needing fractions of a cent should use a different unit (for example per 100 sq ft).
 - Optional items are off by default; alternates are not counted until a later sprint (proposals, Sprint 3, lets the client pick them).

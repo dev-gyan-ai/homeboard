@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S3 / Phase 1 MVP build ("Win") |
 | MVP module | M2 Leads (convert to project), M3 Projects |
 | Size | M |

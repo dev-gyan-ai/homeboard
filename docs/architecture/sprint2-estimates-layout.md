@@ -215,4 +215,4 @@ S5 need mapping: (e) `get_budget_source_lines` and `system_get_budget_source_lin
 
 **Ref-helper permissions** (S2-001): `leads.service.get_lead_refs / require_active_lead / search_lead_ids` and `projects.service.get_project_refs / search_project_ids` accept `leads.manage`, `financials.view`, or `proposals.view` when Sprint 3 defines it (resolved at import through `_optional_perms`, so no S2 file changes when S3 lands).
 
-**Assumptions settled 2026-12-12 (the human can override):** Equipment and Other cost types are taxable by default (S2-006/S2-008); only a Draft v1 can be archived (S2-005); starter templates have tax rate 0.00 (S2-011).
+**Decided by the human, 2026-12-12:** Equipment and Other cost types are taxable by default (S2-006/S2-008); only a Draft v1 can be archived (S2-005); starter templates have tax rate 0.00 (S2-011).

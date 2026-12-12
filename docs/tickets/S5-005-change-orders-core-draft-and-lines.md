@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S5 / Phase 1 MVP build ("Change and track") |
 | MVP module | M10 Change orders |
 | Size | M |
@@ -134,7 +134,7 @@ Org from `TenantContext`, project via `require_visible_project`, every row filte
 | AC13 | `::test_empty_state` (FE), `::test_duplicate_description_ok`, `::test_foreign_cost_code_422_nothing_saved`, `::test_archived_cost_code_displays` |
 
 ### Risks / open questions
-1. **Markup cap (settled):** 999.99 %; AC3 now says so. The human can override (it would need a wider `NUMERIC` and a separate input type).
+1. **Markup cap (settled):** 999.99 %; AC3 now says so. Decided by the human, 2026-12-12 (a higher cap would need a wider `NUMERIC` and a separate input type).
 2. If S2-003's `line_price` rounds differently from the S5 rule, the pinned tests fail here first; resolve in S2's engine, not with a second formula.
 
 ### Work split and order

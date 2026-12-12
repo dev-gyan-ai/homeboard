@@ -2,10 +2,12 @@
 
 | Field | Value |
 |---|---|
-| Status | proposed (needs a human money and account decision) |
+| Status | rejected |
 | Date | 2026-12-12 |
 | Author | cto-architect |
 | Related tickets | S4-013 (weather auto-fill), S4-016 (stubbed weather in e2e) |
+
+> **Decision (2026-12-12): rejected by the human.** Weather is entered manually in the daily log; there is no weather provider, no geocoding and no API key. S4-013 became "Daily log weather: manual entry". The rest of this record is kept as history.
 
 ## Context
 `tech-stack.md` §3 names **Open-Meteo** for daily-log weather ("free, no key" in the S4-013 ticket). Checked on 2026-12-12 against Open-Meteo's terms and pricing pages:

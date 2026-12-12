@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -213,7 +213,7 @@ async def refresh_totals(db, *, organization_id: UUID, estimate_id: UUID) -> Non
 **Risks / open questions:**
 - **Size:** this ticket is at the top of M (backend: ten routes and the shared helpers). Splitting would recreate the shared-file problem; keep it whole and put it on the opus developer (money).
 - Whole-sheet responses: fine to ~1,000 lines; revisit (delta responses) only if profiling shows it.
-- **Assumption (the human can override):** Equipment and Other cost types are taxable by default, like Material and hand-typed lines; only Labor and Subcontractor default to not taxable (`default_taxable`). Settled by the orchestrator, 2026-12-12.
+- **Decided (human, 2026-12-12):** Equipment and Other cost types are taxable by default, like Material and hand-typed lines; only Labor and Subcontractor default to not taxable (`default_taxable`). Settled by the orchestrator, 2026-12-12.
 
 **Work split and order:** 1) backend-dev (opus): migration, models, `fields.py`, schemas, service and helpers, `totals.py`, router, section, tests. 2) frontend-dev: `make gen-api`; sheet types/actions/queue, `SheetEditor`, rows/cards, `TotalsPanel`, page, finalised slot prop types, tests.
 

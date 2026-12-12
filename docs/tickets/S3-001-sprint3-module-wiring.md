@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S3 / Phase 1 MVP build ("Win") |
 | MVP module | Groundwork for M5, M15 and the lead conversion in M2 |
 | Size | S |
@@ -38,7 +38,8 @@ The estimate side belongs to Sprint 2 (M4). The S2 interface this sprint assumes
 - [ ] AC14: No behavior change. Given the full existing S0 and S1 test suites, they pass unchanged, and no new database tables are created by this ticket.
 - [ ] AC15: Mobile. At 375 px the Proposals navigation entry is reachable through the mobile navigation, the bell and new tabs are tap targets of at least 44 px, and there is no horizontal scroll.
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
+All recommended answers to this sprint's open product questions are decided; the full list is in [DR-0028](../decisions/0028-sprint2-6-product-decisions.md).
 - **Roles.** Owner and Project Manager create, edit, send, void and convert. Office can view proposals (read-only) and comment. Field has no access to proposals. Clients never log in during this sprint (client portal is Sprint 5); they act only through an emailed, expiring link.
 - **One signer per proposal.** The signer is the person who got the link. Their email is the link's recipient and cannot be edited at signing; they may type a different display name (for example a spouse). No builder counter-signature in this sprint.
 - **Client link.** Valid 30 days from sending; no password; a new send or a revision revokes the previous link. After signing, the same link shows the signed copy for 90 days from signing, and the builder can resend it.

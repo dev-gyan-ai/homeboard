@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S5 / Phase 1 MVP build ("Change and track") |
 | MVP module | M13 Client portal (cross-cutting) |
 | Size | M |

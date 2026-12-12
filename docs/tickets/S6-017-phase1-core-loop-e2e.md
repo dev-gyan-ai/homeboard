@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S6 / Phase 1 MVP build ("Get paid"), phase gate |
 | MVP module | All money-loop modules; M1 |
 | Size | L (the only unavoidable L: it spans every sprint's flows; split by spec file if needed) |

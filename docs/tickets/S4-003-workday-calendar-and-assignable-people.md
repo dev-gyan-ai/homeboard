@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S4 / Phase 1 MVP build ("Plan and build") |
 | MVP module | M6 Scheduling (workdays), M6/M7 (assignees) |
 | Size | M |

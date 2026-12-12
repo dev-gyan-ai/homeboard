@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | designed |
+| Status | approved |
 | Sprint / Phase | S4 / Phase 1 MVP build ("Plan and build") |
 | MVP module | M6 Scheduling |
 | Size | M |
@@ -32,7 +32,7 @@ M6 schedule items: title, start, duration in workdays and end, assignees (team m
 - [ ] AC12: Mobile (field workflow): at 375 px the form is a full-screen sheet with native date pickers, 44 px targets and Save within thumb reach; the list shows cards with title, dates, assignees and the percent control.
 - [ ] AC13: Empty state: "No schedule yet. Add your first item or apply a template." with both actions (template action appears when S4-009 lands).
 
-## Notes (assumptions the human can override)
+## Notes (decided by the human, 2026-12-12)
 - Notes for subs are a separate field, added in Sprint 6 if needed; audience reads (client and sub) exclude the internal notes.
 
 ## Out of scope
