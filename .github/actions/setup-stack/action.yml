@@ -1,0 +1,53 @@
+name: Set up the compose stack
+description: >-
+  Create .env from .env.example, let the container users write to the workspace, and build the
+  requested compose services with Buildx and the GitHub Actions layer cache, loaded into Docker
+  under the tags in docker-compose.yml so `docker compose` reuses them instead of rebuilding.
+
+inputs:
+  targets:
+    description: Comma-separated compose services to build, e.g. "api,web"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Create .env from the local dummies
+      shell: bash
+      run: cp .env.example .env
+
+    # The dev images run as uid 1000; the runner checks out as uid 1001. `X` adds execute only to
+    # directories and already-executable files, so git sees no mode changes.
+    - name: Let the container users write to the workspace
+      shell: bash
+      run: |
+        mkdir -p backend/.ci-artifacts frontend/.ci-artifacts e2e/test-results e2e/playwright-report
+        sudo chmod -R a+rwX "$GITHUB_WORKSPACE"
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Cache settings per target
+      id: cache
+      shell: bash
+      env:
+        TARGETS: ${{ inputs.targets }}
+      run: |
+        {
+          echo "set<<SET_EOF"
+          for target in ${TARGETS//,/ }; do
+            echo "${target}.cache-from=type=gha,scope=${target}"
+            echo "${target}.cache-to=type=gha,scope=${target},mode=max"
+          done
+          echo "SET_EOF"
+        } >> "$GITHUB_OUTPUT"
+
+    # bake ignores compose profiles, so targets are always listed explicitly.
+    - name: Build images (cached)
+      uses: docker/bake-action@59cb1203cd42bcefd40a1b6d73b589e48c86040e # v7.5.0
+      with:
+        source: .
+        files: docker-compose.yml
+        targets: ${{ inputs.targets }}
+        load: true
+        set: ${{ steps.cache.outputs.set }}

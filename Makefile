@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help hooks hooks-run hooks-selftest secrets-scan build up down reset logs smoke lock-api lock-web migrate migration test lint lint-api lint-web fmt test-web gen-api check-api seed e2e
+.PHONY: help hooks hooks-run hooks-selftest secrets-scan build up down reset logs smoke lock-api lock-web migrate migration test lint lint-api lint-web fmt test-web gen-api check-api seed e2e test-core test-isolation ci
 
 help:
 	@echo Targets - the README Commands table lists the plain command for each:
@@ -19,7 +19,9 @@ help:
 	@echo   make lock-web        Refresh frontend/package-lock.json
 	@echo   make migrate         Apply database migrations
 	@echo   make migration       Create a migration: make migration m="message"
-	@echo   make test            Run backend tests
+	@echo   make test            Run all backend tests - extra pytest arguments: ARGS=...
+	@echo   make test-core       Backend tests except the tenant-isolation suite
+	@echo   make test-isolation  Tenant-isolation suite - tests/tenancy
 	@echo   make lint            Lint backend and frontend - from S0-004 and S0-005
 	@echo   make lint-api        Ruff and mypy
 	@echo   make lint-web        ESLint, typecheck, Prettier check - from S0-005
@@ -28,7 +30,8 @@ help:
 	@echo   make gen-api         Regenerate the API client - from S0-005
 	@echo   make check-api       Check the API client is current - from S0-005
 	@echo   make seed            Load demo data - from S0-009
-	@echo   make e2e             Run Playwright end-to-end tests - from S0-010
+	@echo   make e2e             Run Playwright end-to-end tests - extra arguments: ARGS=...
+	@echo   make ci              lint, test, test-web, check-api in order - what CI runs
 
 hooks:
 	git config core.hooksPath tools/git-hooks
@@ -73,8 +76,15 @@ migrate:
 migration:
 	docker compose run --rm api alembic revision --autogenerate -m "$(m)"
 
+# ARGS passes extra arguments through, e.g. make test ARGS=-x (no quotes in the recipes).
 test:
-	docker compose run --rm api pytest
+	docker compose run --rm api pytest $(ARGS)
+
+test-core:
+	docker compose run --rm api pytest --ignore=tests/tenancy $(ARGS)
+
+test-isolation:
+	docker compose run --rm api pytest tests/tenancy $(ARGS)
 
 lint: lint-api lint-web
 
@@ -105,5 +115,9 @@ check-api:
 seed:
 	$(error seed is not available yet: it arrives with S0-009)
 
+# Needs the stack up and migrated: make up, make migrate.
 e2e:
-	$(error e2e is not available yet: it arrives with S0-010)
+	docker compose --profile e2e run --rm playwright $(ARGS)
+
+# Local parity with CI (CI runs the same targets as separate jobs).
+ci: lint test test-web check-api

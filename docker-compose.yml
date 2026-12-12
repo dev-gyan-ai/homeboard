@@ -228,6 +228,31 @@ services:
       api:
         condition: service_healthy
 
+  # End-to-end tests (S0-010), never started by `docker compose up`:
+  #   docker compose --profile e2e run --rm playwright [extra Playwright arguments]
+  # Needs the stack up and migrated (make up, make migrate). Reports: e2e/playwright-report/.
+  playwright:
+    build: ./e2e
+    image: builders-playwright:local
+    profiles: ["e2e"]
+    ipc: host # Chromium needs more shared memory than Docker's default 64 MB
+    init: true
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    environment:
+      E2E_BASE_URL: http://web:5173
+      MAILPIT_API_URL: http://mailpit:8025
+      CI: ${CI:-}
+    volumes:
+      - "./e2e:/e2e"
+      - "e2e-node-modules:/e2e/node_modules"
+    depends_on:
+      web:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+
   tools:
     build: ./tools
     image: builders-tools:local
@@ -243,5 +268,6 @@ volumes:
   postgres-data: {}
   minio-data: {}
   web-node-modules: {}
+  e2e-node-modules: {}
   tools-cache: {}
   tools-node-modules: {}
