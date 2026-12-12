@@ -47,6 +47,14 @@ class TenantContext:
         if not self.has(perm):
             raise PermissionDeniedError(PERMISSION_DENIED_MESSAGE)
 
+    def has_any(self, *perms: Perm) -> bool:
+        return any(perm.value in self.permissions for perm in perms)
+
+    def require_any(self, *perms: Perm) -> None:
+        """403 unless the caller holds at least one of `perms` (none given: always 403)."""
+        if not self.has_any(*perms):
+            raise PermissionDeniedError(PERMISSION_DENIED_MESSAGE)
+
 
 @dataclass(frozen=True, slots=True)
 class Principal:

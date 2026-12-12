@@ -28,6 +28,7 @@ export const testCurrentOrg: CurrentOrg = {
   name: "Ada Builds",
   role: "owner",
   permissions: ["app.access", "financials.view", "members.manage"],
+  timezone: "America/New_York",
 };
 
 /**

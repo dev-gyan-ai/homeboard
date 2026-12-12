@@ -16,7 +16,7 @@ beforeEach(() => {
 describe("route trees (AC2)", () => {
   it("renders the builder shell at /", async () => {
     renderRoute("/");
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(screen.getByRole("navigation", { name: "Main navigation" })).toBeInTheDocument();
     expect(await screen.findByText("System status")).toBeInTheDocument();
   });

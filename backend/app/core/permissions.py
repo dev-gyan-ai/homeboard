@@ -126,3 +126,22 @@ def require_permission(perm: Perm) -> Any:
 
     _dep.__name__ = f"require_{perm.value.replace('.', '_')}"
     return Depends(_dep)
+
+
+def require_any_permission(*perms: Perm) -> Any:
+    """Route dependency: like `require_permission`, but any one of `perms` is enough (403 if the
+    context has none of them; non-members still get 404). Services must still check, e.g. with
+    `ctx.require_any(...)`.
+
+    Usage: `ctx: Annotated[TenantContext, require_any_permission(Perm.A, Perm.B)]`
+    """
+    if not perms:
+        raise ValueError("require_any_permission needs at least one permission")
+    from app.core.tenancy import CurrentTenant, TenantContext
+
+    async def _dep(ctx: CurrentTenant) -> TenantContext:
+        ctx.require_any(*perms)
+        return ctx
+
+    _dep.__name__ = "require_any_" + "_or_".join(p.value.replace(".", "_") for p in perms)
+    return Depends(_dep)

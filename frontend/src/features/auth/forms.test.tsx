@@ -166,7 +166,7 @@ describe("SignUpForm (AC1, AC2)", () => {
     const user = userEvent.setup();
     const { router } = renderRoute("/sign-up", { me: null });
     await fill(user);
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
   });
 

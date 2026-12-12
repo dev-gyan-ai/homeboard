@@ -390,6 +390,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/current/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Team Members
+         * @description The organization's current team (Owner, Project Manager, Field, Office) for pickers:
+         *     membership id, user id, name and role, sorted by name. Never email addresses. Client and Sub
+         *     get 403; non-members get 404.
+         */
+        get: operations["orgs_list_team_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/current/timezone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Timezone
+         * @description Owner only: set the organization's IANA time zone (used for "today" and day counts).
+         *     An unknown zone is a 422 field error on `timezone`. Audited.
+         */
+        put: operations["orgs_update_timezone"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/dev-login/users": {
         parameters: {
             query?: never;
@@ -459,12 +502,17 @@ export interface components {
         };
         /**
          * CreateOrganizationRequest
-         * @description Name only: trade type, logo, markup and tax rate belong to the Phase 1 onboarding wizard.
-         *     Unknown fields are ignored.
+         * @description Name and the browser's time zone. Trade type, logo, markup and tax rate belong to the
+         *     Phase 1 onboarding wizard. Unknown fields are ignored.
          */
         CreateOrganizationRequest: {
             /** Name */
             name: string;
+            /**
+             * Timezone
+             * @description The browser's IANA time zone (Intl.DateTimeFormat().resolvedOptions().timeZone). Missing or unknown: America/New_York is stored.
+             */
+            timezone?: string | null;
         };
         /** CurrentOrganizationOut */
         CurrentOrganizationOut: {
@@ -478,6 +526,8 @@ export interface components {
             role: components["schemas"]["Role"];
             /** Permissions */
             permissions: string[];
+            /** Timezone */
+            timezone: string;
         };
         /** DevLoginRequest */
         DevLoginRequest: {
@@ -694,6 +744,34 @@ export interface components {
              * @enum {string}
              */
             status: "signed_in" | "check_email";
+        };
+        /**
+         * TeamMemberOut
+         * @description One teammate for pickers. Never carries email or credential data.
+         */
+        TeamMemberOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+            /** Name */
+            name: string;
+            role: components["schemas"]["Role"];
+        };
+        /** UpdateTimezoneRequest */
+        UpdateTimezoneRequest: {
+            /**
+             * Timezone
+             * @description IANA time zone name, e.g. America/Chicago
+             * @example America/Chicago
+             */
+            timezone: string;
         };
         /** UserOut */
         UserOut: {
@@ -2277,6 +2355,172 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    orgs_list_team_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TeamMemberOut"][];
+                };
+            };
+            /** @description The X-Organization-Id header is missing (organization_required) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    orgs_update_timezone: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTimezoneRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurrentOrganizationOut"];
+                };
+            };
+            /** @description The X-Organization-Id header is missing (organization_required) */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

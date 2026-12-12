@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { errorResponse, stubApi } from "@/test/api";
 import { currentOrg, meWith, membership } from "@/test/orgs";
 import { jsonResponse, renderRoute } from "@/test/render";
+import { stubBrowserTimeZone } from "@/test/timezone";
 import { ACTIVE_ORG_KEY } from "./activeOrg";
 import { codePointLength, createCompanySchema } from "./schemas";
 
@@ -38,6 +39,7 @@ describe("CreateCompanyForm (AC1)", () => {
   });
 
   it("creates the organization, then shows the dashboard with its name", async () => {
+    stubBrowserTimeZone({ zone: "America/Chicago" });
     let created = false;
     const stub = stubApi({
       "POST /api/v1/organizations": () => {
@@ -53,17 +55,57 @@ describe("CreateCompanyForm (AC1)", () => {
     const { router } = renderOnboarding();
     await submitName(user, "  Cedar & Sons  ");
 
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
     const header = within(screen.getByRole("banner"));
     expect(header.getByText("Cedar & Sons")).toBeInTheDocument();
     expect(header.getByText("Owner")).toBeInTheDocument();
 
     const post = stub.calls.find((c) => c.key === "POST /api/v1/organizations");
-    expect(await post?.request.clone().json()).toEqual({ name: "Cedar & Sons" });
+    expect(await post?.request.clone().json()).toEqual({
+      name: "Cedar & Sons",
+      timezone: "America/Chicago",
+    });
     expect(localStorage.getItem(ACTIVE_ORG_KEY)).toBe(newOrg.id);
     const current = stub.calls.find((c) => c.key === "GET /api/v1/organizations/current");
     expect(current?.request.headers.get("X-Organization-Id")).toBe(newOrg.id);
+  });
+});
+
+describe("CreateCompanyForm browser time zone (S1-001 AC10)", () => {
+  async function createAndReadBody(): Promise<unknown> {
+    let created = false;
+    const stub = stubApi({
+      "POST /api/v1/organizations": () => {
+        created = true;
+        return jsonResponse({ ...newOrg, role: "owner" }, 201);
+      },
+      "GET /api/v1/auth/me": () =>
+        jsonResponse(created ? meWith([membership(newOrg)], newOrg.id) : meWith([])),
+      "GET /api/v1/organizations/current": () => jsonResponse(currentOrg(newOrg)),
+      "GET /api/health": health,
+    });
+    const user = userEvent.setup();
+    renderOnboarding();
+    await submitName(user, "Cedar & Sons");
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
+    const post = stub.calls.find((c) => c.key === "POST /api/v1/organizations");
+    return post?.request.clone().json();
+  }
+
+  it("sends the browser's IANA zone with the name", async () => {
+    stubBrowserTimeZone({ zone: "Europe/Berlin" });
+    expect(await createAndReadBody()).toEqual({ name: "Cedar & Sons", timezone: "Europe/Berlin" });
+  });
+
+  it("omits the zone when the browser reports none, and creation still succeeds", async () => {
+    stubBrowserTimeZone({ zone: undefined });
+    expect(await createAndReadBody()).toEqual({ name: "Cedar & Sons" });
+  });
+
+  it("omits the zone when reading it throws, and creation still succeeds", async () => {
+    stubBrowserTimeZone({ fails: true });
+    expect(await createAndReadBody()).toEqual({ name: "Cedar & Sons" });
   });
 });
 

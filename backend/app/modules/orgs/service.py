@@ -6,14 +6,18 @@ caller is choosing one): `create_organization`, `resolve_membership`, `list_memb
 `memberships_for_user`, `activate_organization` and the system function `system_add_member`.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import UTC, date, datetime
 from typing import Any
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, and_, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import BusinessRuleError, NotFoundError
+from app.core.errors import BusinessRuleError, ErrorDetail, NotFoundError
+from app.core.localtime import DEFAULT_ORG_TIMEZONE, is_valid_timezone, local_date, zone
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, Perm, Role
 from app.core.tenancy import ORG_NOT_FOUND_MESSAGE, Principal, TenantContext
 from app.modules.audit import service as audit
@@ -23,9 +27,14 @@ from app.modules.orgs.schemas import (
     MembershipGrant,
     MembershipSummary,
     OrganizationOut,
+    TeamMemberOut,
 )
 
 MEMBER_NOT_FOUND_MESSAGE = "Member not found."
+TIMEZONE_KEY = "timezone"  # organizations.settings key holding the IANA zone name
+UNNAMED_TEAMMATE = "Unnamed teammate"
+# Builder-side roles: the people a picker may assign work to. Client and Sub are never "team".
+TEAM_ROLES: frozenset[Role] = frozenset({Role.OWNER, Role.PROJECT_MANAGER, Role.FIELD, Role.OFFICE})
 
 
 class LastOwnerError(BusinessRuleError):
@@ -52,13 +61,18 @@ async def create_organization(
     principal: Principal,
     *,
     name: str,
+    timezone: str | None = None,
     ip: str | None = None,
     user_agent: str | None = None,
 ) -> OrganizationOut:
     """Organization, Owner membership, seeded role permissions and the audit row: one
-    transaction, one commit. Any failure before the commit leaves nothing behind."""
+    transaction, one commit. Any failure before the commit leaves nothing behind.
+
+    `timezone` is the browser's IANA zone; a missing or unknown one stores
+    `DEFAULT_ORG_TIMEZONE`, and creation still succeeds."""
+    stored_zone = timezone if is_valid_timezone(timezone) else DEFAULT_ORG_TIMEZONE
     try:
-        org = Organization(name=name, settings={})
+        org = Organization(name=name, settings={TIMEZONE_KEY: stored_zone})
         db.add(org)
         await db.flush()
         membership = Membership(
@@ -86,7 +100,7 @@ async def create_organization(
             entity_id=org.id,
             ip=ip,
             user_agent=user_agent,
-            metadata={"membership_id": str(membership.id)},
+            metadata={"membership_id": str(membership.id), "timezone": stored_zone},
         )
         await db.commit()
     except Exception:
@@ -186,15 +200,197 @@ async def activate_organization(
 # --- Tenant services -----------------------------------------------------------------------
 
 
+def _stored_timezone(settings: dict[str, Any] | None) -> str:
+    """The organization's zone name: `settings["timezone"]` if it is a known IANA name, else
+    `DEFAULT_ORG_TIMEZONE` (never set, or a value that is no longer in the zone database)."""
+    value = (settings or {}).get(TIMEZONE_KEY)
+    return value if is_valid_timezone(value) else DEFAULT_ORG_TIMEZONE
+
+
+def _current_out(org: Organization, ctx: TenantContext) -> CurrentOrganizationOut:
+    return CurrentOrganizationOut(
+        id=org.id,
+        name=org.name,
+        role=ctx.role,
+        permissions=sorted(ctx.permissions),
+        timezone=_stored_timezone(org.settings),
+    )
+
+
 async def get_current_organization(db: AsyncSession, ctx: TenantContext) -> CurrentOrganizationOut:
+    """Any member may read it (including the zone name); no permission beyond membership."""
     org = (
         await db.execute(select(Organization).where(_live_org(ctx.organization_id)))
     ).scalar_one_or_none()
     if org is None:
         raise NotFoundError(ORG_NOT_FOUND_MESSAGE)
-    return CurrentOrganizationOut(
-        id=org.id, name=org.name, role=ctx.role, permissions=sorted(ctx.permissions)
+    return _current_out(org, ctx)
+
+
+class TimezoneInvalidError(BusinessRuleError):
+    code = "validation_error"
+    default_message = "Request validation failed."
+
+    def __init__(self) -> None:
+        super().__init__(
+            details=[
+                ErrorDetail(
+                    field="body.timezone",
+                    message="Choose a time zone from the list.",
+                    code="timezone_invalid",
+                )
+            ]
+        )
+
+
+async def update_timezone(
+    db: AsyncSession,
+    ctx: TenantContext,
+    *,
+    timezone: str,
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> CurrentOrganizationOut:
+    """Owner-only (`org.manage`): set the organization's IANA zone. The row is locked, so two
+    concurrent changes serialize and each audit row records the true previous value. Setting the
+    current zone again is a no-op (no audit row)."""
+    ctx.require(Perm.ORG_MANAGE)
+    if not is_valid_timezone(timezone):
+        raise TimezoneInvalidError
+    try:
+        org = (
+            await db.execute(
+                select(Organization)
+                .where(_live_org(ctx.organization_id))
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalar_one_or_none()
+        if org is None:
+            raise NotFoundError(ORG_NOT_FOUND_MESSAGE)
+        previous = (org.settings or {}).get(TIMEZONE_KEY)
+        if previous == timezone:
+            out = _current_out(org, ctx)  # before the rollback expires `org`
+            await db.rollback()  # releases the row lock
+            return out
+        org.settings = {**(org.settings or {}), TIMEZONE_KEY: timezone}
+        out = _current_out(org, ctx)
+        await audit.record(
+            db,
+            action="org.timezone_changed",
+            actor_user_id=ctx.user_id,
+            organization_id=ctx.organization_id,
+            entity_type="organization",
+            entity_id=ctx.organization_id,
+            ip=ip,
+            user_agent=user_agent,
+            metadata={"from": previous if isinstance(previous, str) else None, "to": timezone},
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return out
+
+
+async def get_org_timezone(db: AsyncSession, ctx: TenantContext) -> ZoneInfo:
+    """The organization's zone for date rules ("today", overdue, day counts). Any member's
+    context may ask: the zone is not sensitive, and callers have checked their own permission."""
+    ctx.require_any(Perm.APP_ACCESS, Perm.PORTAL_CLIENT, Perm.PORTAL_SUB)
+    stored = await db.scalar(select(Organization.settings).where(_live_org(ctx.organization_id)))
+    if stored is None:
+        raise NotFoundError(ORG_NOT_FOUND_MESSAGE)
+    return zone(_stored_timezone(stored))
+
+
+async def org_today(db: AsyncSession, ctx: TenantContext, *, now: datetime | None = None) -> date:
+    """Today's date in the organization's zone. Pass `now` (timezone-aware) in tests to cross
+    midnight deterministically; production callers leave it out."""
+    return local_date(now or datetime.now(UTC), await get_org_timezone(db, ctx))
+
+
+# --- Team directory (pickers) ----------------------------------------------------------------
+
+
+def _display_name(name: str | None) -> str:
+    return (name or "").strip() or UNNAMED_TEAMMATE
+
+
+async def list_team_members(db: AsyncSession, ctx: TenantContext) -> list[TeamMemberOut]:
+    """Every current builder-side member (Owner, Project Manager, Field, Office) of the caller's
+    organization: membership id, user id, name and role, sorted by name. Removed members have no
+    membership row, so they never appear. No email, ever. Not paginated (bounded by team size)."""
+    ctx.require(Perm.APP_ACCESS)
+    return await _team(db, ctx.organization_id)
+
+
+async def get_team_member(
+    db: AsyncSession, ctx: TenantContext, user_id: UUID
+) -> TeamMemberOut | None:
+    """The current teammate with this user id, or None (not a member, removed, a Client or Sub,
+    or in another organization). For validating a picked person (salesperson, assignee, team)."""
+    ctx.require(Perm.APP_ACCESS)
+    found = await _team(db, ctx.organization_id, user_id=user_id)
+    return found[0] if found else None
+
+
+async def _team(
+    db: AsyncSession, organization_id: UUID, *, user_id: UUID | None = None
+) -> list[TeamMemberOut]:
+    from app.modules.auth import service as auth  # lazy: auth.service imports this module
+
+    stmt = select(Membership.id, Membership.user_id, Membership.role).where(
+        Membership.organization_id == organization_id,
+        Membership.role.in_([role.value for role in TEAM_ROLES]),
     )
+    if user_id is not None:
+        stmt = stmt.where(Membership.user_id == user_id)
+    rows = (await db.execute(stmt)).all()
+    names = await auth.get_user_names(db, [row.user_id for row in rows])
+    members = [
+        TeamMemberOut(
+            id=row.id,
+            user_id=row.user_id,
+            name=_display_name(names.get(row.user_id)),
+            role=Role(row.role),
+        )
+        for row in rows
+    ]
+    members.sort(key=lambda m: (m.name.casefold(), str(m.id)))
+    return members
+
+
+async def get_display_names(
+    db: AsyncSession, ctx: TenantContext, user_ids: Collection[UUID]
+) -> dict[UUID, str]:
+    """Display names for user ids stored on this organization's rows (created_by, assignee,
+    salesperson), including former members, so history still shows a name.
+
+    Org-scoped: a name is returned only for a user tied to `ctx.organization_id`, that is a
+    current member (any role) or a user this organization's audit trail names (an actor, or a
+    removed member). Any other id, including one from another organization or one taken
+    straight from a request, is left out, as are unknown ids. Names only, never email. A picked
+    person (salesperson, assignee) is still validated with `get_team_member` first."""
+    ctx.require_any(Perm.APP_ACCESS, Perm.PORTAL_CLIENT, Perm.PORTAL_SUB)
+    from app.modules.auth import service as auth  # lazy: auth.service imports this module
+
+    wanted = set(user_ids)
+    if not wanted:
+        return {}
+    tied = set(
+        (
+            await db.execute(
+                select(Membership.user_id).where(
+                    Membership.organization_id == ctx.organization_id,
+                    Membership.user_id.in_(wanted),
+                )
+            )
+        ).scalars()
+    )
+    if wanted - tied:  # former members: only through this organization's audit trail
+        tied |= await audit.users_seen_in_organization(db, ctx.organization_id, wanted - tied)
+    names = await auth.get_user_names(db, tied)
+    return {user_id: _display_name(name) for user_id, name in names.items()}
 
 
 async def _lock_owners(db: AsyncSession, organization_id: UUID) -> list[UUID]:

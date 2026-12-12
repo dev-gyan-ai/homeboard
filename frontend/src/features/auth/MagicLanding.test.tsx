@@ -68,7 +68,7 @@ describe("MagicLinkLanding: opening the link (AC2)", () => {
     expect(screen.getByRole("button", { name: /Signing you in/ })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent("Signing you in…");
     release(jsonResponse({ me: testMe, redirect: "/" }));
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(stub.count(CONSUME)).toBe(1);
   });
 
@@ -81,7 +81,7 @@ describe("MagicLinkLanding: opening the link (AC2)", () => {
     const user = userEvent.setup();
     const { router } = renderRoute("/auth/magic", { me: null });
     await user.click(await screen.findByRole("button", { name: "Continue" }));
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
   });
 

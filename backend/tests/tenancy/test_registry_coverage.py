@@ -22,6 +22,8 @@ from tests.tenancy.harness import (
 from tests.tenancy.registry import (
     GLOBAL_ROUTES,
     GLOBAL_TABLES,
+    SCOPED_ROUTES,
+    SECTION_PROBLEMS,
     TENANT_DEPENDENCIES,
     TENANT_RESOURCES,
 )
@@ -61,7 +63,11 @@ def test_every_route_registered(apps_per_env: dict[str, FastAPI]) -> None:
     """The union of the routes served in every `APP_ENV`, so env-only routers (today the local
     dev smoke routes) are classified too. An entry is stale only if no env serves it."""
     problems = check_route_registry(
-        list(apps_per_env.values()), TENANT_RESOURCES, GLOBAL_ROUTES, TENANT_DEPENDENCIES
+        list(apps_per_env.values()),
+        TENANT_RESOURCES,
+        GLOBAL_ROUTES,
+        TENANT_DEPENDENCIES,
+        SCOPED_ROUTES,
     )
     assert problems == [], "\n".join(problems)
 
@@ -108,3 +114,9 @@ def test_builder_and_permission_dependencies_count_as_tenant_routes() -> None:
     assert route_uses_tenant_context(routes["GET /builder"], TENANT_DEPENDENCIES)
     assert route_uses_tenant_context(routes["GET /perm"], TENANT_DEPENDENCIES)
     assert not route_uses_tenant_context(routes["GET /principal"], TENANT_DEPENDENCIES)
+
+
+def test_sections_merge_without_duplicates() -> None:
+    """S1-001 AC5: every section exports the four names and no key is registered twice."""
+    assert SECTION_PROBLEMS == [], "\n".join(SECTION_PROBLEMS)
+    assert {r.name for r in TENANT_RESOURCES} >= {"organization", "membership"}

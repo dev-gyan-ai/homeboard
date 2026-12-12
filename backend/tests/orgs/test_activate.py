@@ -75,6 +75,7 @@ async def test_current_org_shape(
         "name": "Shape Co",
         "role": "field",
         "permissions": sorted(p.value for p in DEFAULT_ROLE_PERMISSIONS[Role.FIELD]),
+        "timezone": "America/New_York",  # S1-001 AC11: every member can read the zone
     }
 
 

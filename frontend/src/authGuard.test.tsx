@@ -26,7 +26,7 @@ describe("route guard (AC12)", () => {
     await user.type(screen.getByLabelText("Password"), "correct-horse-1");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
     expect(router.state.location.search).toEqual({ tab: 1 });
   });
@@ -43,7 +43,7 @@ describe("route guard (AC12)", () => {
     await user.type(await screen.findByLabelText("Email"), "ada@example.com");
     await user.type(screen.getByLabelText("Password"), "correct-horse-1");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
   });
 
@@ -53,7 +53,7 @@ describe("route guard (AC12)", () => {
         jsonResponse({ status: "ok", version: "1", commit: null, database: true }),
     });
     const { router } = renderRoute("/sign-in?redirect=%2F", { me: testMe });
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/");
   });
 

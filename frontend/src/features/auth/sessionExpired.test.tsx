@@ -25,7 +25,7 @@ describe("real session-expired handler (AC12)", () => {
     // The only builder route today is "/", so the "page" is /?tab=1 (path, search and all).
     const { router, queryClient } = renderRoute("/?tab=1");
     installSessionExpiredHandler(router, queryClient);
-    await screen.findByRole("heading", { name: "Home" });
+    await screen.findByRole("heading", { name: "Dashboard" });
 
     const result = await api.POST("/api/v1/auth/email/verify/resend");
     expect(result.response.status).toBe(401);
@@ -39,7 +39,7 @@ describe("real session-expired handler (AC12)", () => {
     await user.type(await screen.findByLabelText("Email"), "ada@example.com");
     await user.type(screen.getByLabelText("Password"), "correct-horse-1");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { name: "Home" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Dashboard" })).toBeInTheDocument();
     expect(router.state.location.search).toEqual({ tab: 1 });
   });
 
