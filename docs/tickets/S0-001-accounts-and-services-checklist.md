@@ -20,7 +20,7 @@ Roadmap Phase 0 "Accounts" row. Apple Developer enrollment can take days and is 
 ## Acceptance criteria
 Each item is ticked by the human, with the date, in this file.
 - [x] AC0: Choose and register the product domain. **Done 2026-12-11: `homeboard.live`.**
-- [ ] AC1: A domain is owned, and DNS is controllable. Subdomains `app.` (production) and `staging.` are chosen. *Chosen: `app.homeboard.live` (production), `staging.homeboard.live` (staging). Tick once DNS access at the registrar is confirmed.*
+- [x] AC1: A domain is owned, and DNS is controllable. Subdomains `app.` (production) and `staging.` are chosen. *Chosen: `app.homeboard.live` (production), `staging.homeboard.live` (staging). Confirmed by the human 2026-12-12: registered at GoDaddy, DNS managed there (ns31/ns32.domaincontrol.com). A GoDaddy-default `_dmarc` TXT record already exists; edit it rather than adding a second one.*
 - [ ] AC2: Vercel **Pro** team exists, and the GitHub repo can be connected to it.
 - [ ] AC3: Neon is connected through the Vercel Marketplace as three projects (production, staging, preview), and both pooled and direct connection strings are available for each.
 - [ ] AC4: Upstash (Redis and QStash) is connected through the Vercel Marketplace.

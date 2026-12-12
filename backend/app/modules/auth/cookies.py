@@ -3,7 +3,10 @@
 | cookie        | HttpOnly | SameSite | Path          | Max-Age         |
 | access_token  | yes      | Lax      | /api          | access TTL      |
 | refresh_token | yes      | Lax      | /api/v1/auth  | refresh TTL     |
-| csrf_token    | no (JS)  | Lax      | /             | refresh TTL     |
+| csrf cookie   | no (JS)  | Lax      | /             | refresh TTL     |
+
+The CSRF cookie is `__Host-csrf_token` when Secure, `csrf_token` in local and test (see
+`app.core.csrf`).
 
 `Secure` is set outside local and test; no `Domain` attribute (host-only cookies).
 """
@@ -15,7 +18,7 @@ from uuid import UUID
 from fastapi import Request, Response
 
 from app.core.config import Settings
-from app.core.csrf import CSRF_COOKIE
+from app.core.csrf import csrf_cookie_name
 from app.core.security import new_token
 
 ACCESS_COOKIE = "access_token"
@@ -60,7 +63,7 @@ def set_session_cookies(response: Response, issued: IssuedSession, settings: Set
 
 def _set_csrf(response: Response, value: str, settings: Settings) -> None:
     response.set_cookie(
-        CSRF_COOKIE,
+        csrf_cookie_name(settings),
         value,
         max_age=settings.refresh_token_ttl_days * 86400,
         path="/",
@@ -78,10 +81,12 @@ def clear_session_cookies(response: Response, settings: Settings) -> None:
     response.delete_cookie(
         REFRESH_COOKIE, path=REFRESH_PATH, httponly=True, secure=secure, samesite="lax"
     )
-    response.delete_cookie(CSRF_COOKIE, path="/", httponly=False, secure=secure, samesite="lax")
+    response.delete_cookie(
+        csrf_cookie_name(settings), path="/", httponly=False, secure=secure, samesite="lax"
+    )
 
 
 def ensure_csrf_cookie(request: Request, response: Response, settings: Settings) -> None:
     """Set a CSRF cookie if the browser has none."""
-    if not request.cookies.get(CSRF_COOKIE):
+    if not request.cookies.get(csrf_cookie_name(settings)):
         _set_csrf(response, new_token(), settings)

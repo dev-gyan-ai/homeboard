@@ -19,8 +19,70 @@ async def test_me_shape(app: FastAPI, db_session: AsyncSession, settings: Settin
             "name": "Ann",
             "email_verified": False,
             "has_password": True,
-        }
+        },
+        "memberships": [],
+        "default_organization_id": None,
     }
+
+
+async def test_me_lists_memberships_and_default(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    """AC5: memberships ordered by name; the default is the last-used one, else the only one,
+    else null."""
+    from sqlalchemy import update
+
+    from app.core.permissions import Role
+    from tests.factories import add_member, make_org
+
+    user = await make_user(db_session, settings)
+    other = await make_user(db_session, settings)
+
+    # Exactly one membership with no last_active_at: it's the default.
+    org_z = await make_org(db_session, other, name="Zulu Homes")
+    await add_member(db_session, org_z.id, user, Role.PROJECT_MANAGER)
+    async with await signed_in_client(app, db_session, user.id) as client:
+        me = (await client.get("/api/v1/auth/me")).json()
+    assert me["default_organization_id"] == str(org_z.id)
+
+    # Two memberships, neither used yet: no default, so the app asks.
+    org_b = await make_org(db_session, other, name="Bravo Builders")
+    await add_member(db_session, org_b.id, user, Role.FIELD)
+    async with await signed_in_client(app, db_session, user.id) as client:
+        me = (await client.get("/api/v1/auth/me")).json()
+    assert me["memberships"] == [
+        {"organization_id": str(org_b.id), "organization_name": "Bravo Builders", "role": "field"},
+        {
+            "organization_id": str(org_z.id),
+            "organization_name": "Zulu Homes",
+            "role": "project_manager",
+        },
+    ]
+    assert me["default_organization_id"] is None
+
+    # Creating an organization makes it the most recently used one.
+    async with await signed_in_client(app, db_session, user.id) as client:
+        created = (await client.post("/api/v1/organizations", json={"name": "Alpha"})).json()
+        me = (await client.get("/api/v1/auth/me")).json()
+    assert [m["organization_name"] for m in me["memberships"]] == [
+        "Alpha",
+        "Bravo Builders",
+        "Zulu Homes",
+    ]
+    assert me["default_organization_id"] == created["id"]
+
+    # A soft-deleted organization disappears from the list.
+    from app.modules.orgs.models import Organization
+
+    await db_session.execute(
+        update(Organization)
+        .where(Organization.id == org_b.id)
+        .values(deleted_at=Organization.created_at)
+    )
+    await db_session.commit()
+    async with await signed_in_client(app, db_session, user.id) as client:
+        me = (await client.get("/api/v1/auth/me")).json()
+    assert str(org_b.id) not in {m["organization_id"] for m in me["memberships"]}
 
 
 async def test_me_for_user_without_password(

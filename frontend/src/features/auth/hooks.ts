@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { unwrap, unwrapJson } from "@/api/errors";
+import { setActiveOrgId } from "@/features/orgs/activeOrg";
 import { meQuery } from "./meQuery";
 
 export function useSignIn() {
@@ -35,6 +36,8 @@ export function useSignOut() {
       unwrap(await api.POST("/api/v1/auth/sign-out"));
     },
     onSettled: () => {
+      // The next person on this device must not inherit this user's company selection.
+      setActiveOrgId(null);
       queryClient.clear();
       queryClient.setQueryData(meQuery.queryKey, null);
     },

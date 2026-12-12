@@ -39,13 +39,13 @@
 | Frontend skeleton | Vite + React + TypeScript, TanStack Router (builder, client portal and sub portal route trees), TanStack Query, Tailwind + shadcn/ui, generated API client |
 | Auth core | Email/password sign-up, **Google** sign-in (mock provider locally; Apple deferred to a later phase), sessions with refresh tokens, magic-link plumbing, the `DEV_LOGIN` shortcut |
 | Tenancy | Organizations, memberships, roles and permission map; tenant-isolation test harness |
-| CI/CD | GitHub Actions running compose-based checks; Vercel project linked with preview deployments and a Neon branch per preview; staging domain set up |
+| CI/CD | GitHub Actions running compose-based checks; Vercel project linked with preview deployments and a Neon branch per preview; staging domain set up (the Vercel part, S0-011, is deferred to after Sprint 1 by the human 2026-12-12) |
 | Accounts | Vercel Pro, Neon, Upstash, Cloudflare R2, Resend, Stripe (test mode), Google OAuth client |
 
 **Exit criteria**
 - [ ] A new developer is running the app locally within 30 minutes, with only Docker installed.
-- [ ] A merged pull request deploys to production automatically; preview URLs work.
-- [ ] Sign-up works with Google and email on staging; a user can create an organization. *(Apple deferred 2026-12-11.)*
+- [ ] A merged pull request deploys to production automatically; preview URLs work. *(Deferred with S0-011 to after Sprint 1, by the human 2026-12-12.)*
+- [ ] Sign-up works with Google and email on staging; a user can create an organization. *(Apple deferred 2026-12-11. The staging part is deferred with S0-011 to after Sprint 1, by the human 2026-12-12; locally it is checked against the mock Google provider.)*
 - [ ] A tenant-isolation test fails the build if one organization can read another's data.
 
 ---

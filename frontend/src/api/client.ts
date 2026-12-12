@@ -33,10 +33,38 @@ export function readCookie(name: string): string | undefined {
   return undefined;
 }
 
+/**
+ * Secure deployments use `__Host-csrf_token`; local and test (plain http) use `csrf_token`.
+ * The server checks only its own environment's name, so whichever is present is echoed.
+ */
+const CSRF_COOKIES = ["__Host-csrf_token", "csrf_token"] as const;
+
+export function readCsrfToken(): string | undefined {
+  for (const name of CSRF_COOKIES) {
+    const value = readCookie(name);
+    if (value) return value;
+  }
+  return undefined;
+}
+
+export const ORG_HEADER = "X-Organization-Id";
+
+let requestOrganizationId: string | null = null;
+
+/**
+ * The organization this tab works in, sent as `X-Organization-Id` on every request that does
+ * not set the header itself. It is only a selector: the server checks the membership.
+ * Kept in memory per tab (see features/orgs/activeOrg.ts), so another tab's switch can never
+ * redirect this tab's writes.
+ */
+export function setRequestOrganization(id: string | null): void {
+  requestOrganizationId = id;
+}
+
 let csrfInflight: Promise<void> | null = null;
 
 async function ensureCsrfCookie(): Promise<void> {
-  if (readCookie("csrf_token")) return;
+  if (readCsrfToken()) return;
   csrfInflight ??= api
     .GET("/api/v1/auth/csrf")
     .then(() => undefined)
@@ -118,7 +146,7 @@ function shouldRefresh(pathname: string): boolean {
 }
 
 function applyCsrf(request: Request): void {
-  const token = readCookie("csrf_token");
+  const token = readCsrfToken();
   if (token) request.headers.set("X-CSRF-Token", token);
 }
 
@@ -146,6 +174,10 @@ async function retryAfterCsrfFailure(request: Request, response: Response): Prom
 
 export const authMiddleware: Middleware = {
   async onRequest({ request }) {
+    // An explicit header (a query bound to one organization) wins over the tab's default.
+    if (requestOrganizationId && !request.headers.has(ORG_HEADER)) {
+      request.headers.set(ORG_HEADER, requestOrganizationId);
+    }
     if (UNSAFE_METHODS.has(request.method)) {
       await ensureCsrfCookie();
       applyCsrf(request);
