@@ -1,5 +1,5 @@
 # Multi-stage backend image. Build context: ./backend
-FROM python:3.12-slim-bookworm AS base
+FROM public.ecr.aws/docker/library/python:3.12-slim-bookworm AS base
 COPY --from=ghcr.io/astral-sh/uv:0.13.14 /uv /uvx /bin/
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \

@@ -1,9 +1,9 @@
 # Hook runner image: pre-commit + uv + Node + gitleaks. Developer tooling only.
 FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
-FROM zricethezav/gitleaks:v8.30.1 AS gitleaks
-FROM node:22.24.0-bookworm-slim AS node
+FROM ghcr.io/gitleaks/gitleaks:v8.30.1 AS gitleaks
+FROM public.ecr.aws/docker/library/node:22.24.0-bookworm-slim AS node
 
-FROM python:3.12-slim-bookworm
+FROM public.ecr.aws/docker/library/python:3.12-slim-bookworm
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
