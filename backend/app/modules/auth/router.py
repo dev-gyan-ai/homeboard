@@ -220,20 +220,24 @@ async def request_magic_link(
     return AcceptedResponse()
 
 
-@router.post("/magic-link/consume", responses=_TOKEN_ERRORS)
+@router.post("/magic-link/consume", responses={**_TOKEN_ERRORS, **_RATE_LIMITED})
 async def consume_magic_link(
     body: MagicLinkConsumeRequest,
     request: Request,
     response: Response,
     db: DbSession,
+    rl: RateLimiterDep,
     settings: SettingsDep,
 ) -> MagicLinkSignInResponse:
-    """Spend a sign-in link (only when the user presses Continue) and sign in."""
+    """Spend a sign-in link (only when the user presses Continue) and sign in. More than 30
+    attempts per IP in 15 minutes give 429."""
+    address = client_ip(request, settings)
+    await service.limit_sign_in_link_consume(rl, ip=address)
     issued, redirect = await service.sign_in_with_link(
         db,
         settings,
         token=body.token,
-        ip=client_ip(request, settings),
+        ip=address,
         user_agent=_user_agent(request),
     )
     set_session_cookies(response, issued, settings)

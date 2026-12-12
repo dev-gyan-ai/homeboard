@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, vi } from "vitest";
+import { setSignedInUserId } from "@/features/auth/signedInUser";
 import { setActiveOrgId } from "@/features/orgs/activeOrg";
 import { consoleIssues } from "./console";
 
@@ -18,6 +19,7 @@ afterEach(() => {
   document.cookie = "csrf_token=; max-age=0; path=/";
   document.cookie = "__Host-csrf_token=; max-age=0; path=/; secure";
   setActiveOrgId(null);
+  setSignedInUserId(null);
   globalThis.localStorage.clear();
   globalThis.history.replaceState(null, "", "/");
   vi.restoreAllMocks();

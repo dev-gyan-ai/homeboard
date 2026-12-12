@@ -5,6 +5,7 @@ import type { components } from "@/api/schema";
 import { setActiveOrgId } from "@/features/orgs/activeOrg";
 import { meQuery, type Me } from "./meQuery";
 import { safeRedirect } from "./redirect";
+import { getStoredUserId, setSignedInUserId } from "./signedInUser";
 
 export type DevLoginUser = components["schemas"]["DevLoginUser"];
 
@@ -14,11 +15,13 @@ export type DevLoginUser = components["schemas"]["DevLoginUser"];
  * data, the picked company) may survive.
  */
 export function adoptSession(queryClient: QueryClient, me: Me): void {
-  const previous = queryClient.getQueryData(meQuery.queryKey);
-  if (previous && previous.user.id !== me.user.id) {
+  // `me` is often not loaded on the magic-link page, so the device's stored user is the main check.
+  const knownIds = [queryClient.getQueryData(meQuery.queryKey)?.user.id, getStoredUserId()];
+  if (knownIds.some((id) => id && id !== me.user.id)) {
     setActiveOrgId(null);
     queryClient.removeQueries();
   }
+  setSignedInUserId(me.user.id);
   queryClient.setQueryData(meQuery.queryKey, me);
 }
 

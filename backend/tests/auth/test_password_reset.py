@@ -7,7 +7,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.modules.auth import service
-from app.modules.auth.models import AuthSession, PasswordCredential, RevokedReason, TokenPurpose
+from app.modules.auth.models import (
+    AuthSession,
+    AuthToken,
+    PasswordCredential,
+    RevokedReason,
+    TokenPurpose,
+)
 from tests.auth.helpers import token_from
 from tests.factories import DEFAULT_PASSWORD, make_user
 from tests.helpers.auth import signed_in_client
@@ -207,3 +213,59 @@ async def test_per_ip_limit_is_twenty(client: ApiClient) -> None:
 async def test_reset_rejects_malformed_token_field(client: ApiClient, token: str) -> None:
     response = await client.post(RESET, json={"token": token, "new_password": NEW_PASSWORD})
     assert response.status_code == 422
+
+
+async def test_limited_ip_does_not_charge_email_quota(
+    client: ApiClient, db_session: AsyncSession, settings: Settings, outbox: MemoryEmailSender
+) -> None:
+    """Review S0-009 A1: an IP over its limit cannot burn another account's per-email quota."""
+    victim = await make_user(db_session, settings)
+    for n in range(20):
+        await _request_reset(client, f"filler{n}@example.com", address="10.0.5.5")
+    for _ in range(10):
+        blocked = await client.post(FORGOT, json={"email": victim.email}, headers=ip("10.0.5.5"))
+        assert blocked.status_code == 429
+    assert outbox.outbox == []
+    for n in range(5):  # the victim still has the full per-email quota from elsewhere
+        await _request_reset(client, victim.email, address=f"10.0.6.{n}")
+    assert len(outbox.outbox) == 5
+
+
+async def test_reset_voids_outstanding_sign_in_links(
+    client: ApiClient, db_session: AsyncSession, settings: Settings, outbox: MemoryEmailSender
+) -> None:
+    """Review S0-009 A2: a sign-in link harvested before a password reset no longer works."""
+    user = await make_user(db_session, settings)
+    other = await make_user(db_session, settings)
+    links = []
+    for who in (user, user, other):
+        response = await client.post(
+            "/api/v1/auth/magic-link", json={"email": who.email}, headers=ip("10.0.7.1")
+        )
+        assert response.status_code == 202
+        links.append(token_from(outbox.outbox[-1]))
+
+    await _request_reset(client, user.email)
+    reset = await client.post(
+        RESET, json={"token": token_from(outbox.outbox[-1]), "new_password": NEW_PASSWORD}
+    )
+    assert reset.status_code == 204
+
+    rows = (
+        (
+            await db_session.execute(
+                select(AuthToken).where(AuthToken.purpose == TokenPurpose.SIGN_IN.value)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert all(r.consumed_at is not None for r in rows if r.user_id == user.id)
+    for token in links[:2]:
+        used = await client.post("/api/v1/auth/magic-link/consume", json={"token": token})
+        assert used.status_code == 400
+        assert used.json()["error"]["code"] == "token_used"
+    # another user's links are untouched
+    assert (
+        await client.post("/api/v1/auth/magic-link/consume", json={"token": links[2]})
+    ).status_code == 200

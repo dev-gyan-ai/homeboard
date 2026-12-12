@@ -79,6 +79,8 @@ RESEND_MAX_PER_USER = 3
 MAGIC_WINDOW_S = 900
 MAGIC_MAX_PER_EMAIL = 5
 MAGIC_MAX_PER_IP = 20
+MAGIC_CONSUME_WINDOW_S = 900
+MAGIC_CONSUME_MAX_PER_IP = 30
 DEV_LOGIN_LIST_LIMIT = 50
 RESET_TOKEN_TTL = timedelta(minutes=30)
 VERIFY_TOKEN_TTL = timedelta(hours=24)
@@ -643,13 +645,27 @@ async def request_password_reset(
 
     email = normalize_email(email)
     ip_key = ip or "unknown"
-    per_email = await rl.hit("reset_email", email, RESET_WINDOW_S)
-    per_ip = await rl.hit("reset_ip", ip_key, RESET_WINDOW_S)
-    if per_email > RESET_MAX_PER_EMAIL:
-        raise RateLimitedError(retry_after=await rl.ttl("reset_email", email, RESET_WINDOW_S))
-    if per_ip > RESET_MAX_PER_IP:
+    # The IP is checked first, so an IP over its limit cannot keep charging (and locking out)
+    # other people's per-email quota.
+    if await rl.hit("reset_ip", ip_key, RESET_WINDOW_S) > RESET_MAX_PER_IP:
         raise RateLimitedError(retry_after=await rl.ttl("reset_ip", ip_key, RESET_WINDOW_S))
+    if await rl.hit("reset_email", email, RESET_WINDOW_S) > RESET_MAX_PER_EMAIL:
+        raise RateLimitedError(retry_after=await rl.ttl("reset_email", email, RESET_WINDOW_S))
     await jobs.enqueue("auth.send_password_reset_email", EmailPayload(email=email))
+
+
+async def _void_sign_in_links(db: AsyncSession, *, user_id: UUID) -> None:
+    """Mark every outstanding sign-in link of the user as consumed, so a link harvested before
+    a password reset can no longer open a session."""
+    await db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.user_id == user_id,
+            AuthToken.purpose == TokenPurpose.SIGN_IN.value,
+            AuthToken.consumed_at.is_(None),
+        )
+        .values(consumed_at=func.now())
+    )
 
 
 async def reset_password(
@@ -676,6 +692,7 @@ async def reset_password(
     if user.email_verified_at is None and user.email == record.email:
         user.email_verified_at = datetime.now(UTC)  # they proved control of the inbox
     await revoke_all_sessions(db, user_id=user.id, reason=RevokedReason.PASSWORD_RESET)
+    await _void_sign_in_links(db, user_id=user.id)
     await audit.record(
         db,
         action="auth.password_reset",
@@ -747,10 +764,12 @@ async def request_sign_in_link(
 
     email = normalize_email(email)
     ip_key = ip or "unknown"
-    if await rl.hit("magic_email", email, MAGIC_WINDOW_S) > MAGIC_MAX_PER_EMAIL:
-        raise RateLimitedError(retry_after=await rl.ttl("magic_email", email, MAGIC_WINDOW_S))
+    # The IP is checked first, so an IP over its limit cannot keep charging (and locking out)
+    # other people's per-email quota.
     if await rl.hit("magic_ip", ip_key, MAGIC_WINDOW_S) > MAGIC_MAX_PER_IP:
         raise RateLimitedError(retry_after=await rl.ttl("magic_ip", ip_key, MAGIC_WINDOW_S))
+    if await rl.hit("magic_email", email, MAGIC_WINDOW_S) > MAGIC_MAX_PER_EMAIL:
+        raise RateLimitedError(retry_after=await rl.ttl("magic_email", email, MAGIC_WINDOW_S))
     await jobs.enqueue(
         "auth.send_sign_in_link",
         SignInLinkPayload(email=email, redirect=safe_redirect(redirect)),
@@ -784,6 +803,16 @@ async def send_sign_in_link(
         link=link,
         ttl_minutes=settings.magic_link_ttl_minutes,
     )
+
+
+async def limit_sign_in_link_consume(rl: RateLimiter, *, ip: str | None) -> None:
+    """Per-IP limit on spending sign-in links (load protection; the 256-bit token itself is
+    not guessable). Checked before the token is touched, so a limited request spends nothing."""
+    ip_key = ip or "unknown"
+    if await rl.hit("magic_consume_ip", ip_key, MAGIC_CONSUME_WINDOW_S) > MAGIC_CONSUME_MAX_PER_IP:
+        raise RateLimitedError(
+            retry_after=await rl.ttl("magic_consume_ip", ip_key, MAGIC_CONSUME_WINDOW_S)
+        )
 
 
 async def sign_in_with_link(

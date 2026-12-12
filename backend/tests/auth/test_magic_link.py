@@ -501,3 +501,46 @@ async def test_auth_config_reports_dev_login_off_in_test(client: ApiClient) -> N
     response = await client.get("/api/v1/auth/config")
     assert response.status_code == 200
     assert response.json() == {"providers": [], "dev_login": False}
+
+
+async def test_limited_ip_does_not_charge_email_quota(
+    client: ApiClient, db_session: AsyncSession, settings: Settings, outbox: MemoryEmailSender
+) -> None:
+    """Review S0-009 A1: an IP over its limit cannot burn another account's per-email quota."""
+    victim = await make_user(db_session, settings)
+    for n in range(20):
+        await _request_link(client, f"filler{n}@example.com", address="10.9.4.4")
+    for _ in range(10):
+        blocked = await client.post(REQUEST, json={"email": victim.email}, headers=ip("10.9.4.4"))
+        assert blocked.status_code == 429
+    assert outbox.outbox == []
+    for n in range(5):  # the victim still has the full per-email quota from elsewhere
+        await _request_link(client, victim.email, address=f"10.9.5.{n}")
+    assert len(outbox.outbox) == 5
+
+
+# --- Review S0-009 A6: consume rate limit ------------------------------------------------
+
+
+async def test_consume_per_ip_limit_is_429_and_spends_nothing(
+    client: ApiClient, db_session: AsyncSession, settings: Settings, outbox: MemoryEmailSender
+) -> None:
+    user = await make_user(db_session, settings)
+    await _request_link(client, user.email)
+    token = token_from(outbox.outbox[0])
+    for n in range(30):
+        bad = await client.post(CONSUME, json={"token": f"bogus-{n}"}, headers=ip("10.9.6.6"))
+        assert bad.status_code == 400
+    limited = await client.post(CONSUME, json={"token": token}, headers=ip("10.9.6.6"))
+    assert limited.status_code == 429
+    body = limited.json()
+    assert body["error"]["code"] == "rate_limited"
+    assert "request_id" in body["error"]
+    assert int(limited.headers["retry-after"]) > 0
+    assert limited.headers.get_list("set-cookie") == []
+    [row] = await _sign_in_token_rows(db_session, user.id)
+    assert row.consumed_at is None  # the limited request did not spend the link
+    assert await _session_count(db_session, user.id) == 0
+
+    other = await client.post(CONSUME, json={"token": token}, headers=ip("10.9.6.7"))
+    assert other.status_code == 200, other.text

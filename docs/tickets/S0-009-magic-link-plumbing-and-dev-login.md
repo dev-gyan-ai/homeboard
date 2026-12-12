@@ -238,6 +238,8 @@ All four are email-verified. Two organizations give S0-010 and manual testing a 
 
 **Merge notes for S0-008** (parallel): S0-008 will also read `GET /auth/config` for `providers`; reuse `authConfigQuery` from `features/auth/authConfig.ts` (or keep one of the two if S0-008 adds its own with the same key). `schema.d.ts` must be regenerated after both merge, never hand-merged. `client.ts` no-refresh list and `_auth/sign-in.tsx` are the likely textual conflicts; both are additive.
 
+**Review 1 advisories (backend, 2026-12-12):** A1: magic-link and password-reset requests now check the per-IP limit before charging the per-email counter (`service.py`). A2: `reset_password` marks the user's unconsumed `sign_in` tokens consumed (`_void_sign_in_links`). A6: `POST /auth/magic-link/consume` has a per-IP limit of 30 per 15 min (`limit_sign_in_link_consume`, checked before the token is touched; 429 in the standard envelope with `Retry-After`; 429 added to the OpenAPI responses). Tests: `test_magic_link.py::test_limited_ip_does_not_charge_email_quota`, `::test_consume_per_ip_limit_is_429_and_spends_nothing`, `test_password_reset.py::test_limited_ip_does_not_charge_email_quota`, `::test_reset_voids_outstanding_sign_in_links`. Docker: ruff check and format --check clean, mypy clean (46 files), pytest 431 passed.
+
 ## Test evidence
 *(backend-dev)*
 
@@ -279,3 +281,43 @@ Commands, all run in Docker from the worktree (`COMPOSE_PROJECT_NAME=hb-s0009`):
 | AC6 | `SignInLinkPage.test.tsx`: loading (`shows the loading state while the request is pending`), success, 429, validation, friendly 422, empty-body 5xx is an error, `is linked from the sign-in page with the redirect passed along`, prefilled email; `MagicLanding.test.tsx`: ready, pending (in `(c)`), `token_expired`/`token_used`/`token_invalid` (Continue hidden, new-link shown), `missing token …`, `a server error keeps Continue …`, `an empty 200 body is an error, not a sign-in`, `uses a full-width 44px Continue button (375px layout)` |
 | AC7 | `DevLoginPanel.test.tsx`: `lists the seeded users when enabled, labelled local-only, with 44px buttons`, `signs in with one click and lands on the redirect`, `shows the loading, empty and error states of the user list`, `shows an error with a retry when the list fails`, `shows plain wording when the login is refused (404) and stays signed out` |
 | AC8 (UI) | `DevLoginPanel.test.tsx`: `is hidden and never lists users when dev_login is false`, `is hidden when the config request fails, and sign-in still works` |
+
+- Flaky run (A3 fix): load-sensitive under parallel stacks (1 failure in 4 local runs); to be judged on CI. The first full `npm test` run had 9 failed tests across 9 files (171 passed of 180); the later 3 runs were all green (180 of 180). The exact names (file > test) were NOT recovered: only the tail of that output was captured. Known: `src/features/orgs/builderGuard.test.tsx` (`findByRole("heading", { name: "Create your company" })`, empty body rendered). The other 8 are unknown.
+
+*(frontend-dev, load-flake fix)*
+
+- **Failures seen:** in one of three full `npx vitest run` passes, 13 tests failed with an empty `<body><div /></body>` or a `findBy` timeout:
+  1. `src/authGuard.test.tsx > route guard (AC12) > redirects an anonymous visit to /sign-in with the original URL, then returns after sign-in`
+  2. `src/routes.test.tsx > route trees (AC2) > renders the builder shell at /`
+  3. `src/features/orgs/CreateCompanyForm.test.tsx > asks for the company name only: no trade, logo, markup or tax fields`
+  4. `src/features/orgs/OrgSwitcher.test.tsx > switching calls activate, clears ['org'] queries, stores the ID and shows the new company`
+  5. `src/features/orgs/builderGuard.test.tsx > sends a signed-in user with no memberships to Create your company`
+  6. `src/features/auth/DevLoginPanel.test.tsx > is hidden and never lists users when dev_login is false`
+  7. `src/features/auth/EmailVerificationBanner.test.tsx > is hidden for a verified user`
+  8. `src/features/auth/MagicLanding.test.tsx > (a) makes no API request on load, strips the token and shows Continue`
+  9. `src/features/auth/SignInLinkPage.test.tsx > sends the email and the redirect, then shows the neutral confirmation`
+  10. `src/features/auth/forms.test.tsx > SignInForm (AC12) > shows client validation errors linked with aria-describedby`
+  11. and 12. `src/features/auth/sessionExpired.test.tsx`: both real session-expired handler tests
+  13. `src/components/layout/BuilderShell.test.tsx > opens the nav sheet from an accessibly named menu button`
+- **Reproduced:** 3 concurrent full runs on the old config gave 20, 23 and 23 failures out of 180. Each was the first test (or first few tests) of a file that renders a route, with an empty body.
+- **Cause:** `tanstackRouter({ autoCodeSplitting: true })` turns every route component into a lazy `?tsr-split=component` import. Vitest isolates each test file, so the first render in every file waited for Vite to transform and evaluate the route chunk and its dependency tree (forms, Radix, zod) *inside* the test, within testing-library's 1 s `findBy` budget. With no load, these first tests already took 0.9 to 1.8 s while later tests took about 0.3 s. Under CPU load they passed the 1 s budget. Later tests in the same file then failed too, because the chunk was still loading.
+- **Fix:**
+  - `frontend/vite.config.ts`: `autoCodeSplitting: mode !== "test"`. Route components are imported eagerly under Vitest, so they load while the file is collected, before any test timer starts. Dev and production builds still code-split.
+  - `testTimeout: 15_000` (Vitest's per-test limit, previously 5 s). Under load, multi-step user-event tests reached 4.8 s. testing-library's `asyncUtilTimeout` stays at the default 1 s.
+  - `SystemStatusCard.test.tsx`: removed the earlier `{ timeout: 5000 }` workaround. The test now waits for the "System status" heading (the route has rendered) before waiting for "Connected" (the data has loaded). Every other "is hidden" or absence assertion in the suite already waits for a positive render signal first. No retries were added and no assertions were changed.
+- **Evidence:** 5 rounds, each with 3 full `docker compose run --rm web npx vitest run` running at once (other worktrees' stacks were also running): **15 of 15 runs passed 180 of 180** (21 to 29 s per run; slowest single test 4.8 s). `npm run lint` and `npm run typecheck` are clean, and prettier passes on the changed files.
+- **API client:** after backend-dev's change to `POST /auth/magic-link/consume`, `npm run gen:api` (with the local `api` running) updated `src/api/schema.d.ts`. The only change is the operation description ("More than 30 attempts per IP in 15 minutes give 429"); the 429 response was already in the generated responses. `npm run check:api`: "API client is up to date".
+
+## Review
+*(code-reviewer)*
+
+**Round 1 (full review), 2026-12-12: APPROVE.** 0 blocking, 6 advisory. Full report: [`docs/reviews/S0-009-review-1.md`](../reviews/S0-009-review-1.md).
+- Checked myself: backend pytest 427 passed, ruff and mypy clean; frontend 175 tests passed, lint and typecheck clean; live local probes of `/auth/config`, the dev-login 404 and CSRF 403s.
+- Verified: atomic single-use consume under races, no enumeration on the request path, rate limits applied before enqueue, tokens kept out of payloads, logs and Sentry, the three DEV_LOGIN guards, the server-stored redirect re-checked by `safe_redirect` on both ends, CSRF on all new unsafe endpoints, and the seed's refusal outside local.
+- Advisories worth tracking:
+  - A1: check the IP limit before charging the per-email counter, which matters once portals rely on magic links.
+  - A2: void outstanding `sign_in` links on password reset.
+  - A3: tell other open tabs when the signed-in account changes.
+  - A4: do the manual 375 px check before merge or in S0-010.
+
+- Review advisory A3 (frontend): `bm.userId` in localStorage (features/auth/signedInUser.ts) is set on sign-in, magic-link, dev login and /me, cleared on sign-out and session expiry; `adoptSession` compares it as well as the cache and clears the active org and all queries on a different user; a `storage` listener reloads other tabs when it changes.

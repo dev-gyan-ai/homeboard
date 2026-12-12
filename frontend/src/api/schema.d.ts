@@ -230,7 +230,8 @@ export interface paths {
         put?: never;
         /**
          * Consume Magic Link
-         * @description Spend a sign-in link (only when the user presses Continue) and sign in.
+         * @description Spend a sign-in link (only when the user presses Continue) and sign in. More than 30
+         *     attempts per IP in 15 minutes give 429.
          */
         post: operations["auth_consume_magic_link"];
         delete?: never;

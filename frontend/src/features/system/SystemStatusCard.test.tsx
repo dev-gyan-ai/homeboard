@@ -10,9 +10,9 @@ describe("SystemStatusCard (AC5)", () => {
   it("shows Connected and the API version on 200", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(ok)));
     renderRoute("/");
-    // First render in this file loads the lazy route chunk; under full-suite load that can
-    // exceed findBy's default 1 s, so allow longer. The assertion itself is unchanged.
-    expect(await screen.findByText("Connected", {}, { timeout: 5000 })).toBeInTheDocument();
+    // The router loads the route asynchronously: wait for the card itself, then for the data.
+    await screen.findByRole("heading", { name: "System status" });
+    expect(await screen.findByText("Connected")).toBeInTheDocument();
     expect(screen.getByText("API v1.2.3")).toBeInTheDocument();
     expect(screen.getByRole("status")).toBeInTheDocument();
   });
