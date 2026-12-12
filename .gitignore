@@ -42,3 +42,6 @@ Thumbs.db
 # Packaging
 *.egg-info/
 backend/.venv/
+
+# TanStack Router plugin temp folder
+frontend/.tanstack/
