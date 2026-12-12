@@ -1,22 +1,16 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { vi } from "vitest";
+import { errorResponse, stubApi } from "@/test/api";
 import { signedInAs } from "@/test/orgs";
+import { makeProject, projectId, withoutMoney } from "@/test/projects";
 import { jsonResponse, renderRoute } from "@/test/render";
 import { PROJECT_TABS } from "./projectTabs";
 
-const projectId = "0198f0a0-0000-7000-8000-00000000f001";
+const GET = `GET /api/v1/projects/${projectId}`;
 
-beforeEach(() => {
-  vi.stubGlobal(
-    "fetch",
-    vi
-      .fn()
-      .mockResolvedValue(
-        jsonResponse({ status: "ok", version: "1", commit: null, database: true }),
-      ),
-  );
-});
+function stubProject(project = makeProject()) {
+  return stubApi({ [GET]: () => jsonResponse(project) });
+}
 
 function tabs() {
   const nav = screen.getByRole("navigation", { name: "Project sections" });
@@ -29,8 +23,11 @@ function tabs() {
 
 describe("project-detail frame (S1-001 AC3)", () => {
   it("/projects/<id> shows the Overview and Files tabs with Overview active", async () => {
+    stubProject();
     renderRoute(`/projects/${projectId}`, signedInAs("owner"));
-    expect(await screen.findByRole("heading", { level: 1, name: "Project" })).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Oak Street kitchen" }),
+    ).toBeInTheDocument();
     const { nav, overview, files } = tabs();
     expect(
       within(nav)
@@ -41,11 +38,11 @@ describe("project-detail frame (S1-001 AC3)", () => {
     expect(overview).toHaveAttribute("href", `/projects/${projectId}`);
     expect(files).not.toHaveAttribute("aria-current");
     expect(files).toHaveAttribute("href", `/projects/${projectId}/files`);
-    expect(screen.getByRole("heading", { level: 2, name: "Overview" })).toBeInTheDocument();
-    expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 2, name: "Overview" })).toBeInTheDocument();
   });
 
   it("/projects/<id>/files shows the Files placeholder with Files active", async () => {
+    stubProject(withoutMoney(makeProject()));
     renderRoute(`/projects/${projectId}/files`, signedInAs("field"));
     expect(await screen.findByRole("heading", { level: 2, name: "Files" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 2, name: "Overview" })).not.toBeInTheDocument();
@@ -55,18 +52,22 @@ describe("project-detail frame (S1-001 AC3)", () => {
   });
 
   it("switches tabs inside the frame", async () => {
+    stubProject();
     const user = userEvent.setup();
     const { router } = renderRoute(`/projects/${projectId}`, signedInAs("owner"));
     await screen.findByRole("heading", { level: 2, name: "Overview" });
     await user.click(tabs().files);
     expect(await screen.findByRole("heading", { level: 2, name: "Files" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(`/projects/${projectId}/files`);
-    expect(screen.getByRole("heading", { level: 1, name: "Project" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Oak Street kitchen" }),
+    ).toBeInTheDocument();
   });
 
   it("tab links are 44 px tall and only the tab row scrolls sideways (AC8)", async () => {
+    stubProject();
     renderRoute(`/projects/${projectId}`, signedInAs("owner"));
-    await screen.findByRole("heading", { level: 1, name: "Project" });
+    await screen.findByRole("heading", { level: 1, name: "Oak Street kitchen" });
     const { nav, overview, files } = tabs();
     expect(overview).toHaveClass("min-h-11");
     expect(files).toHaveClass("min-h-11");
@@ -78,5 +79,45 @@ describe("project-detail frame (S1-001 AC3)", () => {
       { label: "Overview", to: "/projects/$projectId", exact: true },
       { label: "Files", to: "/projects/$projectId/files" },
     ]);
+  });
+});
+
+describe("project header (S1-008)", () => {
+  it("shows the name, number and status", async () => {
+    stubProject(makeProject({ status: "warranty" }));
+    renderRoute(`/projects/${projectId}`, signedInAs("owner"));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Oak Street kitchen" });
+    const header = heading.parentElement;
+    if (!header) throw new Error("no header");
+    expect(within(header).getByText("P-0001")).toBeInTheDocument();
+    expect(within(header).getByText("Warranty")).toBeInTheDocument();
+  });
+
+  it("a project the user can't see (404) says Project not found with a way back (AC8)", async () => {
+    stubApi({ [GET]: () => errorResponse(404, "not_found", "Not found") });
+    renderRoute(`/projects/${projectId}`, signedInAs("field"));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Project not found" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Back to projects" })).toHaveAttribute(
+      "href",
+      "/projects",
+    );
+    expect(screen.queryByRole("heading", { level: 2, name: "Overview" })).not.toBeInTheDocument();
+  });
+
+  it("other errors (an empty-body 502) offer Try again", async () => {
+    const user = userEvent.setup();
+    let fail = true;
+    stubApi({
+      [GET]: () => (fail ? new Response(null, { status: 502 }) : jsonResponse(makeProject())),
+    });
+    renderRoute(`/projects/${projectId}`, signedInAs("owner"));
+    expect(await screen.findByText("We couldn't load this project.")).toBeInTheDocument();
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByRole("heading", { level: 1, name: "Oak Street kitchen" }),
+    ).toBeInTheDocument();
   });
 });
