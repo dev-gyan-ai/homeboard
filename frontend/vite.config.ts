@@ -13,6 +13,7 @@ export default defineConfig({
     host: true,
     port: 5173,
     strictPort: true,
+    allowedHosts: ["localhost", "web", "web-e2e"],
     proxy: {
       "/api": {
         target: process.env.VITE_API_PROXY_TARGET ?? "http://api:8000",

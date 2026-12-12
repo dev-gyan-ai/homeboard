@@ -325,6 +325,8 @@ e2e/
 - Write reports to `playwright-report/` and `test-results/` inside `e2e/`: CI uploads those two paths on failure.
 - Vite needs `server.allowedHosts: ["localhost", "web"]`.
 
+**backend-dev, step 5 docs part (2026-12-12).** Wrote `.github/CONTRIBUTING.md` (local checks, registry rule, endpoint rules, migration rule, branch-protection settings with the GitHub Pro/Team or public-repo note). AC7/AC10 throwaway-PR evidence and timings are still open.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
@@ -342,3 +344,11 @@ e2e/
 
 ## Review
 *(code-reviewer)*
+
+**frontend-dev, work-split step 4 (2026-12-12).** AC6 built in worktree `C:\Code\hb-wt\S0-010`; nothing committed.
+- `e2e/package.json` (`@playwright/test` pinned to 1.66.0, matching the image tag; `typescript`, `@types/node`), `e2e/package-lock.json` (generated in a `node:22-bookworm-slim` container), `e2e/tsconfig.json`, `e2e/playwright.config.ts` (projects `desktop-chromium` and `mobile-chromium` at 375x812; `retries` 1 in CI; trace on failure; reports to `playwright-report` and `test-results`), `e2e/tests/signup-create-org.spec.ts`.
+- Spec: unique `e2e+<ts>-<project>-<worker>@example.com`, signs up (Name, Email, Password with `exact: true` because the show-password button also matches "Password"), creates company "E2E Builders <stamp>" and expects the company name and "Owner" in the shell. Role and label selectors only. Password is 30 characters (the form hint says at least 10).
+- Deviation: Chromium refuses plain-HTTP pages on the hostname `web` (`net::ERR_SSL_PROTOCOL_ERROR`; `HttpsUpgrades` flags did not help; other hostnames work). The config therefore has the browser use the alias `web-e2e` and maps it to `web` with `--host-resolver-rules`. `frontend/vite.config.ts` has `server.allowedHosts: ["localhost", "web", "web-e2e"]`. A compose network alias would be an alternative if backend-dev prefers it.
+- The database must be migrated first (`alembic upgrade head`); otherwise sign-up returns 500.
+
+**Test evidence (AC6, local, stack `hb-s0010`):** `docker compose --profile e2e run --rm playwright`: 2 passed (desktop and mobile). `tsc` in the e2e container clean. `make` is not installed on this Windows host, so `make e2e` was not run; it is the same compose command. Web: lint, typecheck clean; `npm test` 144 passed (one earlier run showed 11 timeouts while Playwright ran in parallel; the rerun was green). CI run of the `e2e` job not yet recorded.
