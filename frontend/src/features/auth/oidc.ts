@@ -42,6 +42,8 @@ export function signInErrorMessage(code: string, provider: string | undefined): 
       return label
         ? `That ${label} account is already linked to another user.`
         : "That account is already linked to another user.";
+    case "rate_limited":
+      return "Too many sign-in attempts. Wait a few minutes and try again.";
     default:
       return "Sign in didn't complete. Please try again.";
   }
@@ -61,6 +63,8 @@ export function linkErrorMessage(code: string, provider: string | undefined): st
       return label
         ? `We couldn't link ${label}. Please try again.`
         : "We couldn't link that account. Please try again.";
+    case "session_expired":
+      return "Your session timed out. Please try linking again.";
     default:
       return "Linking didn't complete. Please try again.";
   }

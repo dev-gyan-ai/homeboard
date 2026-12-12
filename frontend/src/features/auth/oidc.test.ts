@@ -46,6 +46,7 @@ describe("signInErrorMessage (AC9)", () => {
     ["identity_in_use", "google", "That Google account is already linked to another user."],
     ["oidc_failed", undefined, "We couldn't sign you in. Please try again."],
     ["oidc_failed", "evil<b>", "We couldn't sign you in. Please try again."],
+    ["rate_limited", "google", "Too many sign-in attempts. Wait a few minutes and try again."],
     ["something_else", "google", "Sign in didn't complete. Please try again."],
   ])("%s / %s", (code, provider, text) => {
     expect(signInErrorMessage(code, provider)).toBe(text);
@@ -58,6 +59,7 @@ describe("linkErrorMessage", () => {
     ["oidc_cancelled", "google", "Linking Google was cancelled."],
     ["oidc_failed", "google", "We couldn't link Google. Please try again."],
     ["oidc_failed", undefined, "We couldn't link that account. Please try again."],
+    ["session_expired", "google", "Your session timed out. Please try linking again."],
     ["weird", "google", "Linking didn't complete. Please try again."],
   ])("%s / %s", (code, provider, text) => {
     expect(linkErrorMessage(code, provider)).toBe(text);
