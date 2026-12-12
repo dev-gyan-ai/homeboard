@@ -14,6 +14,7 @@ knows how users, organizations and sessions are made.
 from __future__ import annotations
 
 import importlib
+import itertools
 import re
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -137,6 +138,41 @@ def _fill_record(path: str, ref: RecordRef) -> str:
             "path_params from the resource's create"
         )
     return fill_path(path, values)
+
+
+def _record_values(path: str, ref: RecordRef) -> dict[str, object]:
+    """The value `_fill_record` puts in each of the template's path parameters."""
+    names = path_params(path)
+    values: dict[str, object] = {"id": ref.id, **ref.path_params}
+    if len(names) == 1 and names[0] not in values:
+        return {names[0]: ref.id}
+    return {name: values[name] for name in names}
+
+
+def _mixed_path_values(
+    path: str, a_ref: RecordRef, b_ref: RecordRef
+) -> list[tuple[str, dict[str, object]]]:
+    """Every way to fill a multi-parameter template with some values from A's record and the rest
+    from B's, e.g. `(A's parent_id, B's id)` and `(B's parent_id, A's id)`. All-A (the positive
+    control) and all-B (the plain negative case) are left out, and so is a parameter whose value
+    is the same for both (it cannot tell the organizations apart). Each entry is
+    `(label, values)`; the label names where each value came from."""
+    a_values, b_values = _record_values(path, a_ref), _record_values(path, b_ref)
+    varied = [name for name in a_values if str(a_values[name]) != str(b_values[name])]
+    if len(varied) < 2:
+        return []
+    mixes = []
+    for sources in itertools.product("AB", repeat=len(varied)):
+        if len(set(sources)) == 1:
+            continue
+        values = dict(a_values)
+        for name, source in zip(varied, sources, strict=True):
+            values[name] = a_values[name] if source == "A" else b_values[name]
+        label = ", ".join(
+            f"{name} from {source}" for name, source in zip(varied, sources, strict=True)
+        )
+        mixes.append((label, values))
+    return mixes
 
 
 # --- Registry coverage checks (AC2) -----------------------------------------------------------
@@ -536,10 +572,12 @@ def _response_items(where: str, response: httpx.Response) -> list[Any]:
     raise IsolationViolation(f"{where}: list response is neither an array nor {{items: [...]}}")
 
 
-def _expect_not_found(where: str, world: TenantWorld, response: httpx.Response) -> None:
+def _expect_not_found(
+    where: str, world: TenantWorld, response: httpx.Response, subject: str = "B's record"
+) -> None:
     if response.status_code != 404:
         raise IsolationViolation(
-            f"{where}: B's record must be 404 for A, got {response.status_code}"
+            f"{where}: {subject} must be 404 for A, got {response.status_code}"
         )
     if _error_code(response) != "not_found":
         raise IsolationViolation(f"{where}: 404 without the not_found error envelope")
@@ -713,6 +751,17 @@ async def _api_by_id_isolation(
     _expect_not_found(where, world, await _send(b))
     await _require_unchanged(where, session, resource, b_id, before)
 
+    # Nested routes: every mix of A's and B's path values (A's parent with B's child, B's parent
+    # with A's child, ...) must also be a 404 that leaves B's row alone. This is the classic
+    # nested IDOR: the service checks the parent, then loads the child by id alone.
+    if id_header is None:
+        for label, values in _mixed_path_values(path, _ref(a, resource), _ref(b, resource)):
+            body = body_factory() if body_factory else None
+            mixed = await a.client.request(method, fill_path(path, values), json=body)
+            subject = f"the mixed-organization path ({label})"
+            _expect_not_found(where, world, mixed, subject)
+            await _require_unchanged(f"{where} ({label})", session, resource, b_id, before)
+
     response = await _send(a)
     if not response.is_success:
         raise IsolationViolation(
@@ -725,7 +774,9 @@ async def assert_api_isolation(
     resource: TenantResource, op: Op, world: TenantWorld, session: AsyncSession
 ) -> None:
     """With A's client: B's record is a 404 `not_found` that does not echo its id (and is not
-    changed); a list shows none of B's ids; the same call on A's own record succeeds."""
+    changed); a list shows none of B's ids; the same call on A's own record succeeds. For a
+    by-id route with several path parameters, every mix of A's and B's values (A's parent with
+    B's child and the reverse) is also a 404 that echoes no B id and leaves B's row unchanged."""
     spec = getattr(resource.api, op, None) if resource.api else None
     if spec is None:
         raise ValueError(f"{resource.name}: no API {op!r} op registered")
@@ -741,8 +792,9 @@ async def assert_api_isolation(
 async def assert_api_action_isolation(
     resource: TenantResource, index: int, world: TenantWorld, session: AsyncSession
 ) -> None:
-    """`ApiOps.actions[index]` as A on B's record: 404 `not_found`, no B ids echoed, B's row
-    unchanged; on A's own record: 2xx."""
+    """`ApiOps.actions[index]` as A on B's record (and, for nested routes, on every mix of A's and
+    B's path values): 404 `not_found`, no B ids echoed, B's row unchanged; on A's own record:
+    2xx."""
     actions: tuple[ApiAction, ...] = resource.api.actions if resource.api else ()
     if index >= len(actions):
         raise ValueError(f"{resource.name}: no API action {index} registered")

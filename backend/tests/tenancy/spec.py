@@ -60,7 +60,9 @@ class ApiAction:
 class ApiOps:
     """`"METHOD /path/{param}"` templates with the full served path, as `harness.app_routes`
     lists it. A template with one path parameter (whatever its name) receives the record id;
-    with several, they are filled from the record's `RecordRef` (`id` plus `path_params`)."""
+    with several, they are filled from the record's `RecordRef` (`id` plus `path_params`), and
+    every by-id route with several is also called with each mix of A's and B's values (A's
+    parent with B's child and the reverse), which must be a 404 that leaves B's row alone."""
 
     list: str | None = None
     get: str | None = None

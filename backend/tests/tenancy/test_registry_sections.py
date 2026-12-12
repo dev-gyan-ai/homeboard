@@ -4,6 +4,8 @@
   the four names, is a problem;
 - `ScopedRoute` needs a tenant route and an existing proof test;
 - `RecordRef` fills nested route templates; a nested list may answer B's parent with 404;
+- a nested by-id route is also called with every mix of A's and B's path values, so a route
+  that checks A's parent and then loads B's child by id alone (or ignores the parent) is caught;
 - list ops read a top-level array or `{items: [...]}` (API) and a sequence or `.items` (service);
 - `ApiAction` / `ServiceOps.actions`: a leaky action is caught, a scoped one passes;
 - several resources may share a table; two resources may not own one route.
@@ -34,6 +36,7 @@ from tests.tenancy.harness import (
     IsolationViolation,
     OrgHandle,
     TenantWorld,
+    _mixed_path_values,
     assert_api_action_isolation,
     assert_api_isolation,
     assert_service_action_isolation,
@@ -196,6 +199,87 @@ RESOURCES = {mode: _resource(mode) for mode in MODES}
 PAGED = {mode: _paged_resource(mode) for mode in MODES}
 
 
+# --- Nested-route bugs (review round 1, B1) ---------------------------------------------------
+# Mounted only on the isolation world's app (not on `_probe_routes_app`, whose registry checks
+# list exactly the routes above).
+
+
+async def _parent_is_mine(db: AsyncSession, ctx: TenantContext, parent_id: UUID) -> None:
+    owned = await db.scalar(
+        select(probe.c.id)
+        .where(probe.c.parent_id == parent_id, probe.c.organization_id == ctx.organization_id)
+        .limit(1)
+    )
+    if owned is None:
+        raise NotFoundError
+
+
+async def _row_by_id_alone(db: AsyncSession, item_id: UUID) -> dict[str, Any]:
+    row = (await db.execute(select(probe).where(probe.c.id == item_id))).mappings().first()
+    if row is None:
+        raise NotFoundError
+    return dict(row)
+
+
+def _mount_nested_bugs(app: FastAPI) -> None:
+    router = APIRouter(prefix="/probe")
+
+    @router.get("/mixed/parents/{parent_id}/items/{id}")
+    async def mixed_get(parent_id: UUID, id: UUID, ctx: CurrentTenant, db: DbSession) -> Any:
+        """The classic nested IDOR: the parent is checked, the child is loaded by id alone."""
+        await _parent_is_mine(db, ctx, parent_id)
+        return await _row_by_id_alone(db, id)
+
+    @router.post("/mixed/parents/{parent_id}/items/{id}/touch")
+    async def mixed_touch(parent_id: UUID, id: UUID, ctx: CurrentTenant, db: DbSession) -> Any:
+        """Same bug on a mutation: the child is written by id alone."""
+        await _parent_is_mine(db, ctx, parent_id)
+        await db.execute(update(probe).where(probe.c.id == id).values(name="touched"))
+        return await _row_by_id_alone(db, id)
+
+    @router.post("/mixed/parents/{parent_id}/items/{id}/sneak")
+    async def mixed_sneak(parent_id: UUID, id: UUID, ctx: CurrentTenant, db: DbSession) -> Any:
+        """The mutation bug hidden behind a 404: it writes and commits by id alone, and only
+        then notices the row is not under this organization's parent."""
+        await _parent_is_mine(db, ctx, parent_id)
+        await db.execute(update(probe).where(probe.c.id == id).values(name="sneaked"))
+        await db.commit()
+        row = await _row_by_id_alone(db, id)
+        if row["organization_id"] != ctx.organization_id or row["parent_id"] != parent_id:
+            raise NotFoundError
+        return row
+
+    @router.get("/reverse/parents/{parent_id}/items/{id}")
+    async def reverse_get(parent_id: UUID, id: UUID, ctx: CurrentTenant, db: DbSession) -> Any:
+        """The child is scoped to the organization, but the parent in the path is ignored."""
+        row = await _row_by_id_alone(db, id)
+        if row["organization_id"] != ctx.organization_id:
+            raise NotFoundError
+        return row
+
+    app.include_router(router)
+
+
+MIXED = TenantResource(
+    name="sections-mixed",
+    table="_sections_probe",
+    create=_create,
+    api=ApiOps(
+        get="GET /probe/mixed/parents/{parent_id}/items/{id}",
+        actions=(
+            ApiAction("POST /probe/mixed/parents/{parent_id}/items/{id}/touch", lambda: {}),
+            ApiAction("POST /probe/mixed/parents/{parent_id}/items/{id}/sneak", lambda: {}),
+        ),
+    ),
+)
+REVERSE = TenantResource(
+    name="sections-reverse",
+    table="_sections_probe",
+    create=_create,
+    api=ApiOps(get="GET /probe/reverse/parents/{parent_id}/items/{id}"),
+)
+
+
 @pytest.fixture
 async def world(db_session: AsyncSession) -> AsyncIterator[TenantWorld]:
     await db_session.execute(
@@ -206,6 +290,7 @@ async def world(db_session: AsyncSession) -> AsyncIterator[TenantWorld]:
     )
     contexts = {str(org): cast(TenantContext, _Ctx(org, uuid4())) for org in (uuid4(), uuid4())}
     app = build_app()
+    _mount_nested_bugs(app)
 
     async def _session() -> AsyncIterator[AsyncSession]:
         try:
@@ -239,6 +324,10 @@ async def world(db_session: AsyncSession) -> AsyncIterator[TenantWorld]:
             for org in (w.a, w.b):
                 org.records[PAGED[mode].name] = org.records[RESOURCES[mode].name]
                 org.refs[PAGED[mode].name] = org.refs[RESOURCES[mode].name]
+        for org in (w.a, w.b):  # so do the nested-bug resources (on the scoped rows)
+            for res in (MIXED, REVERSE):
+                org.records[res.name] = org.records[RESOURCES["scoped"].name]
+                org.refs[res.name] = org.refs[RESOURCES["scoped"].name]
         await db_session.commit()
         yield w
 
@@ -286,6 +375,101 @@ async def test_service_list_reads_items_attribute(
     await assert_service_isolation(RESOURCES["scoped"], "list", world, db_session)
     with pytest.raises(IsolationViolation, match="contains B's record"):
         await assert_service_isolation(RESOURCES["leaky"], "list", world, db_session)
+
+
+# --- Nested by-id routes: mixed parent and child (review round 1, B1) -------------------------
+
+
+async def test_mixed_parent_idor_is_caught(world: TenantWorld, db_session: AsyncSession) -> None:
+    """A route that checks A's parent and then loads B's child by id alone passes the plain
+    B-parent/B-child case, so only the mixed call can catch it."""
+    a_parent = world.a.refs["sections-mixed"].path_params["parent_id"]
+    b_id = world.b.records["sections-mixed"]
+    leak = await world.call(
+        world.a, "GET /probe/mixed/parents/{parent_id}/items/{id}", parent_id=a_parent, id=b_id
+    )
+    assert leak.status_code == 200  # the leak is real
+    assert leak.json()["organization_id"] == str(world.b.organization_id)
+    with pytest.raises(
+        IsolationViolation,
+        match=r"mixed-organization path \(parent_id from A, id from B\) must be 404 for A, got 200",
+    ):
+        await assert_api_isolation(MIXED, "get", world, db_session)
+
+
+async def test_mixed_parent_mutation_is_caught(
+    world: TenantWorld, db_session: AsyncSession
+) -> None:
+    b_id = world.b.records["sections-mixed"]
+    with pytest.raises(IsolationViolation, match=r"\(parent_id from A, id from B\) must be 404"):
+        await assert_api_action_isolation(MIXED, 0, world, db_session)
+    row = (await db_session.execute(select(probe).where(probe.c.id == b_id))).mappings().one()
+    assert row["name"] == "touched"  # the leak was real
+
+
+async def test_mixed_parent_write_behind_a_404_is_caught(
+    world: TenantWorld, db_session: AsyncSession
+) -> None:
+    """The mixed call answers a proper 404, but B's row was already written: still a violation."""
+    with pytest.raises(
+        IsolationViolation,
+        match=r"\(parent_id from A, id from B\): B's record .* changed \(columns \['name'\]\)",
+    ):
+        await assert_api_action_isolation(MIXED, 1, world, db_session)
+
+
+async def test_reverse_mix_is_caught(world: TenantWorld, db_session: AsyncSession) -> None:
+    """B's parent with A's own child must not be served either (the parent is not A's)."""
+    with pytest.raises(
+        IsolationViolation,
+        match=r"mixed-organization path \(parent_id from B, id from A\) must be 404 for A, got 200",
+    ):
+        await assert_api_isolation(REVERSE, "get", world, db_session)
+
+
+async def test_scoped_nested_route_passes_the_mixed_cases(
+    world: TenantWorld, db_session: AsyncSession
+) -> None:
+    """The scoped probe (parent checked, child looked up under it) answers every mix with 404."""
+    a_parent = world.a.refs["sections-scoped"].path_params["parent_id"]
+    b_id = world.b.records["sections-scoped"]
+    mixed = await world.call(
+        world.a, "GET /probe/scoped/parents/{parent_id}/items/{id}", parent_id=a_parent, id=b_id
+    )
+    assert mixed.status_code == 404
+    await assert_api_isolation(RESOURCES["scoped"], "get", world, db_session)
+
+
+def test_mixed_path_values_cover_every_mix() -> None:
+    a_parent, b_parent, a_id, b_id, shared = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
+    a_ref, b_ref = (
+        RecordRef(a_id, {"parent_id": a_parent}),
+        RecordRef(b_id, {"parent_id": b_parent}),
+    )
+    # One path parameter: nothing to mix (the S0 style and `/files/{id}`).
+    assert _mixed_path_values("/items/{item_id}", a_ref, b_ref) == []
+    assert _mixed_path_values("/files/{id}", a_ref, b_ref) == []
+    assert _mixed_path_values("/parents/{parent_id}/items/{id}", a_ref, b_ref) == [
+        ("parent_id from A, id from B", {"parent_id": a_parent, "id": b_id}),
+        ("parent_id from B, id from A", {"parent_id": b_parent, "id": a_id}),
+    ]
+    # The record id need not be in the path (S1-009's `/projects/{project_id}/team/{user_id}`).
+    a_team = RecordRef(uuid4(), {"project_id": a_parent, "user_id": a_id})
+    b_team = RecordRef(uuid4(), {"project_id": b_parent, "user_id": b_id})
+    assert [
+        label for label, _ in _mixed_path_values("/p/{project_id}/t/{user_id}", a_team, b_team)
+    ] == [
+        "project_id from A, user_id from B",
+        "project_id from B, user_id from A",
+    ]
+    # Three parameters: all six mixes; a value both share is not varied.
+    a3 = RecordRef(a_id, {"project_id": a_parent, "folder_id": uuid4(), "kind": shared})
+    b3 = RecordRef(b_id, {"project_id": b_parent, "folder_id": uuid4(), "kind": shared})
+    path3 = "/p/{project_id}/f/{folder_id}/k/{kind}/i/{id}"
+    mixes = _mixed_path_values(path3, a3, b3)
+    assert len(mixes) == 6
+    assert all(values["kind"] == shared for _, values in mixes)
+    assert len({tuple(sorted((k, str(v)) for k, v in values.items())) for _, values in mixes}) == 6
 
 
 # --- Actions ----------------------------------------------------------------------------------

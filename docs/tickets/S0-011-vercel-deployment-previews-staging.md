@@ -288,6 +288,8 @@ It prints PASS/FAIL per check and exits non-zero on any failure. `--skip-headers
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+- **Follow-up from S1-001 (2026-12-12, review A4):** S1-001 skipped its `vercel.json` header split because `vercel.json` had no header rules yet. When this ticket adds the security headers, write them as three entries so S1-006 and S1-013 never edit the same one: (1) `{"source": "/(.*)"}` with the headers that apply everywhere (`Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Cross-Origin-Opener-Policy`, `Permissions-Policy`); (2) `{"source": "/((?!f/).*)"}` with the app policy (`X-Frame-Options: DENY` and the `Content-Security-Policy`), which only S1-013 may edit (PDF viewer CSP); (3) **no** `/f/(.*)` entry, which S1-006 adds itself (its CSP with `frame-ancestors *`, no `X-Frame-Options`). Keep the `/api/(.*)` and `/assets/(.*)` cache entries as they are, and add a test that parses `vercel.json` and checks that entry 2 excludes `/f/x` and matches `/`, `/projects/1` and `/api/v1/x`. Full layout: S1-001 Technical approach, "`vercel.json` headers".
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 

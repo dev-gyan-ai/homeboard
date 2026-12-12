@@ -366,12 +366,30 @@ async def get_display_names(
     """Display names for user ids stored on this organization's rows (created_by, assignee,
     salesperson), including former members, so history still shows a name.
 
-    Contract: pass only ids read from rows of `ctx.organization_id` that the caller has already
-    authorized; this returns names only (never email). Unknown ids are left out."""
+    Org-scoped: a name is returned only for a user tied to `ctx.organization_id`, that is a
+    current member (any role) or a user this organization's audit trail names (an actor, or a
+    removed member). Any other id, including one from another organization or one taken
+    straight from a request, is left out, as are unknown ids. Names only, never email. A picked
+    person (salesperson, assignee) is still validated with `get_team_member` first."""
     ctx.require_any(Perm.APP_ACCESS, Perm.PORTAL_CLIENT, Perm.PORTAL_SUB)
     from app.modules.auth import service as auth  # lazy: auth.service imports this module
 
-    names = await auth.get_user_names(db, user_ids)
+    wanted = set(user_ids)
+    if not wanted:
+        return {}
+    tied = set(
+        (
+            await db.execute(
+                select(Membership.user_id).where(
+                    Membership.organization_id == ctx.organization_id,
+                    Membership.user_id.in_(wanted),
+                )
+            )
+        ).scalars()
+    )
+    if wanted - tied:  # former members: only through this organization's audit trail
+        tied |= await audit.users_seen_in_organization(db, ctx.organization_id, wanted - tied)
+    names = await auth.get_user_names(db, tied)
     return {user_id: _display_name(name) for user_id, name in names.items()}
 
 

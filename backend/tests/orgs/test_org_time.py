@@ -371,7 +371,11 @@ async def test_concurrent_changes_serialize_and_audit_the_true_previous_zone(
     test_engine: AsyncEngine, committed_two_owner_org: tuple[UUID, list[UUID]]
 ) -> None:
     """The row lock serializes the two changes: the audit trail is a chain (from -> to) that
-    starts at the old zone and ends at the stored zone, with no lost update."""
+    starts at the old zone and ends at the stored zone, with no lost update.
+
+    The chain is rebuilt from the rows' from/to metadata, not from `created_at`: that column is
+    the transaction start time, and the second writer's transaction starts before it waits on
+    the row lock, so the timestamps can come out in either order."""
     org_id, owners = committed_two_owner_org
 
     async def change(actor: UUID, zone_name: str) -> None:
@@ -383,15 +387,20 @@ async def test_concurrent_changes_serialize_and_audit_the_true_previous_zone(
     await asyncio.gather(change(owners[0], "Asia/Tokyo"), change(owners[1], "Europe/Paris"))
     async with AsyncSession(test_engine) as db:
         stored = await _stored_zone(db, org_id)
-        rows = sorted(await _audit_rows(db, org_id), key=lambda r: r.created_at)
+        rows = await _audit_rows(db, org_id)
         count = await db.scalar(
             select(func.count())
             .select_from(AuditLog)
             .where(AuditLog.organization_id == org_id, AuditLog.action == "org.timezone_changed")
         )
     assert count == 2
-    first, second = (r.metadata_ for r in rows)
-    assert first["from"] == "America/New_York"
+    entries = [r.metadata_ for r in rows]
+    # Exactly one change starts from the original zone; a lost update (both writers reading
+    # New York) would give two.
+    starts = [e for e in entries if e["from"] == "America/New_York"]
+    assert len(starts) == 1, entries
+    first = starts[0]
+    (second,) = [e for e in entries if e is not first]
     assert second["from"] == first["to"]
     assert second["to"] == stored
     assert {first["to"], second["to"]} == {"Asia/Tokyo", "Europe/Paris"}

@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import Settings
 from app.core.errors import PermissionDeniedError
 from app.core.permissions import Role
+from app.modules.audit import service as audit
 from app.modules.orgs import service
 from tests.factories import add_member, make_org, make_user, tenant_context
 from tests.helpers.auth import signed_in_client
@@ -211,3 +212,59 @@ async def test_bad_org_header_is_404_not_500(
     async with await signed_in_client(app, db_session, user.id) as c:
         response = await c.get(URL, headers={"X-Organization-Id": header})
     assert response.status_code == 404
+
+
+async def test_display_names_are_org_scoped(db_session: AsyncSession, settings: Settings) -> None:
+    """Review A1: names only for users tied to this organization (a current member of any role,
+    or someone its audit trail names); another organization's user stays hidden even when the
+    caller passes their id, and so does a user who only acted in the other organization."""
+    owner = await make_user(db_session, settings, name="Owner")
+    client_user = await make_user(db_session, settings, name="Client Carla")
+    former_actor = await make_user(db_session, settings, name="Former Actor")
+    outsider = await make_user(db_session, settings, name="Outsider Olga")
+    org = await make_org(db_session, owner)
+    other_org = await make_org(db_session, outsider)
+    await add_member(db_session, org.id, client_user, Role.CLIENT)
+    # A former teammate whose membership row is gone but who acted in this organization.
+    await audit.record(
+        db_session, action="lead.created", actor_user_id=former_actor.id, organization_id=org.id
+    )
+    # The outsider is active (and audited) only in the other organization.
+    await audit.record(
+        db_session, action="lead.created", actor_user_id=outsider.id, organization_id=other_org.id
+    )
+    await db_session.commit()
+    ctx = await tenant_context(db_session, owner.id, org.id)
+
+    names = await service.get_display_names(
+        db_session, ctx, [owner.id, client_user.id, former_actor.id, outsider.id, uuid.uuid4()]
+    )
+    assert names == {
+        owner.id: "Owner",
+        client_user.id: "Client Carla",
+        former_actor.id: "Former Actor",
+    }
+    other_ctx = await tenant_context(db_session, outsider.id, other_org.id)
+    assert await service.get_display_names(db_session, other_ctx, [owner.id, outsider.id]) == {
+        outsider.id: "Outsider Olga"
+    }
+
+
+async def test_display_names_of_member_removed_from_another_org_stay_hidden(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    """A `membership.removed` row only vouches for its own organization."""
+    owner = await make_user(db_session, settings, name="Owner")
+    other_owner = await make_user(db_session, settings, name="Other Owner")
+    leaver = await make_user(db_session, settings, name="Left Elsewhere")
+    org = await make_org(db_session, owner)
+    other_org = await make_org(db_session, other_owner)
+    leaver_membership = await add_member(db_session, other_org.id, leaver, Role.FIELD)
+    other_ctx = await tenant_context(db_session, other_owner.id, other_org.id)
+    await service.remove_member(db_session, other_ctx, membership_id=leaver_membership)
+
+    ctx = await tenant_context(db_session, owner.id, org.id)
+    assert await service.get_display_names(db_session, ctx, [leaver.id]) == {}
+    assert await service.get_display_names(db_session, other_ctx, [leaver.id]) == {
+        leaver.id: "Left Elsewhere"
+    }

@@ -9,6 +9,13 @@ Endpoints declare a named page model so OpenAPI names stay clean:
 A cursor is base64url(JSON array) of the sort-key values of the last item. It is opaque to the
 client and never trusted: `decode_cursor` checks its shape, and the caller converts each value to
 its column type (a conversion failure must raise `InvalidCursorError` too). No OFFSET paging.
+
+Tenancy rule: cursors are unsigned, so a client can put any values in one, including another
+organization's ids. That is safe only because cursor values are used purely as **sort bounds**
+(`WHERE (sort_col, id) < (:v, :id)`) inside a query that is already scoped to
+`ctx.organization_id` through `TenantContext`. Never use a cursor value as a lookup id
+(`db.get(Model, cursor_id)`, `WHERE id = :cursor_id`, or a join on it), and never run a keyset
+query without the organization filter.
 """
 
 import base64
