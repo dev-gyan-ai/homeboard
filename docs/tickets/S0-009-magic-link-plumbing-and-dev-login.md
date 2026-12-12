@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | M13/M14 groundwork, developer tooling |
 | Size | S |
@@ -321,3 +321,5 @@ Commands, all run in Docker from the worktree (`COMPOSE_PROJECT_NAME=hb-s0009`):
   - A4: do the manual 375 px check before merge or in S0-010.
 
 - Review advisory A3 (frontend): `bm.userId` in localStorage (features/auth/signedInUser.ts) is set on sign-in, magic-link, dev login and /me, cleared on sign-out and session expiry; `adoptSession` compares it as well as the cache and clears the active org and all queries on a different user; a `storage` listener reloads other tabs when it changes.
+
+Orchestrator follow-up (2026-12-12): round 1 APPROVE (0 blocking). Applied: A1 (per-IP check before the per-email counter, magic link and password reset), A2 (password reset voids outstanding sign-in links), A3 (signed-in user id kept in `localStorage` and broadcast to other tabs), A6 (per-IP limit on consume). A5 checked: CI builds `.env` from `.env.example` with `APP_ENV=local`, and the tests force `DEV_LOGIN=false`, so nothing refuses to start. The load-sensitive frontend tests were fixed at the root (route chunks eager under Vitest, per-test timeout 15 s; 15/15 runs under parallel load), and the same fix is on main via S0-010. After rebasing onto S0-010, the five new routes were registered in `GLOBAL_ROUTES` (`backend/tests/tenancy/registry.py`). pytest 500 passed; web 25 files passed; `check:api` up to date.

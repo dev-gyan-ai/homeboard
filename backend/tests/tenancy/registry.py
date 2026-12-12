@@ -154,6 +154,26 @@ GLOBAL_ROUTES: dict[str, str] = {
     "POST /api/v1/auth/password/reset": _AUTH,
     "POST /api/v1/auth/email/verify": _AUTH,
     "POST /api/v1/auth/email/verify/resend": _AUTH,
+    "POST /api/v1/auth/magic-link": (
+        "person-level magic-link request; takes an email, returns a uniform response, no "
+        "organization data"
+    ),
+    "POST /api/v1/auth/magic-link/consume": (
+        "person-level magic-link sign-in (single-use token); sets the session, no organization data"
+    ),
+    "GET /api/v1/auth/config": (
+        "public auth feature flags (e.g. whether dev-login is on); static, no tenant data"
+    ),
+    # Mounted only when APP_ENV=local (app/main.py); never served in a deployed env. It lists
+    # users across organizations (with org names) on purpose, so a developer can pick one to
+    # sign in as; acceptable because it exists only on a local machine with seed data.
+    "GET /api/v1/auth/dev-login/users": (
+        "local-only dev-login user picker; lists users with org names across tenants, "
+        "acceptable only because it is never mounted outside APP_ENV=local"
+    ),
+    "POST /api/v1/auth/dev-login": (
+        "local-only dev-login; signs in as a chosen seed user, never mounted outside APP_ENV=local"
+    ),
     "GET /api/v1/auth/me": "returns only the caller's own user and memberships",
     "POST /api/v1/organizations": "creates a new tenant; no foreign record",
     "POST /api/v1/organizations/{organization_id}/activate": (
