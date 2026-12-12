@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | Groundwork (trust: tenant isolation) |
 | Size | M |
@@ -281,10 +281,124 @@ e2e/
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**backend-dev, work-split steps 1, 2 and 3 (2026-12-12).** Built in worktree `C:\Code\hb-wt\S0-010`. S0-007 was merged in from `main` (fast-forward to 220008d) before step 2. Nothing is committed yet. Steps 4 (frontend-dev: `e2e/` package, config, spec, Vite `allowedHosts`) and 5 (AC7/AC10 throwaway PR, timings, `.github/CONTRIBUTING.md`) are still open.
+
+*Harness (`backend/tests/tenancy/`)*
+- `harness.py`: pure checks `check_table_registry`, `check_route_registry`, `route_uses_tenant_context` and `app_routes`. Isolation assertions `assert_service_isolation` and `assert_api_isolation`, each with a positive control, a raw-SQL row snapshot (`snapshot_row`) and `IsolationViolation`. Also `OrgHandle`, `TenantWorld` (with `call()`, the AC1 helper) and `populate()`. It imports no domain module, and a self-test enforces that.
+- `registry.py`: the data types (`ServiceOps`, `ApiOps`, `TenantResource`, `Op`/`OPS`), `TENANT_DEPENDENCIES = {get_tenant_context}` and the filled registry:
+  - tenant resources: `organization` (`org_column="id"`; service get/list; API get `GET /api/v1/organizations/current` selected by `X-Organization-Id`); `membership` (service update `change_member_role`, delete `remove_member`); `role_permission` (`no_access_path_reason`); `audit_log` (`nullable_reason` and `no_access_path_reason`);
+  - `GLOBAL_TABLES`: `alembic_version` plus the five person-level auth tables;
+  - `GLOBAL_ROUTES`: every route in the app that is not a tenant op, each with a reason.
+- `adapters.py`: the only S0-006/S0-007 coupling. It holds `make_user`, `make_org` (through `orgs.service.create_organization`), `tenant_context` (`resolve_membership`; raises `NotFoundError` for a non-member, like the dependency), `signed_in_client` (real `POST /api/v1/auth/sign-in`, CSRF echo, `X-Organization-Id` default header), the sample-row factories and the service adapters.
+- `conftest.py`: `isolation_app` (the root `app` fixture: shipped routes only), `tenant_world` ("Org A"/"Org B", owners signed in through the API, one sample row per resource), `live_tables` and `live_tables_with_org_column`.
+- `test_harness_selftest.py` (AC4, permanent): a throwaway `_isolation_probe` table is created inside the rolled-back test transaction, with a model on a separate `MetaData`. Probe services and routes come in five modes:
+  - `scoped` passes at both layers;
+  - `leaky` is caught at both layers, and a test shows the leaked update really changed B's row;
+  - `blind` (always not found) fails the positive control;
+  - `forbidden` (403 instead of 404) is caught;
+  - `sneaky` (writes, then says not found) is caught by the row snapshot.
+  Header-selected roots (`id_header`) are checked the same way, with a scoped and a leaky selector. Fake-schema and fake-app cases cover: an unregistered table, a migration-only table, a missing column, a missing or non-leading `organization_id` index, a nullable column without a reason, a missing FK, a global table with an org column, stale, duplicate and reasonless entries, unregistered, stale and double-registered routes, a missing `no_access_path_reason`, and nested dependency detection.
+- `test_registry_coverage.py` (AC2): `test_every_table_registered` (model metadata and live DB tables), `test_every_route_registered`, `test_scan_is_not_vacuous`, and `test_builder_and_permission_dependencies_count_as_tenant_routes` (`BuilderTenant` and `require_permission(...)` are detected through the recursive walk; a principal-only route is not).
+- `test_isolation.py` (AC3): parametrized over registry × op × layer, with ids such as `organization-get-api` and `membership-delete-service`. It also checks that every resource with ops yields cases, and exercises `world.call` (AC1) against `POST /organizations/{id}/activate`.
+- **AC4 "break it" run on real code:** I removed `Membership.organization_id == ctx.organization_id` from `orgs.service._load_member_for_update`, ran `pytest tests/tenancy/test_isolation.py`, and got `2 failed, 5 passed`: `IsolationViolation: membership-update-service: A's context reached B's record …` and the same for `membership-delete-service`. I then restored the file (`git checkout`; `git diff` was clean).
+
+*Infrastructure*
+- `docker-compose.yml`: new `playwright` service (profile `e2e`, `image: builders-playwright:local`, `ipc: host`, `init`, `user` HOST_UID/GID, `./e2e` bind mount plus the `e2e-node-modules` volume, `E2E_BASE_URL=http://web:5173`, `MAILPIT_API_URL`, `CI`, and `depends_on` web/api/mailpit healthy) and the `e2e-node-modules` volume. The other build services already had explicit tags (`builders-api:local` shared by `api`/`cron`/`minio-init`, plus `builders-web:local` and `builders-tools:local`).
+- `e2e/Dockerfile` (`mcr.microsoft.com/playwright:v1.66.0-noble`, runs as uid 1000, `npm ci` with a lock stamp), `e2e/docker-entrypoint.sh` (re-installs when `package-lock.json` changes; with no arguments, or only options, it runs `npx --no-install playwright test "$@"`) and `e2e/.dockerignore`.
+- `Makefile`: `test`, `test-core`, `test-isolation` and `e2e` take `ARGS`; `e2e` is live; new `ci: lint test test-web check-api`. Help text and README command rows are updated. `.gitignore`: `.ci-artifacts/`, `/compose.log` and `e2e/blob-report/`.
+- `.github/actions/setup-stack/action.yml`: copies `.env.example`, creates the artifact dirs, then runs `chmod -R a+rwX`. It then runs `docker/setup-buildx-action` and `docker/bake-action` (`source: .`, `files: docker-compose.yml`, `load: true`, a per-target `type=gha` cache with `mode=max`).
+- `.github/workflows/ci.yml`: jobs `lint`, `test-api`, `tenant-isolation`, `test-web`, `check-api`, `e2e` and `secrets-scan` (`fetch-depth: 0`, gitleaks through `make secrets-scan`). Every job runs on ubuntu-24.04 with `timeout-minutes: 20`. The workflow triggers on PR/push to `main` and `workflow_dispatch`, with `permissions: contents: read`, `concurrency` cancelling stale PR runs, no path filters and no `secrets.` references. On failure every job uploads `compose.log` plus its junit, `.ci-artifacts` or Playwright dirs (`include-hidden-files: true`, 7 days). Actions are pinned to commit SHAs: checkout v7.0.1, upload-artifact v7.0.2, setup-buildx v4.4.1, bake-action v7.5.0.
+
+*Deviations*
+1. **Route scan through `fastapi.routing.iter_route_contexts`, not `app.routes`.** FastAPI 0.168 keeps included routers as nested `_IncludedRouter` entries, so the designed `isinstance(route, APIRoute)` scan of `app.routes` finds only routes registered directly on the app. On our app that is none, so the check would pass vacuously. `app_routes()` uses the public `iter_route_contexts` (what the OpenAPI generator uses), which gives full prefixed paths and the effective dependencies, including router-level ones. `test_route_scan_sees_routes_inside_included_routers` and `test_scan_is_not_vacuous` guard this.
+2. **Type placement:** `OrgHandle` and `TenantWorld` live in `harness.py`, not `conftest.py`, so the harness, registry and adapters can import them. `TenantWorld` gained `extras` (fixture objects such as `settings`).
+3. **`ApiOps.id_header`** (new, optional): the tenant root is selected by the `X-Organization-Id` header, not a path parameter. With `id_header` set, the record id goes in that header, so A's client asks for `GET /organizations/current` with B's org id and must get 404.
+4. **Extra checks beyond the design:** the 404 body must not contain any of B's ids (not only the record id); `check_table_registry` also takes `db_tables_with_org_column`, so a migration-only table with an org column can't be registered as global; and `TenantResource` gained `id_column` (default `id`) and `nullable_reason`.
+5. **Registry details that differ from the S0-007 list.** `organization` service ops are `select_organization` (get: resolve the membership for the requested org, then `get_current_organization`) and `current_organization_as_list` (list). `role_permissions` has a composite PK and no read path, so it has a `no_access_path_reason`. Its `create` returns the org id, because `create_organization` already seeds those rows. `activate` stays in `GLOBAL_ROUTES` as S0-007 specified (its 404 is covered by `tests/orgs/test_activate.py` and by `test_world_call_is_a_against_b`).
+6. **`tests/test_table_registry.py` (S0-006/S0-007) is left in place.** It overlaps with the new coverage test but also holds the audit append-only check. Removing it is a reviewer/orchestrator call.
+7. **No separate mypy/ruff cache dirs in CI:** the caches stay in the workspace after the chmod (the design's stated alternative).
+
+*Notes for step 4 (frontend-dev, `e2e/`)*
+- Pin `"@playwright/test": "1.66.0"` exactly, to match the image tag (`e2e/Dockerfile`). If the version changes, change both together.
+- Commit `e2e/package.json` and `e2e/package-lock.json`. The image build (`docker compose --profile e2e build playwright`) and the CI `e2e` job fail until they exist.
+- The container runs `npx --no-install playwright test` by default. `make e2e ARGS=--project=desktop-chromium` appends arguments. `E2E_BASE_URL=http://web:5173`, `MAILPIT_API_URL=http://mailpit:8025` (for reading the verification email, if needed) and `CI` are set.
+- Write reports to `playwright-report/` and `test-results/` inside `e2e/`: CI uploads those two paths on failure.
+- Vite needs `server.allowedHosts: ["localhost", "web"]`.
+
+**backend-dev, step 5 docs part (2026-12-12).** Wrote `.github/CONTRIBUTING.md` (local checks, registry rule, endpoint rules, migration rule, branch-protection settings with the GitHub Pro/Team or public-repo note). AC7/AC10 throwaway-PR evidence and timings are still open.
+
+**frontend-dev, work-split step 4 (2026-12-12).** AC6 built in worktree `C:\Code\hb-wt\S0-010`; nothing committed.
+- `e2e/package.json` (`@playwright/test` pinned to 1.66.0, matching the image tag; `typescript`, `@types/node`), `e2e/package-lock.json` (generated in a `node:22-bookworm-slim` container), `e2e/tsconfig.json`, `e2e/playwright.config.ts` (projects `desktop-chromium` and `mobile-chromium` at 375x812; `retries` 1 in CI; trace on failure; reports to `playwright-report` and `test-results`), `e2e/tests/signup-create-org.spec.ts`.
+- Spec: unique `e2e+<ts>-<project>-<worker>@example.com`, signs up (Name, Email, Password with `exact: true` because the show-password button also matches "Password"), creates company "E2E Builders <stamp>" and expects the company name and "Owner" in the shell. Role and label selectors only. Password is 30 characters (the form hint says at least 10).
+- Deviation: Chromium refuses plain-HTTP pages on the hostname `web` (`net::ERR_SSL_PROTOCOL_ERROR`; `HttpsUpgrades` flags did not help; other hostnames work). The config therefore has the browser use the alias `web-e2e` and maps it to `web` with `--host-resolver-rules`. `frontend/vite.config.ts` has `server.allowedHosts: ["localhost", "web", "web-e2e"]`. A compose network alias would be an alternative if backend-dev prefers it.
+- The database must be migrated first (`alembic upgrade head`); otherwise sign-up returns 500.
+
+**backend-dev, review round 1 fixes (2026-12-12).** Findings from [S0-010-review-1](../reviews/S0-010-review-1.md); nothing committed.
+- **B1 (route discovery fails closed):** `harness.py` now walks every route (`_walk_routes`) and `check_route_registry` reports, through the new `unsupported_routes(app)`, every route that isn't a FastAPI `APIRoute`: a `Mount` (and every route inside it, recursively, with its full path), a raw Starlette `Route` (also inside included routers, at its served path), WebSocket routes, `Host` routes, unknown route types, and FastAPI's low-priority `frontend(...)` routes (which live outside `app.routes`). The only exemption is `FRAMEWORK_ROUTES` (`/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`), and only when the route is a plain Starlette `Route` whose endpoint comes from `fastapi.applications`, so an app route that reuses a docs path is still reported. New self-tests: a mounted FastAPI sub-app (with a tenant API route and a raw route inside), a mount that can't be inspected (plain ASGI callable), raw routes (app-level and inside an included router), WebSockets (app-level and router-level), frontend routes, the docs-route exemption plus an impostor `/docs`, and the shipped test-env app's docs routes not being reported.
+- **A1:** removed the duplicated classification tests from `tests/test_table_registry.py` (`test_every_table_is_classified`, `test_global_tables_have_no_organization_column`, `test_tenant_tables_have_a_non_null_organization_column`) and its `GLOBAL_TABLES`/`TENANT_TABLES` copies. Kept: audit_log nullable + `(organization_id, created_at)` index, append-only (no update/delete of `AuditLog`), audit FK `RESTRICT`, and the memberships `(organization_id, user_id)` unique constraint. No coverage lost: `check_table_registry` covers classification (models and live DB), no org column on global tables, a non-null org column unless a `nullable_reason` is given, and the FK to `organizations.id`. Classification now runs only in the `tenant-isolation` job (as CONTRIBUTING says).
+- **A3 (backend half):** `docker-compose.yml`: `web` has the network alias `web-e2e`; the `playwright` service has `E2E_BASE_URL=http://web-e2e:5173`. (frontend-dev removes the host-resolver rewrite in `e2e/playwright.config.ts`.)
+- **A4:** `make lint-api` (CI `lint` job) also runs `mypy --explicit-package-bases -p tests.tenancy`. New `make lint-e2e` (`docker compose --profile e2e run --rm --no-deps playwright npm run typecheck`, i.e. `tsc --noEmit` with `e2e/tsconfig.json`), run in the CI `e2e` job before the stack starts and included in `make ci`.
+- **A5:** `test_every_route_registered` builds `create_app` for every `APP_ENV` value the `Settings` literal allows (`local`, `test`, `preview`, `staging`, `production`; read from the type, so a new env is picked up), with `model_copy` (skips the deployed-env secret/URL validators) and logging/Sentry setup patched out, and checks the union (an entry is stale only if no env serves it; `check_route_registry` now accepts several apps). The local-only dev routes `POST /api/jobs/_smoke` and `GET /api/cron/_smoke` are registered in `GLOBAL_ROUTES`. `test_route_scan_covers_every_env` proves the scan isn't vacuous (dev routes in `local`, not in `production`).
+- **A7:** `setup-stack` takes a new `cache-export` input; only the listed targets get `cache-to`. Exactly one job exports each image: `test-api` → api, `test-web` → web, `e2e` → playwright, `secrets-scan` → tools. Every job still reads the cache.
+- **A8:** comment grammar in `registry.py` fixed.
+- **A9:** frontend-dev's step-4 notes moved from Review to Build notes and Test evidence; status set to `in-review`.
+- **Coordinator item (e2e rate limit):** repeated local e2e runs hit the sign-up limit (10 per IP per hour; each run signs up twice from the playwright container's IP), because the counters stay in Redis. `make e2e` now first deletes the local stack's rate-limit keys only (`docker compose exec -T redis sh -c "redis-cli --scan --pattern 'rl:local:*' | xargs -r redis-cli DEL > /dev/null"`; prefix `RATE_LIMIT_PREFIX` default `rl`, `APP_ENV=local`), then runs Playwright. App code and limits are unchanged; pytest uses its own per-test prefixes. CI's `e2e` job already runs `make e2e`. README command rows (`lint-api`, new `lint-e2e`, `e2e`, `ci`) and CONTRIBUTING (local checks table; non-API routes are reported) updated.
+- Deviation: `e2e/**` is owned by frontend-dev, so the reset lives in the Makefile, not in a Playwright global setup. Running the bare `docker compose --profile e2e run --rm playwright` does not reset; the README lists both commands for `make e2e`.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
+**backend-dev, 2026-12-12, in Docker (stack `hb-s0010`), after merging S0-007:**
+- `docker compose run --rm api ruff check .`: all checks passed.
+- `docker compose run --rm api ruff format --check .`: 106 files already formatted.
+- `docker compose run --rm api mypy app`: no issues in 44 source files. Extra: `mypy --explicit-package-bases -p tests.tenancy`: no issues in 8 files.
+- `docker compose run --rm api pytest`: **419 passed**.
+- `make test-core` equivalent (`pytest --ignore=tests/tenancy --junitxml=.ci-artifacts/junit-core.xml`): 356 passed. `make test-isolation` equivalent (`pytest tests/tenancy --junitxml=.ci-artifacts/junit-isolation.xml`): **63 passed** (self-test 52, isolation 7, coverage 4). Both junit files were written to `backend/.ci-artifacts/`.
+- AC4 break-it run: 2 failed as expected (see Build notes), then restored.
+- `docker compose --profile e2e config --quiet`: OK. `ci.yml` and `action.yml` parse as YAML (PyYAML in the tools image).
+- Not yet run: the GitHub Actions workflow itself (needs a PR), the playwright image build (needs step 4's `package.json`/lockfile), cold/warm timings, and the AC7/AC10 throwaway PR.
+
+**Test evidence (AC6, local, stack `hb-s0010`):** `docker compose --profile e2e run --rm playwright`: 2 passed (desktop and mobile). `tsc` in the e2e container clean. `make` is not installed on this Windows host, so `make e2e` was not run; it is the same compose command. Web: lint, typecheck clean; `npm test` 144 passed (one earlier run showed 11 timeouts while Playwright ran in parallel; the rerun was green). CI run of the `e2e` job not yet recorded.
+
+**backend-dev, review round 1 fixes, 2026-12-12, in Docker (stack `hb-s0010`):**
+- `ruff check .`: all checks passed. `ruff format --check .`: 106 files already formatted.
+- `mypy app`: no issues in 44 source files. `mypy --explicit-package-bases -p tests.tenancy`: no issues in 8 source files.
+- `pytest`: **425 passed** (tenancy suite 72 passed: 63 before plus 8 route-discovery self-tests and the every-env scan test; `tests/test_table_registry.py` 4, down from 7).
+- `docker compose --profile e2e run --rm --no-deps playwright npm run typecheck` (`make lint-e2e`): clean. `docker compose config --quiet`: OK; the `web` container has aliases `web`, `web-e2e`.
+- e2e three times in a row with the `make e2e` commands (Redis reset, then `docker compose --profile e2e run --rm playwright`) through `web-e2e`: 2 passed each time (desktop and mobile); the `signup_ip` counter is 2 after each run instead of growing.
+- **AC5/AC6 (CI):** PR #8 run https://github.com/dev-gyan-ai/homeboard/actions/runs/49007574206: all 7 jobs green (`lint`, `test-api`, `tenant-isolation`, `test-web`, `check-api`, `e2e` 3m47s, `secrets-scan`); first run ~3 min. These fixes are not yet pushed, so CI has not run them.
+
 ---
+
+**CI evidence (orchestrator, 2026-12-12)**
+- **AC7 / AC10, throwaway PR** [#9](https://github.com/dev-gyan-ai/homeboard/pull/9) (closed unmerged; run 49007617855). It removed the org filter from `orgs.service._load_member_for_update` and added an unrelated failing test.
+  - `tenant-isolation`: red. `IsolationViolation: membership-update-service: A's context reached B's record …` and the same for `membership-delete-service`.
+  - `test-api`: red, separately. `tests/test_throwaway_broken.py::test_deliberately_broken` failed, plus the S0-007 org tests that catch the same leak.
+  - `lint`: red on the throwaway file.
+  - `check-api`, `test-web`, `e2e` and `secrets-scan`: green.
+  - Each failing job ran on its own and showed its own reason; the PR's status was failing.
+  - This deliberately differs from the planned proof (break only `test-api` and keep `tenant-isolation` green): the leak turned both jobs red, each for its own reason. Since the jobs have no `needs:`, they ran independently.
+  - Artifacts uploaded on failure: `tenant-isolation-49007617855-1`, `test-api-49007617855-1`, `lint-49007617855-1`.
+  - Branch protection can't be enforced on this private repo without GitHub Pro/Team (the API returns "Upgrade to GitHub Pro or make this repository public"). The settings are documented in `.github/CONTRIBUTING.md`; the human decides whether to upgrade.
+- **AC8, timings:**
+  - Cold run 49006799528: 2 min 57 s (17:56:13 → 17:59:10), but its `e2e` job failed at image build after 30 s (no `e2e/package.json` yet), so it excludes the slowest job. Full green run on d09a852 (run 49010424563): 2 min 32 s.
+  - Warm run 49007574206 (all 7 jobs green, `e2e` 3 min 47 s): 3 min 51 s.
+  - Both are well under 15 min.
+- **AC5 / AC6:** run 49007574206, all 7 jobs green.
 
 ## Review
 *(code-reviewer)*
+
+**code-reviewer, round 1 (2026-12-12): CHANGES REQUESTED.** Full review: [docs/reviews/S0-010-review-1.md](../reviews/S0-010-review-1.md). 1 blocking finding, 9 advisory.
+- **B1:** `harness.py:245-248`: route discovery silently skips everything that isn't an `APIRoute` (mounted sub-apps, `add_route` routes, WebSockets). A probe in the `api` container confirmed a mounted tenant route goes unseen, so AC2 fails open. Fix: report non-API routes unless they are on a framework allowlist, and add self-tests.
+- Verified sound: the isolation assertions (positive control, raw-SQL snapshot, 404-only, UUID leak scan), the AC4 self-test, table discovery against the migrated DB, and the CI basics (permissions, no secrets, SHA pins match their tags). Tenancy suite 63 passed; e2e 2 passed locally; PR #8 run 49007574206: all 7 jobs green.
+- Evidence still owed for round 2: AC7/AC10 throwaway PR (a red check, and `test-api` red with `tenant-isolation` green in the same run), AC8 cold and warm times, and the artifact list of a failed run. Details are in the review file.
+
+**code-reviewer, round 2 (2026-12-12): APPROVE.** Full review: [docs/reviews/S0-010-review-2.md](../reviews/S0-010-review-2.md). 0 blocking findings, 4 advisory.
+- **B1 is fixed.** Route discovery now reports mounts (and every route inside them), raw Starlette routes, WebSocket, host and `frontend(...)` routes, and routes are checked across every `APP_ENV`. The docs exemption requires FastAPI's own endpoint, and an impostor `/docs` route is still reported. Self-tests plus a container probe confirm this, including nested mounts and `APIRouter.mount`. Round-1 advisories A1, A2, A3, A4, A5, A7, A8 and A9 are applied; A6 is carried as advisory.
+- **Checks:** backend 425 passed; ruff, mypy (app and tests.tenancy) and e2e tsc clean; web 144 passed, with lint and typecheck clean; e2e 2/2 locally, after the `make e2e` rate-limit reset. PR #8 on `d09a852` (run 49010424563): all 7 checks green.
+- **CI evidence checked against `gh`:**
+  - AC7/AC10 are proven by PR #9 and run 49007617855: `tenant-isolation` failed with `IsolationViolation` and `test-api` failed on its own.
+  - AC8: the artifacts contain `compose.log` and the junit files.
+  - Advisories: the "cold" run 49006799528 excluded `e2e` (it failed after 30 s at image build), so reword the timing (A1). Note the AC10 variant (A2), and commit the evidence block (A3).
+- **Human decision:** branch protection can't be enforced on the private repo without GitHub Pro/Team. Acknowledge the gap or upgrade.

@@ -1,0 +1,220 @@
+# CI (S0-010): the same `make` / `docker compose` commands a developer runs locally.
+# Every service is a container with the dummy values from .env.example: no secrets are used.
+# Job names are the required status checks (see .github/CONTRIBUTING.md); keep them unique across
+# all workflows. No path filters, so required checks never sit in "skipped".
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # One artifact name per job and run attempt; logs show plain progress.
+  ARTIFACT_SUFFIX: ${{ github.run_id }}-${{ github.run_attempt }}
+  BUILDKIT_PROGRESS: plain
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-stack
+        with:
+          targets: api,web
+      - name: Lint and type-check (backend and frontend)
+        run: make lint
+      - name: Collect compose logs
+        if: failure()
+        run: docker compose logs --no-color > compose.log 2>&1 || true
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: lint-${{ env.ARTIFACT_SUFFIX }}
+          path: |
+            compose.log
+            backend/.ci-artifacts
+            frontend/.ci-artifacts
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  test-api:
+    name: test-api
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-stack
+        with:
+          targets: api
+          cache-export: api
+      - name: Backend tests (without the isolation suite)
+        run: make test-core ARGS=--junitxml=.ci-artifacts/junit-core.xml
+      - name: Collect compose logs
+        if: failure()
+        run: docker compose logs --no-color > compose.log 2>&1 || true
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-api-${{ env.ARTIFACT_SUFFIX }}
+          path: |
+            compose.log
+            backend/.ci-artifacts
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # AC10: its own job, so it runs (and reports) even when other backend tests fail.
+  tenant-isolation:
+    name: tenant-isolation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-stack
+        with:
+          targets: api
+      - name: Tenant-isolation suite
+        run: make test-isolation ARGS=--junitxml=.ci-artifacts/junit-isolation.xml
+      - name: Collect compose logs
+        if: failure()
+        run: docker compose logs --no-color > compose.log 2>&1 || true
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tenant-isolation-${{ env.ARTIFACT_SUFFIX }}
+          path: |
+            compose.log
+            backend/.ci-artifacts
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  test-web:
+    name: test-web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # web depends on api in compose, so both images are needed.
+      - uses: ./.github/actions/setup-stack
+        with:
+          targets: api,web
+          cache-export: web
+      - name: Frontend unit tests
+        run: make test-web
+      - name: Collect compose logs
+        if: failure()
+        run: docker compose logs --no-color > compose.log 2>&1 || true
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-web-${{ env.ARTIFACT_SUFFIX }}
+          path: |
+            compose.log
+            frontend/.ci-artifacts
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  check-api:
+    name: check-api
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-stack
+        with:
+          targets: api,web
+      # compose starts api through depends_on; the script retries until the schema is served.
+      - name: Generated API client is current
+        run: make check-api
+      - name: Collect compose logs
+        if: failure()
+        run: docker compose logs --no-color > compose.log 2>&1 || true
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: check-api-${{ env.ARTIFACT_SUFFIX }}
+          path: compose.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  e2e:
+    name: e2e
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-stack
+        with:
+          targets: api,web,playwright
+          cache-export: playwright
+      - name: Type-check the Playwright tests
+        run: make lint-e2e
+      - name: Start the stack
+        run: docker compose up -d --wait web api mailpit
+      - name: Apply migrations
+        run: make migrate
+      - name: Playwright end-to-end tests
+        run: make e2e
+      - name: Collect compose logs
+        if: failure()
+        run: docker compose logs --no-color > compose.log 2>&1 || true
+      - name: Upload logs and Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-${{ env.ARTIFACT_SUFFIX }}
+          path: |
+            compose.log
+            e2e/playwright-report
+            e2e/test-results
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 7
+
+  secrets-scan:
+    name: secrets-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # full history
+          persist-credentials: false
+      - uses: ./.github/actions/setup-stack
+        with:
+          targets: tools
+          cache-export: tools
+      - name: gitleaks over the full git history
+        run: make secrets-scan
