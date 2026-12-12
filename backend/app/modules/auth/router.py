@@ -24,7 +24,11 @@ from app.modules.auth.cookies import (
 )
 from app.modules.auth.schemas import (
     AcceptedResponse,
+    AuthConfigResponse,
     ForgotPasswordRequest,
+    MagicLinkConsumeRequest,
+    MagicLinkRequest,
+    MagicLinkSignInResponse,
     MeResponse,
     ResetPasswordRequest,
     SignInRequest,
@@ -189,3 +193,59 @@ async def resend_verification(
 ) -> AcceptedResponse:
     await service.request_verification_email(db, rl, jobs, principal)
     return AcceptedResponse()
+
+
+# --- Magic sign-in links (S0-009) ----------------------------------------------------------
+
+
+@router.post("/magic-link", status_code=202, responses=_RATE_LIMITED)
+async def request_magic_link(
+    body: MagicLinkRequest,
+    request: Request,
+    db: DbSession,
+    rl: RateLimiterDep,
+    jobs: JobQueueDep,
+    settings: SettingsDep,
+) -> AcceptedResponse:
+    """Email a sign-in link if the address belongs to an account. The response is the same
+    either way; more than 5 requests per email (or 20 per IP) in 15 minutes give 429."""
+    await service.request_sign_in_link(
+        db,
+        rl,
+        jobs,
+        email=body.email,
+        redirect=body.redirect,
+        ip=client_ip(request, settings),
+    )
+    return AcceptedResponse()
+
+
+@router.post("/magic-link/consume", responses=_TOKEN_ERRORS)
+async def consume_magic_link(
+    body: MagicLinkConsumeRequest,
+    request: Request,
+    response: Response,
+    db: DbSession,
+    settings: SettingsDep,
+) -> MagicLinkSignInResponse:
+    """Spend a sign-in link (only when the user presses Continue) and sign in."""
+    issued, redirect = await service.sign_in_with_link(
+        db,
+        settings,
+        token=body.token,
+        ip=client_ip(request, settings),
+        user_agent=_user_agent(request),
+    )
+    set_session_cookies(response, issued, settings)
+    return MagicLinkSignInResponse(
+        me=await service.get_me(db, user_id=issued.user_id), redirect=redirect
+    )
+
+
+# --- Public sign-in configuration ----------------------------------------------------------
+
+
+@router.get("/config")
+async def get_config(settings: SettingsDep) -> AuthConfigResponse:
+    """What the sign-in screen may offer. `providers` is filled in by S0-008."""
+    return AuthConfigResponse(providers=[], dev_login=settings.dev_login_enabled)

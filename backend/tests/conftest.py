@@ -27,6 +27,9 @@ os.environ.update(
         "CLIENT_IP_HEADER": "x-test-client-ip",
         "SMTP_HOST": os.environ.get("SMTP_HOST", "mailpit"),
         "RESEND_API_KEY": "",
+        # .env may enable the local shortcut; it is refused outside APP_ENV=local.
+        "DEV_LOGIN": "false",
+        "MAGIC_LINK_TTL_MINUTES": "30",
     }
 )
 os.environ.setdefault("UPSTASH_REDIS_REST_URL", "http://redis-http:80")

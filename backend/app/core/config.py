@@ -4,7 +4,14 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from pydantic import AliasChoices, Field, ValidationError, ValidationInfo, field_validator
+from pydantic import (
+    AliasChoices,
+    Field,
+    ValidationError,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -57,6 +64,10 @@ class Settings(BaseSettings):
     smtp_host: str | None = None
     smtp_port: int = 1025
     email_from: str = "Builders <no-reply@builders.local>"
+
+    # --- Magic links and the local dev-login shortcut (S0-009) ---
+    magic_link_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
+    dev_login: bool = False
 
     # --- Background jobs ---
     jobs_backend: Literal["qstash", "inline"] = "qstash"
@@ -133,6 +144,22 @@ class Settings(BaseSettings):
     @classmethod
     def _empty_to_none(cls, value: object) -> object:
         return None if value == "" else value
+
+    @field_validator("dev_login", mode="before")
+    @classmethod
+    def _empty_dev_login_is_false(cls, value: object) -> object:
+        return False if value == "" else value
+
+    @model_validator(mode="after")
+    def _dev_login_only_locally(self) -> "Settings":
+        if self.dev_login and self.app_env != "local":
+            raise ValueError("DEV_LOGIN=true is only allowed when APP_ENV=local")
+        return self
+
+    @property
+    def dev_login_enabled(self) -> bool:
+        """The dev-login shortcut is live: the flag is on AND the environment is local."""
+        return self.dev_login and self.app_env == "local"
 
     @property
     def cookie_secure(self) -> bool:

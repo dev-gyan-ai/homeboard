@@ -20,6 +20,8 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
         "APP_BASE_URL",
         "JOBS_BACKEND",
         "JOBS_CALLBACK_BASE_URL",
+        "DEV_LOGIN",
+        "MAGIC_LINK_TTL_MINUTES",
     ):
         monkeypatch.delenv(name, raising=False)
     # the other required variables
@@ -184,3 +186,54 @@ def test_client_ip_header_required_behind_a_proxy(clean_env: pytest.MonkeyPatch)
         clean_env.setenv("CLIENT_IP_HEADER", "x-real-ip")
         assert load_settings().client_ip_header == "x-real-ip"
         clean_env.delenv("CLIENT_IP_HEADER")
+
+
+# --- S0-009: DEV_LOGIN and magic-link TTL ------------------------------------------------
+
+
+@pytest.mark.parametrize("env", ["test", "preview", "staging", "production"])
+def test_dev_login_refused_outside_local(clean_env: pytest.MonkeyPatch, env: str) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    clean_env.setenv("APP_ENV", env)
+    clean_env.setenv("DEV_LOGIN", "true")
+    with pytest.raises(SettingsError, match="DEV_LOGIN=true is only allowed when APP_ENV=local"):
+        load_settings()
+    clean_env.setenv("DEV_LOGIN", "false")
+    assert load_settings().dev_login_enabled is False  # the same settings start without it
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"), [("true", True), ("1", True), ("false", False), ("", False)]
+)
+def test_dev_login_allowed_locally(clean_env: pytest.MonkeyPatch, raw: str, expected: bool) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    clean_env.setenv("APP_ENV", "local")
+    clean_env.setenv("DEV_LOGIN", raw)
+    settings = load_settings()
+    assert settings.dev_login is expected
+    assert settings.dev_login_enabled is expected
+
+
+def test_dev_login_defaults_off(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    clean_env.setenv("APP_ENV", "local")
+    assert load_settings().dev_login is False
+
+
+def test_dev_login_enabled_needs_local_even_if_validation_is_bypassed(
+    test_settings: Settings,
+) -> None:
+    forced = test_settings.model_copy(update={"dev_login": True})  # app_env stays "test"
+    assert forced.dev_login_enabled is False
+
+
+def test_magic_link_ttl_configurable(clean_env: pytest.MonkeyPatch) -> None:
+    clean_env.setenv("DATABASE_URL", "postgresql://u:p@h/db")
+    clean_env.setenv("APP_ENV", "local")
+    assert load_settings().magic_link_ttl_minutes == 30
+    clean_env.setenv("MAGIC_LINK_TTL_MINUTES", "45")
+    assert load_settings().magic_link_ttl_minutes == 45
+    for bad in ("0", "-5", "1441", "1e3", "thirty"):
+        clean_env.setenv("MAGIC_LINK_TTL_MINUTES", bad)
+        with pytest.raises(SettingsError, match="MAGIC_LINK_TTL_MINUTES"):
+            load_settings()

@@ -83,3 +83,45 @@ class MeResponse(BaseModel):
             " else null."
         ),
     )
+
+
+# --- Magic sign-in links and the local dev-login shortcut (S0-009) ------------------------
+
+Redirect = Annotated[str, Field(max_length=2000)]
+
+
+class MagicLinkRequest(BaseModel):
+    email: Email
+    redirect: Redirect | None = Field(
+        default=None,
+        description="Same-site path to open after signing in; anything else becomes '/'.",
+    )
+
+
+class MagicLinkConsumeRequest(BaseModel):
+    token: Annotated[str, Field(min_length=1, max_length=200, repr=False)]
+
+
+class MagicLinkSignInResponse(BaseModel):
+    me: MeResponse
+    redirect: str = Field(description="Safe same-site path to navigate to.")
+
+
+class DevLoginUser(BaseModel):
+    user_id: UUID
+    email: str
+    name: str
+    organizations: list[str] = Field(description="Names of the user's organizations.")
+
+
+class DevLoginRequest(BaseModel):
+    user_id: UUID
+
+
+class AuthConfigResponse(BaseModel):
+    providers: list[Literal["google", "apple"]] = Field(
+        default_factory=list, description="Social sign-in providers configured here (S0-008)."
+    )
+    dev_login: bool = Field(
+        default=False, description="The local 'Log in as...' shortcut is available."
+    )

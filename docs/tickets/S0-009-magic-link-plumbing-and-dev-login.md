@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-progress |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | M13/M14 groundwork, developer tooling |
 | Size | S |
@@ -168,3 +168,76 @@ All four are email-verified. Two organizations give S0-010 and manual testing a 
 **Work split and order:**
 1. backend-dev: settings and validator; `sign_in` purpose and services; job; template; endpoints; dev router (local-only mount); `/auth/config` field; `app/seed.py` and the `make seed` target; README seed credentials; tests.
 2. frontend-dev: `make gen-api`; request-link and landing routes; `DevLoginPanel`; tests.
+
+---
+
+## Build notes
+*(backend-dev, step 1: backend only; the frontend half is still open)*
+
+**What changed**
+- `backend/app/core/config.py`: `magic_link_ttl_minutes` (`MAGIC_LINK_TTL_MINUTES`, default 30, bounded 1 to 1440) and `dev_login` (`DEV_LOGIN`, default `False`; an empty value means false). A `model_validator(mode="after")` rejects `dev_login` unless `app_env == "local"` with "DEV_LOGIN=true is only allowed when APP_ENV=local"; `load_settings()` turns it into `SettingsError`, so Uvicorn and Vercel refuse to start. New property `dev_login_enabled` (flag **and** local), used by every guard.
+- `backend/app/modules/auth/models.py`: `TokenPurpose.SIGN_IN = "sign_in"`. No migration (`alembic check`: no new operations).
+- `backend/app/modules/auth/service.py`:
+  - `issue_token`/`consume_token` were already purpose- and scope-aware since S0-006 (`scope IS NOT DISTINCT FROM :scope`, mismatch gives `token_invalid` and nothing is consumed); AC5 is now tested.
+  - `request_sign_in_link(db, rl, jobs, *, email, redirect, ip)`: normalizes the email, `hit("magic_email")` > 5 gives 429, then `hit("magic_ip")` > 20 gives 429, otherwise always enqueues `auth.send_sign_in_link {email, redirect: safe_redirect(redirect)}`. No DB lookup on the request path.
+  - `send_sign_in_link(db, sender, settings, *, email, redirect)` (job body): unknown email does nothing; otherwise `issue_token(purpose=sign_in, scope=None, scope_data={"redirect": ...}, ttl=MAGIC_LINK_TTL_MINUTES)` and the `sign_in_link` email with `{APP_BASE_URL}/auth/magic#token=<token>`.
+  - `sign_in_with_link(db, settings, *, token, ip, user_agent) -> (IssuedSession, redirect)`: atomic consume, user must exist with the same email (else `token_invalid`), sets `email_verified_at` if null, `create_session(method=magic_link)`, audit `auth.sign_in.succeeded {method: "magic_link"}`, returns the stored redirect through `safe_redirect`.
+  - `list_dev_login_users` (50, ordered by email, with organization names) and `dev_login` (404 unless `dev_login_enabled`, 404 for unknown user, `create_session(method=dev_login)`, audit `auth.dev_login` with `metadata {"dev_login": true, "method": "dev_login"}`).
+  - `find_user_by_email(db, *, email) -> UserOut | None` (public, for the seed; never exposed to anonymous callers).
+- `backend/app/jobs/auth.py` + `registry.py`: `SignInLinkPayload {email, redirect}` (no token) and the `auth.send_sign_in_link` job.
+- `backend/app/templates/email/sign_in_link.{subject,txt,html}.j2`: "Your sign-in link"; "This link expires in N minutes and works once."
+- `backend/app/modules/auth/router.py`: `POST /api/v1/auth/magic-link` (202 `AcceptedResponse`, 429), `POST /api/v1/auth/magic-link/consume` (200 `MagicLinkSignInResponse{me, redirect}` + session cookies; 400 `token_used`/`token_expired`/`token_invalid`), `GET /api/v1/auth/config` (`AuthConfigResponse{providers: [], dev_login}`). All under the CSRF-checked `/api/v1`. No GET route touches link tokens.
+- `backend/app/modules/auth/dev_router.py` (new, `tags=["auth"]`, in the OpenAPI schema): `GET /api/v1/auth/dev-login/users`, `POST /api/v1/auth/dev-login`. `app/main.py` includes it in the CSRF-checked v1 router **only when `app_env == "local"`**.
+- `backend/app/modules/auth/schemas.py`: `MagicLinkRequest`, `MagicLinkConsumeRequest` (token `repr=False`, max 200), `MagicLinkSignInResponse`, `DevLoginUser`, `DevLoginRequest`, `AuthConfigResponse`.
+- `backend/app/seed.py` (new): `run_seed(db, settings) -> SeedResult`, idempotent (existing users, organizations and memberships are skipped), services only (`auth.create_user`, `auth.find_user_by_email`, `orgs.create_organization`, `orgs.list_memberships`, `orgs.system_add_member`). `main()` refuses unless `APP_ENV=local` (exit 2). The four users and two organizations from the design; shared password `local-password-1`; all email-verified.
+- `Makefile`: `make seed` runs `docker compose run --rm api python -m app.seed`. `README.md`: "Seed data (local only)" section with the credentials table, password and DEV_LOGIN notes. `.env.example`: `DEV_LOGIN=true` (local default, with the refusal explained) and a commented `MAGIC_LINK_TTL_MINUTES`.
+- `backend/tests/conftest.py`: forces `DEV_LOGIN=false` and `MAGIC_LINK_TTL_MINUTES=30` for the test process, because `.env` now enables DEV_LOGIN and the tests run with `APP_ENV=test` (which would otherwise refuse to start). `tests/test_settings.py`'s `clean_env` also clears both variables.
+
+**Deviations**
+- `request_sign_in_link` and `send_sign_in_link` also take `jobs` and `settings` respectively (the design's signatures omitted them), matching the S0-006 password-reset functions.
+- Settings tests live in the existing `backend/tests/test_settings.py` (there is no `tests/core/test_settings.py`; adding one would duplicate the `clean_env` fixture).
+- Sign-in links are **not superseded** by newer ones (unlike password reset): superseding marks older rows consumed, so opening an older email would wrongly say "already used". Each link still works once and expires; covered by `test_older_links_stay_valid_after_requesting_another`.
+- `/auth/config` is created here with `providers: []` because S0-008 is being built in parallel. Merge note: S0-008 defines the same `AuthConfigResponse{providers, dev_login}` shape; keep S0-008's `providers` value and this ticket's `dev_login=settings.dev_login_enabled`. Both tickets add settings and `.env.example` lines in separate blocks.
+- A `SettingsError` from the model validator is labelled `SETTINGS (Value error, DEV_LOGIN=true is only allowed when APP_ENV=local)`; it names `DEV_LOGIN` in the message (the loader labels model-level errors generically). If other variables are also invalid, pydantic reports those first, and startup is still refused.
+
+**For frontend-dev** (operation IDs from the local OpenAPI; `make gen-api` against the local stack picks up the dev-login routes whether `DEV_LOGIN` is on or off):
+- `auth_request_magic_link`: `POST /api/v1/auth/magic-link` `{email, redirect?}` → 202 `{status: "accepted"}`; 429 `rate_limited` with `Retry-After` seconds; 422 for an invalid email or a redirect over 2000 characters.
+- `auth_consume_magic_link`: `POST /api/v1/auth/magic-link/consume` `{token}` → 200 `{me: MeResponse, redirect: string}` + cookies (the CSRF cookie rotates); 400 with `error.code` `token_used` | `token_expired` | `token_invalid`.
+- `auth_get_config`: `GET /api/v1/auth/config` → `{providers: ("google"|"apple")[], dev_login: boolean}`.
+- `auth_list_dev_login_users`: `GET /api/v1/auth/dev-login/users` → `DevLoginUser[] {user_id, email, name, organizations: string[]}`; 404 when disabled.
+- `auth_dev_login`: `POST /api/v1/auth/dev-login` `{user_id}` → 200 `MeResponse` + cookies; 404 when disabled or unknown user.
+- Email link format: `{APP_BASE_URL}/auth/magic#token=<token>`.
+
+**Pre-review checklist**
+- Races: consume is one atomic `UPDATE … WHERE consumed_at IS NULL AND expires_at > now() RETURNING` (`test_concurrent_consumes_sign_in_once`: 5 parallel consumes on committed rows, exactly one session). Rate limits use atomic `INCR` before enqueueing (`test_parallel_requests_send_at_most_five`: 30 parallel requests, 5 enqueued).
+- Secrets: tokens are 256-bit `secrets` values stored only as HMAC hashes (`test_token_stored_only_as_hash`); the token is in the URL fragment, never in the job payload (`test_job_payload_carries_no_token_and_a_safe_redirect`), audit metadata or logs; request schemas use `repr=False`; Sentry already scrubs `token` and drops request bodies.
+- Input edge cases: empty, overlong, wrong-type, non-ASCII-digit and NUL tokens, invalid or overlong emails, `1e309`, overlong or non-string redirects, and malformed `user_id` values all give 4xx through the real routes.
+- Tenancy: n/a. These are person-level tokens on the existing global `auth_tokens` table; no new tables.
+- Money: n/a.
+- Errors: every failure is a non-2xx in the standard envelope (400 token codes, 404, 422, 429, 403 CSRF).
+- AuthZ: magic-link endpoints are public by design and CSRF-checked (403 tests); dev-login has three guards (startup refusal, local-only mount, handler check) with 404 and route-absence tests.
+- Secret comparisons: token lookup is by keyed hash equality in the database (no plaintext comparison); nothing new compares secrets in Python.
+- No enumeration: identical 202 body, no cookies and the same code path for known and unknown emails; unknown emails are rate-limited the same way.
+
+## Test evidence
+*(backend-dev)*
+
+Commands, all run in Docker from the worktree (`COMPOSE_PROJECT_NAME=hb-s0009`):
+- `docker compose run --rm api ruff check .`: All checks passed.
+- `docker compose run --rm api ruff format --check .`: 104 files already formatted.
+- `docker compose run --rm api mypy app`: Success, no issues found in 46 source files.
+- `docker compose run --rm api pytest`: **422 passed**, 0 failed (2 existing Sentry deprecation warnings). 71 tests are new: `tests/auth/test_magic_link.py` 39, `tests/auth/test_dev_login.py` 16, `tests/auth/test_tokens.py` 2, `tests/test_seed.py` 3, `tests/test_settings.py` +11.
+- `docker compose run --rm api alembic upgrade head`, then `alembic check`: "No new upgrade operations detected" (no migration in this ticket).
+- Manual, local stack: `python -m app.seed` twice (4 users, 2 organizations, 2 extra memberships; then 0/0/0). With `APP_ENV=production DEV_LOGIN=true` (valid secret and IP header), `import app.main` fails with the DEV_LOGIN `SettingsError`. `APP_ENV=staging python -m app.seed` exits 2. Through QStash and Mailpit: `POST /magic-link` for `owner.acme@example.com` gave 202; the "Your sign-in link" email arrived with `/auth/magic#token=` and "expires in 30 minutes"; consume gave 200 with `me`; a second consume gave 400 `token_used`. `GET /auth/config` gave `{"providers":[],"dev_login":false}`, and `GET /auth/dev-login/users` gave 404 with `DEV_LOGIN` unset; the local OpenAPI lists both dev-login paths.
+
+| AC | Backend tests |
+|---|---|
+| AC1 | `test_magic_link.py::test_request_identical_for_known_and_unknown`, `::test_request_normalizes_email`, `::test_job_payload_carries_no_token_and_a_safe_redirect` |
+| AC2 | `::test_consume_signs_in_and_returns_redirect`, `::test_unsafe_redirect_becomes_root` (4 cases), `::test_missing_redirect_becomes_root`, `::test_second_use_returns_token_used`, `::test_issued_link_stays_unconsumed_until_consume`, `::test_no_get_route_touches_link_tokens`, `::test_older_links_stay_valid_after_requesting_another`, `::test_consume_verifies_the_email`, `::test_link_for_changed_address_is_invalid`, `::test_consume_requires_csrf`, `::test_concurrent_consumes_sign_in_once` |
+| AC3 | `::test_expired_link`, `::test_link_expires_after_configured_ttl`, `::test_tampered_link`, `::test_password_reset_token_rejected_at_magic_consume`, `::test_token_stored_only_as_hash`, `::test_consume_bad_input_is_4xx`, `tests/test_settings.py::test_magic_link_ttl_configurable` |
+| AC4 | `::test_sixth_request_429_and_no_email`, `::test_unknown_email_is_limited_the_same_way`, `::test_per_ip_limit`, `::test_parallel_requests_send_at_most_five`, `::test_request_bad_input_is_422` |
+| AC5 | `test_tokens.py::test_purpose_mismatch_rejected_and_not_consumed`, `::test_scope_mismatch_rejected` |
+| AC6 | frontend (open) |
+| AC7 | `test_dev_login.py::test_list_and_login_when_enabled`, `::test_list_is_capped_at_fifty`, `::test_unknown_user_404`, `::test_bad_user_id_is_422`, `::test_dev_login_requires_csrf`, `::test_local_openapi_includes_dev_login_whether_on_or_off`, `tests/test_seed.py::test_seed_creates_two_orgs_idempotently`, `::test_seeded_users_sign_in_with_the_documented_password`, `::test_main_refuses_outside_local`; `test_magic_link.py::test_auth_config_reports_dev_login_off_in_test` |
+| AC8 | `tests/test_settings.py::test_dev_login_refused_outside_local` (test, preview, staging, production), `::test_dev_login_allowed_locally`, `::test_dev_login_defaults_off`, `::test_dev_login_enabled_needs_local_even_if_validation_is_bypassed`; `test_dev_login.py::test_disabled_returns_404`, `::test_routes_absent_outside_local` (4 environments, flag forced on), `::test_routes_absent_from_test_app` |
+| AC9 | `test_dev_login.py::test_dev_login_audited` |

@@ -30,7 +30,7 @@ help:
 	@echo   make test-web        Run frontend tests - from S0-005
 	@echo   make gen-api         Regenerate the API client - from S0-005
 	@echo   make check-api       Check the API client is current - from S0-005
-	@echo   make seed            Load demo data - from S0-009
+	@echo   make seed            Load local seed users and organizations - from S0-009
 	@echo   make e2e             Run Playwright end-to-end tests - extra arguments: ARGS=...
 	@echo   make ci              lint, lint-e2e, test, test-web, check-api in order - what CI runs
 
@@ -118,7 +118,7 @@ check-api:
 	docker compose run --rm web npm run check:api
 
 seed:
-	$(error seed is not available yet: it arrives with S0-009)
+	docker compose run --rm api python -m app.seed
 
 # Needs the stack up and migrated: make up, make migrate.
 # The first line clears the local stack's rate-limit counters (keys `rl:local:*`, RATE_LIMIT_PREFIX

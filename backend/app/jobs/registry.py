@@ -19,4 +19,5 @@ JOBS: dict[str, JobSpec] = {
     "auth.send_verification_email": JobSpec(auth.UserPayload, auth.send_verification_email),
     "auth.send_password_reset_email": JobSpec(auth.EmailPayload, auth.send_password_reset_email),
     "auth.send_sign_up_notice": JobSpec(auth.SignUpNoticePayload, auth.send_sign_up_notice),
+    "auth.send_sign_in_link": JobSpec(auth.SignInLinkPayload, auth.send_sign_in_link),
 }

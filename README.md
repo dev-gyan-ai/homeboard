@@ -21,6 +21,21 @@ Self-serve construction management platform for small builders and remodelers.
 
 Until S0-004 lands, step 4 does not work yet.
 
+### Seed data (local only)
+
+`make seed` (plain: `docker compose run --rm api python -m app.seed`) creates two organizations and four email-verified users. It is idempotent (run it again any time) and refuses to run unless `APP_ENV=local`.
+
+| Email | Organization | Role |
+|---|---|---|
+| `owner.acme@example.com` | Acme Builders | owner |
+| `pm.acme@example.com` | Acme Builders | project_manager |
+| `field.acme@example.com` | Acme Builders | field |
+| `owner.beta@example.com` | Beta Remodeling | owner |
+
+All four share the password **`local-password-1`** (public, local only). With `DEV_LOGIN=true` in `.env` (the default in `.env.example`), the sign-in screen also shows a "Log in as…" list for one-click sign-in. The app refuses to start with `DEV_LOGIN=true` unless `APP_ENV=local`.
+
+Sign-in links ("Email me a sign-in link") arrive in Mailpit and expire after `MAGIC_LINK_TTL_MINUTES` (default 30).
+
 ## The local stack
 
 `docker compose up -d` starts the whole product environment. Host ports bind to `127.0.0.1` only (set `BIND_ADDRESS=0.0.0.0` in `.env` to reach it from a phone on your network).
@@ -103,7 +118,7 @@ One row per Makefile target, in the same order as `make help`. The plain command
 | `make test-web` | frontend unit tests | `docker compose run --rm web npm test` | S0-005 |
 | `make gen-api` | regenerate the TypeScript API client | `docker compose run --rm web npm run gen:api` | S0-005 |
 | `make check-api` | check the API client is current | `docker compose run --rm web npm run check:api` | S0-005 |
-| `make seed` | load demo data | `docker compose run --rm api python -m app.seed` | S0-009 |
+| `make seed` | load the local seed users and organizations (see "Seed data") | `docker compose run --rm api python -m app.seed` | S0-009 |
 | `make e2e` | Playwright end-to-end tests (`ARGS=` adds Playwright arguments; needs `make up` and `make migrate` first). Clears the local rate-limit counters first, so repeated runs don't hit the sign-up limit | `docker compose exec -T redis sh -c "redis-cli --scan --pattern 'rl:local:*' | xargs -r redis-cli DEL > /dev/null"`<br>`docker compose --profile e2e run --rm playwright` | S0-010 |
 | `make ci` | what CI runs, in order (CI runs them as separate jobs) | the `lint` commands, then `lint-e2e`, `test`, `test-web` and `check-api` | S0-010 |
 
