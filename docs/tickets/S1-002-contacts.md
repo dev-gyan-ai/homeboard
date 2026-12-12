@@ -184,10 +184,23 @@ Interface implemented exactly as in the Technical approach (names, signatures, r
 
 **API contract for frontend-dev:** operationIds `contacts_list_contacts` (GET /api/v1/contacts?q&type&cursor&limit, `ContactPage{items,next_cursor}`), `contacts_create_contact` (POST, 201 `ContactOut`, 409 `ContactDuplicateConflict{error{code:"possible_duplicate"},duplicates[ContactSummary]}`, 422), `contacts_get_contact`, `contacts_update_contact` (PATCH, only sent fields change, null clears), `contacts_archive_contact` (DELETE, 204). 403 for Field/Client/Sub, 404 for foreign or unknown ids (PATCH/DELETE of an archived contact is 404; GET still works with `archived: true`). Validation errors: `details[].field` is `body.<field>`; name-or-company error is on `body.name`.
 
+**Frontend (frontend-dev, 2026-12-12)**
+
+Files: `frontend/src/features/contacts/` (`ContactsPage`, `ContactList`, `ContactLinks`, `ContactForm`, `DuplicateContactDialog`, `ArchiveContactButton`, `NewContactPage`, `ContactDetailPage`, `ContactPicker`, `queries.ts`, `schemas.ts`, test helper `testData.ts`); new thin routes `routes/_builder/contacts/new.tsx` and `$contactId.tsx` (both `RequirePermission` on `contacts.manage`); regenerated `api/schema.d.ts` and `routeTree.gen.ts`. The S1-001 route file `contacts/index.tsx` is untouched. `app/placeholders.test.tsx`: removed the `/contacts` "coming soon" row (the screen is real now); the Field not-allowed row stays.
+
+- `q` and `type` live in the URL (Zod-parsed inside `ContactsPage`, invalid values ignored); search box debounced 250 ms; type filter is a native `<select>`; list is cards below `md`, table from `md`, with `Load more`; "Add contact" header button is sticky.
+- Create and edit share `ContactForm` (RHF + Zod mirror of AC2). A 409 `possible_duplicate` opens `DuplicateContactDialog` (Open link per duplicate, Save anyway resubmits with `confirm_duplicate: true`, Go back). Server 422 field errors map to plain wording (never raw validator text); other failures show a friendly alert and never a success toast.
+- Detail page has Edit mode (PATCH) and Archive (alert dialog, DELETE); archived contacts are read-only; 404 shows "Contact not found".
+- `ContactPicker` exported as specified (`{ kind: "existing", contact } | { kind: "new", name }`); needs `contacts.manage`. It uses `role="combobox"` on the input with `role="listbox"` / `role="option"` results and arrow/Enter keys.
+- Deviation (small): the type selector is three native radio inputs styled as a segmented control (keyboard and screen-reader friendly), not a custom widget.
+- Mobile 375 px: single column, `h-11` controls, 44 px links; not checked in a real browser (no browser available here), only by class assertions.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
 **Backend (Docker, worktree S1-002):** `ruff check` and `ruff format --check` clean; `mypy app` clean (88 files); `mypy --explicit-package-bases -p tests.tenancy` clean; `pytest` 923 passed (new: `tests/contacts/` plus the `contact` tenancy resource, its 2 service actions and the POST scoped-route proof); `alembic downgrade 60fe6178a92d` then `upgrade head` then `alembic check` clean (no drift). Includes a real-concurrency test (6 parallel sessions create one contact).
+
+**Frontend (Docker, worktree S1-002):** `npm test` 40 files, 365 tests passed (new: `schemas.test.ts`, `ContactsPage.test.tsx` for AC3/AC6/AC9/AC10, `ContactForm.test.tsx` for AC1/AC2/AC5, `ContactDetail.test.tsx` for AC4, `ContactPicker.test.tsx`); `npm run lint`, `typecheck`, `format:check` clean; `npm run check:api` "API client is up to date".
 
 ---
 

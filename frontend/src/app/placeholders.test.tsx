@@ -22,7 +22,6 @@ beforeEach(() => {
 describe("placeholder screens (S1-001 AC2)", () => {
   it.each([
     ["/leads", "Leads"],
-    ["/contacts", "Contacts"],
     ["/projects", "Projects"],
   ])("%s shows its heading and the coming-soon empty state", async (path, heading) => {
     renderRoute(path, signedInAs("owner"));
