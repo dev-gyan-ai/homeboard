@@ -29,6 +29,12 @@ The **main session is the orchestrator** (engineering manager). It calls the spe
 
 **Pipeline per ticket:** PLAN (PM) → DESIGN (CTO) → *gate: human approves the ticket* → BUILD (backend, then frontend) → VERIFY (tests in Docker) → REVIEW → FIX loop (at most 2 rounds, then escalate to the human) → PR → *gate: human merges*.
 
+**Fast track (the human asked for speed, 2026-12-12):**
+- **Plan ahead:** while one sprint is being built, the PM and CTO plan and design the next sprint in the background. The human still approves its tickets.
+- **Parallel builds:** approved tickets whose dependencies are `done` and that touch different files are built at the same time, each in its own git worktree and branch. Two tickets that edit the same files are never built in parallel.
+- **Light review** for small, low-risk tickets (size S, no auth, tenancy, money, signatures, permissions or migrations of existing data): one review round, and related small tickets may be reviewed together. **Full review** (up to 2 rounds) stays mandatory for anything touching auth, tenancy, money, signatures, permissions or client visibility.
+- **Merging:** the human has delegated merging of reviewer-approved PRs whose checks pass. Critical decisions (money, credentials, accounts, production data, mission or tech-stack changes, scope changes, unresolved blocking findings) still go to the human.
+
 Slash commands: `/plan-sprint <n>`, `/build-ticket <id>`, `/review`, `/phase-gate <n>`.
 
 **Ticket status values:** `draft` → `designed` → `approved` → `in-progress` → `in-review` → `done` (or `blocked`).

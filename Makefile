@@ -9,14 +9,14 @@ help:
 	@echo   make hooks-run       Run all hooks against the whole repo
 	@echo   make hooks-selftest  Prove the hook and tooling setup works
 	@echo   make secrets-scan    Scan the full git history for secrets
-	@echo   make build           Build all images - from S0-003
-	@echo   make up              Start the stack - from S0-003
-	@echo   make down            Stop the stack - from S0-003
-	@echo   make reset           Stop the stack and delete its data - from S0-003
-	@echo   make logs            Follow the stack logs - from S0-003
-	@echo   make smoke           Run the stack smoke check - from S0-003
-	@echo   make lock-api        Refresh backend/uv.lock - from S0-003
-	@echo   make lock-web        Refresh frontend/package-lock.json - from S0-003
+	@echo   make build           Build all images
+	@echo   make up              Start the stack
+	@echo   make down            Stop the stack
+	@echo   make reset           Stop the stack and delete its data
+	@echo   make logs            Follow the stack logs
+	@echo   make smoke           Run the stack smoke check
+	@echo   make lock-api        Refresh backend/uv.lock
+	@echo   make lock-web        Refresh frontend/package-lock.json
 	@echo   make migrate         Apply database migrations - from S0-004
 	@echo   make migration       Create a migration with m=message - from S0-004
 	@echo   make test            Run backend tests - from S0-004
@@ -44,28 +44,28 @@ secrets-scan:
 	docker compose run --rm tools gitleaks git --redact --config .gitleaks.toml
 
 build:
-	$(error build is not available yet: it arrives with S0-003)
+	docker compose build
 
 up:
-	$(error up is not available yet: it arrives with S0-003)
+	docker compose up -d
 
 down:
-	$(error down is not available yet: it arrives with S0-003)
+	docker compose down
 
 reset:
-	$(error reset is not available yet: it arrives with S0-003)
+	docker compose down -v --remove-orphans
 
 logs:
-	$(error logs is not available yet: it arrives with S0-003)
+	docker compose logs -f --tail=200
 
 smoke:
-	$(error smoke is not available yet: it arrives with S0-003)
+	docker compose run --rm --no-deps api python -m devtools.smoke
 
 lock-api:
-	$(error lock-api is not available yet: it arrives with S0-003)
+	docker compose run --rm tools sh -c "cd backend && uv lock"
 
 lock-web:
-	$(error lock-web is not available yet: it arrives with S0-003)
+	docker compose run --rm tools sh -c "cd frontend && npm install --package-lock-only"
 
 migrate:
 	$(error migrate is not available yet: it arrives with S0-004)

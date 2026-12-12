@@ -13,11 +13,53 @@ Self-serve construction management platform for small builders and remodelers.
 |---|---|---|
 | 1. Create your env file | `cp .env.example .env` | `cp .env.example .env` (PowerShell: `Copy-Item .env.example .env`) |
 | 2. Enable git hooks | `make hooks` | `git config core.hooksPath tools/git-hooks` then `docker compose build tools` |
-| 3. Start the stack (from S0-003) | `make up` | `docker compose up -d` |
+| 3. Start the stack | `make up` | `docker compose up -d` |
 | 4. Apply migrations (from S0-004) | `make migrate` | `docker compose run --rm api alembic upgrade head` |
-| 5. Open the app (from S0-005) | | http://localhost:5173 |
+| 5. Open the app | | http://localhost:5173 |
 
-Until S0-003 to S0-005 land, only steps 1 and 2 work.
+**Step 1 must come first.** Every `docker compose` command, including `make hooks` and the git hooks, reads `.env`, and compose stops with "env file not found" if it is missing.
+
+Until S0-004 lands, step 4 does not work yet.
+
+## The local stack
+
+`docker compose up -d` starts the whole product environment. Host ports bind to `127.0.0.1` only (set `BIND_ADDRESS=0.0.0.0` in `.env` to reach it from a phone on your network).
+
+| Service | URL from your machine | What it is |
+|---|---|---|
+| `web` | http://localhost:5173 | React app (Vite dev server) |
+| `api` | http://localhost:8000 (docs at `/docs`) | FastAPI backend |
+| `mailpit` | http://localhost:8025 | Inbox for every email the app sends |
+| `minio` | console http://localhost:9001 (login `builders` / `builders-local-secret`), S3 API http://localhost:9000 | Local stand-in for Cloudflare R2 |
+| `mock-oidc` | http://localhost:8090/google/.well-known/openid-configuration | Fake Google sign-in server |
+| `postgres` | `localhost:5432`, database `builders` | Dev database, kept in a Docker volume |
+| `postgres-test` | not published | Empty database for tests (in memory, wiped on every start), never shares data with `postgres` |
+| `redis`, `redis-http` | `redis-http` at http://localhost:8079 | Cache and its Upstash-style REST proxy |
+| `qstash` | http://localhost:8088 | Local job queue; calls back the `api` |
+| `cron` | none | Calls `/api/cron/*` on the schedule in `vercel.json` (plus a local-only heartbeat) |
+| `minio-init` | none | One-shot: creates the storage bucket, then exits |
+| `stripe-cli` | none | Only with `docker compose --profile stripe up stripe-cli` |
+
+Check everything with `make smoke` (plain: `docker compose run --rm --no-deps api python -m devtools.smoke`). It prints PASS or FAIL per service and exits non-zero if any fail. `docker compose ps` should show every service `healthy` (`minio-init` exits 0).
+
+Your edits show up without a rebuild: `backend/` and `frontend/` are bind-mounted and both servers reload. Rebuild (`make build`) only after changing `backend/uv.lock` or `frontend/package-lock.json` (the web container also notices a changed lockfile and re-installs on start).
+
+`docker compose down` keeps your data (the `postgres` and `minio` volumes); `make reset` deletes it.
+
+### Port already in use
+
+If `docker compose up` fails with "port is already allocated", set another host port in `.env` and run `docker compose up -d` again. The variables are `WEB_PORT`, `API_PORT`, `POSTGRES_PORT`, `REDIS_HTTP_PORT`, `QSTASH_PORT`, `MINIO_PORT`, `MINIO_CONSOLE_PORT`, `MAILPIT_UI_PORT` and `MOCK_OIDC_PORT`. Containers talk to each other on fixed internal ports, so only the host side changes. Two follow-ups: if you change `MOCK_OIDC_PORT`, also change the port inside `GOOGLE_OIDC_ISSUER`; if you change `MINIO_PORT`, also change `S3_PUBLIC_ENDPOINT_URL`.
+
+### Windows notes
+
+- Keep `WATCH_POLLING=true` (the default) when the clone is on NTFS (`C:\...`): Windows bind mounts do not deliver file-change events. Set it to `false` when the clone lives inside the WSL2 filesystem (faster, less CPU).
+- Use Docker Desktop with the WSL2 backend.
+
+### Time to first run
+
+Target: from a clean clone (`cp .env.example .env`, then `docker compose up -d`) to a working http://localhost:5173 in under 30 minutes on a normal connection, not counting the one-time download of base images.
+
+Measured 2026-12-11 on Windows 11 with Docker Desktop (WSL2 backend), fast broadband, base images already pulled: all project images and volumes removed, then `docker compose build --no-cache` took 21 s and `docker compose up -d` until http://localhost:5173 returned 200 took 20 s, 41 s in total. The first start also installs Python and npm packages (inside that figure); a slow connection or the base-image pull adds a few minutes, so the 30-minute target holds with a wide margin.
 
 ## Repository layout
 
@@ -31,7 +73,7 @@ tools/      developer tooling only (hook runner image, git hook shims, hook scri
 
 ## Commands
 
-One row per Makefile target, in the same order as `make help`. The plain command is the recipe verbatim: multi-step targets list each command in order, so run them one by one and stop at the first failure. The commands run unchanged in bash, zsh and PowerShell. Git Bash on Windows needs a tweak for the `docker run -v ... -w ...` rows, see the note under the table. A PR that adds or changes a Makefile target updates its row here.
+One row per Makefile target, in the same order as `make help`. The plain command is the recipe verbatim: multi-step targets list each command in order, so run them one by one and stop at the first failure. The commands run unchanged in bash, zsh and PowerShell. Git Bash on Windows rewrites container paths, see the note under the table. A PR that adds or changes a Makefile target updates its row here.
 
 | make target | what it does | plain command(s) | available from |
 |---|---|---|---|
@@ -46,8 +88,8 @@ One row per Makefile target, in the same order as `make help`. The plain command
 | `make reset` | stop the stack and delete its data | `docker compose down -v --remove-orphans` | S0-003 |
 | `make logs` | follow the logs | `docker compose logs -f --tail=200` | S0-003 |
 | `make smoke` | stack smoke check | `docker compose run --rm --no-deps api python -m devtools.smoke` | S0-003 |
-| `make lock-api` | refresh `backend/uv.lock` | `docker run --rm -v "${PWD}/backend:/srv/backend" -w /srv/backend ghcr.io/astral-sh/uv:0.13.14-python3.12-bookworm-slim uv lock` | S0-003 |
-| `make lock-web` | refresh `frontend/package-lock.json` | `docker run --rm -v "${PWD}/frontend:/srv/frontend" -w /srv/frontend node:22.24.0-bookworm-slim npm install --package-lock-only` | S0-003 |
+| `make lock-api` | refresh `backend/uv.lock` | `docker compose run --rm tools sh -c "cd backend && uv lock"` | S0-003 |
+| `make lock-web` | refresh `frontend/package-lock.json` | `docker compose run --rm tools sh -c "cd frontend && npm install --package-lock-only"` | S0-003 |
 | `make migrate` | apply database migrations | `docker compose run --rm api alembic upgrade head` | S0-004 |
 | `make migration` | create a migration (`m=<message>`) | `docker compose run --rm api alembic revision --autogenerate -m "<message>"` | S0-004 |
 | `make test` | backend tests (append extra pytest arguments if needed) | `docker compose run --rm api pytest` | S0-004 |
@@ -61,7 +103,7 @@ One row per Makefile target, in the same order as `make help`. The plain command
 | `make seed` | load demo data | `docker compose run --rm api python -m app.seed` | S0-009 |
 | `make e2e` | Playwright end-to-end tests (append extra Playwright arguments if needed) | `docker compose --profile e2e run --rm playwright` | S0-010 |
 
-**Git Bash on Windows:** MSYS rewrites container paths such as `-w /srv/backend`. For the `lock-api` and `lock-web` rows, prefix the command with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)` instead of `${PWD}`, or run them in PowerShell, where they work unchanged.
+**Git Bash on Windows:** MSYS rewrites arguments that look like Unix paths (for example `-w /srv/backend` or `--entrypoint /bin/sh`). No row above passes a container path, so they all work as written. If you run your own `docker run -v ... -w ...` command, prefix it with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)` instead of `${PWD}`, or use PowerShell.
 
 Targets marked with a later ticket print "not available yet" and exit non-zero under `make` until that ticket lands.
 

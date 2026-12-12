@@ -1,0 +1,47 @@
+[project]
+name = "builders-backend"
+version = "0.0.0"
+description = "Builders Management backend (S0-003 placeholder; S0-004 expands it)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "httpx>=0.28",
+]
+
+[dependency-groups]
+dev = [
+    "watchfiles>=1.0",
+    "croniter>=6.0",
+    "boto3>=1.35",
+    "psycopg[binary]>=3.2",
+    "pytest>=8.3",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+# Filled by S0-004 (alembic, sqlalchemy) for the prod image.
+migrate = []
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"devtools/**" = ["S101", "S311"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "--import-mode=importlib"
