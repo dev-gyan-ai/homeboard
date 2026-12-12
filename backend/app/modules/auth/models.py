@@ -40,6 +40,7 @@ class RevokedReason(StrEnum):
     PASSWORD_RESET = "password_reset"  # noqa: S105
     PASSWORD_CHANGED = "password_changed"  # noqa: S105
     PASSWORD_REMOVED = "password_removed"  # noqa: S105
+    ACCOUNT_RECLAIMED = "account_reclaimed"  # a provider proved the email (S0-008)
 
 
 class TokenPurpose(StrEnum):

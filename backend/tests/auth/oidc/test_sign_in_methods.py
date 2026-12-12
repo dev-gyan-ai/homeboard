@@ -11,7 +11,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import NotFoundError
+from app.core.errors import NotFoundError, UnauthenticatedError
 from app.core.tenancy import Principal
 from app.modules.audit.models import AuditLog
 from app.modules.auth import identity_service
@@ -33,6 +33,14 @@ async def _actions(db: AsyncSession, user_id: UUID) -> list[str]:
         .order_by(AuditLog.created_at, AuditLog.id)
     )
     return list((await db.execute(stmt)).scalars())
+
+
+async def _live_session(db: AsyncSession, settings: Settings, user_id: UUID) -> UUID:
+    issued = await auth_service.create_session(
+        db, settings, user_id=user_id, method=AuthMethod.PASSWORD, ip=None, user_agent=None
+    )
+    await db.commit()
+    return issued.session_id
 
 
 async def _add_identity(db: AsyncSession, user_id: UUID, subject: str | None = None) -> UUID:
@@ -316,10 +324,28 @@ async def test_service_also_scopes_to_the_caller(
     identity = await _add_identity(db_session, victim.id)
     await _add_identity(db_session, victim.id)
     attacker = await make_user(db_session, settings)
+    session = await _live_session(db_session, settings, attacker.id)
     with pytest.raises(NotFoundError):
         await identity_service.unlink_identity(
-            db_session, principal_of(attacker), identity_id=identity, ip=None, user_agent=None
+            db_session,
+            principal_of(attacker, session),
+            identity_id=identity,
+            ip=None,
+            user_agent=None,
         )
+
+
+async def test_service_refuses_a_revoked_session(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    """Sign-in-method changes re-check the caller's session under the user's row lock."""
+    user = await make_user(db_session, settings)
+    await _add_identity(db_session, user.id)
+    with pytest.raises(UnauthenticatedError):
+        await identity_service.remove_password(
+            db_session, principal_of(user, uuid.uuid4()), ip=None, user_agent=None
+        )
+    assert await db_session.get(PasswordCredential, user.id) is not None
 
 
 @pytest.mark.parametrize(
@@ -354,12 +380,13 @@ async def test_account_writes_need_csrf(
 @pytest.fixture
 async def committed_two_method_user(
     test_engine: AsyncEngine, test_settings: Settings
-) -> AsyncIterator[tuple[UUID, UUID]]:
+) -> AsyncIterator[tuple[UUID, UUID, UUID]]:
     async with AsyncSession(test_engine, expire_on_commit=False) as db:
         user = await make_user(db, test_settings)
         identity_id = await _add_identity(db, user.id)
+        session_id = await _live_session(db, test_settings, user.id)
     try:
-        yield user.id, identity_id
+        yield user.id, identity_id, session_id
     finally:
         async with AsyncSession(test_engine) as db:
             await db.execute(delete(AuditLog).where(AuditLog.actor_user_id == user.id))
@@ -368,11 +395,11 @@ async def committed_two_method_user(
 
 
 async def test_parallel_removals_keep_one_method(
-    test_engine: AsyncEngine, committed_two_method_user: tuple[UUID, UUID]
+    test_engine: AsyncEngine, committed_two_method_user: tuple[UUID, UUID, UUID]
 ) -> None:
-    user_id, identity_id = committed_two_method_user
+    user_id, identity_id, session_id = committed_two_method_user
     principal = Principal(
-        user_id=user_id, session_id=uuid.uuid4(), email="any@example.com", email_verified=True
+        user_id=user_id, session_id=session_id, email="any@example.com", email_verified=True
     )
 
     async def remove_password() -> str:

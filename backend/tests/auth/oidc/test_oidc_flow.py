@@ -3,6 +3,7 @@
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -29,6 +30,7 @@ from tests.auth.oidc.fake_provider import (
     start,
 )
 from tests.factories import make_org, make_user
+from tests.helpers.auth import signed_in_client
 from tests.helpers.client import ApiClient
 
 
@@ -120,8 +122,31 @@ async def test_link_intent_requires_a_signed_in_user(
 ) -> None:
     response = await start(client, intent="link", redirect="/settings/account")
     assert response.status_code == 302
-    assert location_of(response) == ("/sign-in", {})
+    assert location_of(response) == ("/sign-in", {"redirect": "/settings/account"})
     assert "oidc_tx" not in cookies_of(response)
+
+
+async def test_link_with_an_expired_access_cookie_returns_with_session_expired(
+    app: FastAPI, provider: FakeProvider, db_session: AsyncSession, settings: Settings
+) -> None:
+    """Review A3: settings page open past the access TTL. No silent bounce: back to the page
+    with `session_expired`; after the SPA refreshes, the same click works."""
+    user = await make_user(db_session, settings)
+    async with await signed_in_client(app, db_session, user.id) as browser:
+        browser.cookies.delete("access_token")  # expired: the browser dropped it
+        response = await start(browser, intent="link", redirect="/settings/account")
+        assert response.status_code == 302
+        assert location_of(response) == (
+            "/settings/account",
+            {"error": "session_expired", "provider": "google"},
+        )
+        assert "oidc_tx" not in cookies_of(response)
+        assert provider.requests == []  # never left for the provider
+
+        assert (await browser.post("/api/v1/auth/refresh")).status_code == 204
+        retried = await start(browser, intent="link", redirect="/settings/account")
+        assert retried.status_code == 302
+        assert retried.headers["location"].startswith(f"{ISSUER}/authorize?")
 
 
 # --- AC2: new identity -------------------------------------------------------------------
@@ -311,7 +336,7 @@ async def test_link_to_unverified_account_removes_password(
         .scalars()
         .all()
     )
-    assert revoked == ["password_removed"]
+    assert revoked == ["account_reclaimed"]
 
 
 async def test_token_without_email_cannot_sign_up(

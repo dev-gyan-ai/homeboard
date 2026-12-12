@@ -9,6 +9,7 @@ Nothing here logs or raises with token values: `OidcError.reason` is a short fix
 """
 
 import hmac
+import math
 import time
 import warnings
 from dataclasses import dataclass, field
@@ -344,6 +345,17 @@ def _normalize_email(value: object) -> str | None:
         return None
 
 
+def _time_claim(value: object) -> float:
+    """A NumericDate: a finite JSON number (not a bool or a string; NaN would pass every
+    comparison)."""
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise OidcError("token_invalid")
+    result = float(value)
+    if not math.isfinite(result):
+        raise OidcError("token_invalid")
+    return result
+
+
 def validate_id_token(
     id_token: str,
     *,
@@ -355,7 +367,8 @@ def validate_id_token(
     leeway_s: int = ID_TOKEN_LEEWAY_S,
 ) -> IdTokenClaims:
     """Signature (RS256/ES256 only), exact `iss`, `aud` contains the client ID, `azp` when
-    present, `exp`/`iat` with leeway against `now`, `nonce`, non-empty `sub`."""
+    present, `exp`/`iat` (and `nbf` when present) with leeway against `now`, `nonce`,
+    non-empty `sub`."""
     try:
         header = jwt.get_unverified_header(id_token)
     except jwt.PyJWTError as exc:
@@ -392,14 +405,14 @@ def validate_id_token(
         raise OidcError("token_invalid") from exc
 
     current = now.timestamp()
-    try:
-        exp = float(claims["exp"])
-        iat = float(claims["iat"])
-    except (TypeError, ValueError) as exc:
-        raise OidcError("token_invalid") from exc
+    exp = _time_claim(claims["exp"])
+    iat = _time_claim(claims["iat"])
     if current > exp + leeway_s:
         raise OidcError("token_expired")
     if iat > current + leeway_s:
+        raise OidcError("token_not_yet_valid")
+    # `nbf` is optional in OIDC; when present it gets the same leeway
+    if "nbf" in claims and _time_claim(claims["nbf"]) > current + leeway_s:
         raise OidcError("token_not_yet_valid")
     azp = claims.get("azp")
     if azp is not None and azp != client_id:

@@ -86,6 +86,32 @@ def test_leeway_is_60_seconds(rsa_key: rsa.RSAPrivateKey) -> None:
     assert info.value.reason == "token_expired"
 
 
+def test_nbf_is_checked_with_the_same_leeway(rsa_key: rsa.RSAPrivateKey) -> None:
+    """Review A4: `nbf` is optional, but honored when present."""
+    keys = _keys(public_jwk(rsa_key, "key-1", "RS256"))
+    now = int(time.time())
+    token = _token(rsa_key, iat=now, exp=now + 600, nbf=now + 100)
+    assert _validate(token, keys, datetime.fromtimestamp(now + 41, UTC)).subject == "sub-1"
+    with pytest.raises(oidc.OidcError) as info:
+        _validate(token, keys, datetime.fromtimestamp(now + 39, UTC))
+    assert info.value.reason == "token_not_yet_valid"
+    assert _validate(_token(rsa_key, nbf=now - 5), keys).subject == "sub-1"
+
+
+@pytest.mark.parametrize("claim", ["exp", "iat", "nbf"])
+@pytest.mark.parametrize("value", ["1999999999", True, None, [1], float("nan"), float("inf")])
+def test_time_claims_must_be_finite_numbers(
+    rsa_key: rsa.RSAPrivateKey, claim: str, value: object
+) -> None:
+    """NaN would pass every comparison (a token that never expires); strings and bools aren't
+    NumericDates."""
+    keys = _keys(public_jwk(rsa_key, "key-1", "RS256"))
+    token = _token(rsa_key, **{claim: value})  # None is a JSON null
+    with pytest.raises(oidc.OidcError) as info:
+        _validate(token, keys)
+    assert info.value.reason == "token_invalid"
+
+
 def test_jwk_with_another_algorithm_cannot_verify(rsa_key: rsa.RSAPrivateKey) -> None:
     keys = _keys(public_jwk(rsa_key, "key-1", "RS512"))
     with pytest.raises(oidc.OidcError) as info:

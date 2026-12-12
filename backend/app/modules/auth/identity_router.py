@@ -35,7 +35,7 @@ from app.core.security import client_ip, new_token, safe_redirect
 from app.core.tenancy import CurrentPrincipal, Principal
 from app.modules.auth import identity_service, oidc
 from app.modules.auth import service as auth_service
-from app.modules.auth.cookies import ACCESS_COOKIE, set_session_cookies
+from app.modules.auth.cookies import ACCESS_COOKIE, REFRESH_COOKIE, set_session_cookies
 from app.modules.auth.identity_service import OIDC_CANCELLED, OIDC_FAILED
 from app.modules.auth.schemas import SetPasswordRequest, SignInMethodsResponse
 
@@ -47,6 +47,12 @@ RateLimiterDep = Annotated[RateLimiter, Depends(get_rate_limiter)]
 OidcTransportFactory = Callable[[Settings, oidc.ProviderConfig], httpx.AsyncBaseTransport]
 
 _MAX_PARAM = 4096
+# Generous per-IP cap on the public callback (a whole office behind one NAT signing in at once
+# stays well under it). Beyond it nothing is audited, so junk hits can't flood `audit_log`.
+OIDC_CALLBACK_WINDOW_S = 900
+OIDC_CALLBACK_MAX_PER_IP = 60
+RATE_LIMITED = "rate_limited"
+SESSION_EXPIRED = "session_expired"
 _CANCEL_ERRORS = frozenset({"access_denied", "user_cancelled_authorize"})
 _BUSINESS_RULE: dict[int | str, dict[str, object]] = {
     422: {
@@ -144,7 +150,15 @@ async def oidc_start(
     if intent == "link":
         principal = await _optional_principal(request, db, settings)
         if principal is None:
-            return RedirectResponse(_app_url(settings, "/sign-in"), status_code=302)
+            if request.cookies.get(REFRESH_COOKIE):
+                # Access cookie expired (or revoked) but the browser may still hold a session:
+                # go back to the page with a message; the SPA refreshes there and the user can
+                # simply try again. (Not /sign-in: a signed-in visitor is bounced straight on,
+                # which would drop the message.)
+                target = _with_query(redirect, error=SESSION_EXPIRED, provider=provider)
+            else:
+                target = _with_query("/sign-in", redirect=redirect)
+            return RedirectResponse(_app_url(settings, target), status_code=302)
 
     tx = oidc.OidcTransaction(
         provider=provider,
@@ -201,6 +215,16 @@ async def oidc_callback(
             user_agent=user_agent,
         )
         response = RedirectResponse(_failure_location(settings, code, known, tx), status_code=303)
+        _clear_tx_cookie(response, settings)
+        return response
+
+    # 0. per-IP cap, before anything is audited (fails open if Redis is down)
+    hits = await rl.hit("oidc_callback_ip", ip or "unknown", OIDC_CALLBACK_WINDOW_S)
+    if hits > OIDC_CALLBACK_MAX_PER_IP:
+        _log.warning("oidc_callback_rate_limited", provider=known)
+        response = RedirectResponse(
+            _app_url(settings, _with_query("/sign-in", error=RATE_LIMITED)), status_code=303
+        )
         _clear_tx_cookie(response, settings)
         return response
 

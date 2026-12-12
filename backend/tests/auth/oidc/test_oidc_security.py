@@ -86,6 +86,11 @@ async def future_token(client: ApiClient, provider: FakeProvider, _: Settings) -
     return await _begin(client, provider)
 
 
+async def future_nbf(client: ApiClient, provider: FakeProvider, _: Settings) -> dict[str, str]:
+    provider.claim_overrides = {"nbf": int(time.time()) + 3600}
+    return await _begin(client, provider)
+
+
 async def wrong_audience(client: ApiClient, provider: FakeProvider, _: Settings) -> dict[str, str]:
     provider.claim_overrides = {"aud": "someone-else"}
     return await _begin(client, provider)
@@ -161,6 +166,7 @@ ATTACKS: dict[str, tuple[Attack, str]] = {
     "expired_cookie": (expired_cookie, "transaction_invalid"),
     "expired_token": (expired_token, "token_expired"),
     "future_iat": (future_token, "token_not_yet_valid"),
+    "future_nbf": (future_nbf, "token_not_yet_valid"),
     "wrong_audience": (wrong_audience, "token_audience"),
     "wrong_azp": (wrong_azp, "token_audience"),
     "wrong_issuer": (wrong_issuer, "token_issuer"),
