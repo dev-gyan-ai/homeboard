@@ -19,6 +19,8 @@ from app.modules.leads.schemas import LeadStatusChangeIn
 from tests.helpers.client import ApiClient
 from tests.leads.leadkit import LEADS, Org, client_for, contact, lead, member, new_org
 
+Z = "00000000-0000-0000-0000-000000000000"
+
 
 @dataclass
 class Book:
@@ -354,6 +356,29 @@ async def test_bad_query_params_are_422(
         ("created_at", ["2026-12-12T10:00:00+00:00", "not-a-uuid"]),
         ("estimated_value", [5, "00000000-0000-0000-0000-000000000000"]),
         ("estimated_value", ["1.00", None]),
+        # Review round 1 (B1): values Python accepts but asyncpg or Postgres would reject at
+        # execute time (a 500 before the fix), plus formats the server never writes.
+        ("created_at", ["0001-01-01T00:00:00+05:00", Z]),
+        ("created_at", ["9999-12-31T23:59:59-05:00", Z]),
+        ("created_at", ["2026-12-12T10:00:00+01:00", Z]),
+        ("created_at", ["2026-12-12 10:00:00+00:00", Z]),
+        ("created_at", ["2026-12-12T10:00:00Z", Z]),
+        ("estimated_value", ["1E-100000", Z]),
+        ("estimated_value", ["0E-100000", Z]),
+        ("estimated_value", ["1E-20", Z]),
+        ("estimated_value", ["999999999999.999", Z]),
+        ("estimated_value", ["1000000000000.00", Z]),
+        ("estimated_value", ["NaN", Z]),
+        ("estimated_value", ["-NaN", Z]),
+        ("estimated_value", ["sNaN", Z]),
+        ("estimated_value", ["Infinity", Z]),
+        ("estimated_value", ["-Infinity", Z]),
+        ("estimated_value", ["10", Z]),
+        ("estimated_value", ["10.5", Z]),
+        ("estimated_value", [" 10.00", Z]),
+        ("estimated_value", ["\u0661\u0660.00", Z]),
+        ("projected_sale_date", ["20270101", Z]),
+        ("projected_sale_date", ["2027-W01-1", Z]),
     ],
 )
 async def test_bad_cursor_is_422(
@@ -364,13 +389,62 @@ async def test_bad_cursor_is_422(
     cursor_values: list[Any],
 ) -> None:
     org = await new_org(db_session, settings)
-    await lead(db_session, org.ctx)
+    await lead(db_session, org.ctx, estimated_value="10.00")
+    cursor = encode_cursor(cursor_values)
     async with await client_for(app, db_session, org.owner.id, org.id) as c:
-        response = await c.get(LEADS, params={"sort": sort, "cursor": encode_cursor(cursor_values)})
+        responses = [
+            await c.get(LEADS, params={"sort": sort, "order": order, "cursor": cursor})
+            for order in ("desc", "asc")
+        ]
         garbage = await c.get(LEADS, params={"cursor": "!!!"})
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["code"] == "invalid_cursor"
+    for response in responses:
+        assert response.status_code == 422, response.text
+        assert response.json()["error"]["code"] == "invalid_cursor"
     assert garbage.status_code == 422
+
+
+@pytest.mark.parametrize(
+    ("sort", "raw"),
+    [
+        ("estimated_value", "-1"),  # the null sentinel
+        ("estimated_value", "0.00"),
+        ("estimated_value", "999999999999.99"),
+        ("projected_sale_date", "0001-01-01"),  # the null sentinel
+        ("projected_sale_date", "9999-12-31"),
+        ("created_at", "2026-12-12T10:00:00+00:00"),
+        ("created_at", "2026-12-12T10:00:00.123456+00:00"),
+        ("created_at", "0001-01-01T00:00:00+00:00"),
+        ("created_at", "9998-12-31T23:59:59.999999+00:00"),
+    ],
+)
+async def test_cursor_formats_the_server_writes_are_accepted(
+    app: FastAPI, db_session: AsyncSession, settings: Settings, sort: str, raw: str
+) -> None:
+    org = await new_org(db_session, settings)
+    await lead(db_session, org.ctx, estimated_value="10.00")
+    cursor = encode_cursor([raw, Z])
+    async with await client_for(app, db_session, org.owner.id, org.id) as c:
+        for order in ("desc", "asc"):
+            response = await c.get(LEADS, params={"sort": sort, "order": order, "cursor": cursor})
+            assert response.status_code == 200, response.text
+
+
+async def test_totals_above_one_value_bound(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    """Review B2: two maximum-value leads sum past $1T; the totals stay exact 2-decimal strings
+    and the list still loads (a 500 before the fix)."""
+    org = await new_org(db_session, settings)
+    for _ in range(2):
+        await lead(db_session, org.ctx, estimated_value="999999999999.99")
+    async with await client_for(app, db_session, org.owner.id, org.id) as c:
+        response = await c.get(LEADS)
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["total_count"] == 2
+    assert page["estimated_value_total"] == "1999999999999.98"
+    assert page["open_estimated_value_total"] == "1999999999999.98"
+    assert [i["estimated_value"] for i in page["items"]] == ["999999999999.99"] * 2
 
 
 async def test_valid_foreign_looking_cursor_is_only_a_bound(

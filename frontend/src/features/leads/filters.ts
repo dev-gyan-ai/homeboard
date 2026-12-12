@@ -9,6 +9,7 @@ import {
   type LeadStatus,
   type ProjectType,
 } from "./options";
+import { hasControlChars } from "./schemas";
 
 /** The list filters (S1-003 AC4). Empty strings mean "any". */
 export type LeadListFilters = {
@@ -61,7 +62,15 @@ const searchSchema = z.object({
   source: z.enum(LEAD_SOURCES).optional().catch(undefined),
   salespersonId: z.uuid().optional().catch(undefined),
   projectType: z.enum(PROJECT_TYPES).optional().catch(undefined),
-  q: z.string().trim().max(100).optional().catch(undefined),
+  // Control characters (C0, DEL, C1) are never typed into the search box; the API rejects them,
+  // so a link carrying one is treated as no search.
+  q: z
+    .string()
+    .trim()
+    .max(100)
+    .refine((v) => !hasControlChars(v))
+    .optional()
+    .catch(undefined),
   sort: z.enum(LEAD_SORTS).optional().catch(undefined),
   order: z.enum(["asc", "desc"]).optional().catch(undefined),
   view: z.literal("list").optional().catch(undefined),

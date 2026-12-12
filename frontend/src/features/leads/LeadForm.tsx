@@ -17,6 +17,8 @@ import { LEAD_SOURCES, LEAD_SOURCE_LABELS, PROJECT_TYPES, PROJECT_TYPE_LABELS } 
 import type { Lead } from "./queries";
 import {
   MAX_LEAD_CONTACTS,
+  SALE_DATE_MAX,
+  SALE_DATE_MIN,
   emptyContactRow,
   leadFormSchema,
   leadServerErrors,
@@ -327,6 +329,8 @@ export function LeadForm({
           id={`${id}-date`}
           label="Projected sale date"
           type="date"
+          min={SALE_DATE_MIN}
+          max={SALE_DATE_MAX}
           error={errors.projectedSaleDate?.message}
           {...register("projectedSaleDate")}
         />

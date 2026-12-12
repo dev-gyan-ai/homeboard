@@ -9,12 +9,14 @@ are `NotFoundError`. Contacts are reached only through `contacts.service` and pe
 `system_create_inbound_lead` is the one documented no-user function (S1-006 public form).
 """
 
+import re
 from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
+import structlog
 from sqlalchemy import (
     ColumnElement,
     Date,
@@ -37,7 +39,7 @@ from app.core.pagination import (
     decode_cursor,
     encode_cursor,
 )
-from app.core.permissions import Perm
+from app.core.permissions import Perm, Role
 from app.core.tenancy import TenantContext
 from app.modules.contacts import service as contacts
 from app.modules.contacts.schemas import ContactSummary
@@ -69,6 +71,8 @@ SEARCH_MAX = 100
 
 _NULL_VALUE_SENTINEL = Decimal("-1")
 _NULL_DATE_SENTINEL = date(1, 1, 1)
+
+_log = structlog.get_logger("app.leads")
 
 
 class InvalidSalespersonError(BusinessRuleError):
@@ -521,7 +525,18 @@ async def _filter_conditions(
         match: ColumnElement[bool] = Lead.search_text.like(
             f"%{_escape_like(q.lower())}%", escape="\\"
         )
+        # Known limit (S1-003 review A1): `search_contact_ids` returns at most
+        # `contacts.MAX_SUMMARY_IDS` (500) ids and the contacts interface offers no subquery, so
+        # when more than 500 contacts match `q`, leads reachable only through the other matches
+        # drop out of the results and the totals (title/address matches are unaffected). Fine at
+        # MVP scale; logged so it is visible if it ever happens.
         contact_ids = await contacts.search_contact_ids(db, ctx, q)
+        if len(contact_ids) >= contacts.MAX_SUMMARY_IDS:
+            _log.warning(
+                "lead_search_contact_cap_reached",
+                organization_id=str(ctx.organization_id),
+                cap=contacts.MAX_SUMMARY_IDS,
+            )
         if contact_ids:
             match = or_(
                 match,
@@ -553,7 +568,30 @@ def _sort_value(sort: str, lead: Lead) -> str:
     return lead.created_at.isoformat()
 
 
+# What `_sort_value` writes, and nothing else (ASCII digits only, never `\d`):
+# - estimated_value: str() of a NUMERIC(14,2) Decimal ("1250.00"), or the null sentinel "-1";
+# - projected_sale_date: date.isoformat() ("2027-04-01");
+# - created_at: isoformat() of an asyncpg timestamptz, which is always UTC
+#   ("2026-12-12T10:00:00+00:00" or with 6 fractional digits).
+_CURSOR_MONEY_RE = re.compile(r"-?[0-9]{1,12}\.[0-9]{2}")
+_CURSOR_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_CURSOR_MOMENT_RE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?\+00:00"
+)
+_CURSOR_MONEY_LIMIT = Decimal(10) ** 12  # NUMERIC(14,2): 12 integer digits
+
+
 def _parse_cursor(sort: str, cursor: str | None) -> tuple[Any, UUID] | None:
+    """Turn a client cursor back into `(bound, last_id)` for the keyset WHERE clause.
+
+    Cursors are untrusted, and a value Python accepts can still fail later, at execute time, in
+    asyncpg or Postgres (a datetime pushed out of range by its offset, a decimal with an exponent
+    asyncpg can't encode, a value that overflows NUMERIC(14,2)): that would be a 500. So only the
+    exact formats `_sort_value` writes are accepted, every conversion the driver would do happens
+    here inside the `try`, and any failure is `InvalidCursorError` (422 `invalid_cursor`).
+
+    Later list modules should follow the same pattern (strict format match, then convert and
+    range-check locally) until `app.core.pagination` grows shared typed cursor parsers."""
     values = decode_cursor(cursor, arity=2)
     if values is None:
         return None
@@ -563,17 +601,30 @@ def _parse_cursor(sort: str, cursor: str | None) -> tuple[Any, UUID] | None:
     try:
         last_id = UUID(raw_id)
         if sort == "estimated_value":
-            value: Any = Decimal(raw)
-            if not value.is_finite() or abs(value) >= Decimal(10) ** 12:
+            if raw != str(_NULL_VALUE_SENTINEL) and not _CURSOR_MONEY_RE.fullmatch(raw):
+                raise InvalidCursorError
+            value = Decimal(raw)
+            if (
+                not value.is_finite()
+                or abs(value) >= _CURSOR_MONEY_LIMIT
+                or value.quantize(Decimal("0.01")) != value
+            ):
                 raise InvalidCursorError
             return literal(value, MONEY_SQL), last_id
         if sort == "projected_sale_date":
+            if not _CURSOR_DATE_RE.fullmatch(raw):
+                raise InvalidCursorError
             return literal(date.fromisoformat(raw), Date), last_id
+        if not _CURSOR_MOMENT_RE.fullmatch(raw):
+            raise InvalidCursorError
         moment = datetime.fromisoformat(raw)
         if moment.tzinfo is None:
             raise InvalidCursorError
+        moment = moment.astimezone(UTC)
+        if not 1 <= moment.year <= 9998:
+            raise InvalidCursorError
         return literal(moment, Lead.created_at.type), last_id
-    except (ValueError, InvalidOperation):
+    except (ValueError, OverflowError, InvalidOperation):
         raise InvalidCursorError from None
 
 
@@ -678,6 +729,22 @@ async def _list_items(db: AsyncSession, ctx: TenantContext, page: list[Lead]) ->
 
 # --- System function (no user) ----------------------------------------------------------------
 
+_NO_USER = UUID(int=0)
+
+
+def _system_read_context(organization_id: UUID) -> TenantContext:
+    """A read-only context (only `app.access`, nil user/session/membership ids) used solely to
+    ask the contacts interface whether a contact belongs to `organization_id`. It never reaches
+    a write or an audit row. (The contacts module has no system read function for this yet.)"""
+    return TenantContext(
+        organization_id=organization_id,
+        user_id=_NO_USER,
+        session_id=_NO_USER,
+        membership_id=_NO_USER,
+        role=Role.FIELD,
+        permissions=frozenset({Perm.APP_ACCESS.value}),
+    )
+
 
 async def system_create_inbound_lead(
     db: AsyncSession,
@@ -694,7 +761,15 @@ async def system_create_inbound_lead(
     from a server-resolved record (the form row), never from request input, and `contact_id` from
     `contacts.service.system_get_or_create_by_email` for that same organization. Inserts the lead
     (New, source Website form, origin public_form, unseen, no author), its one primary contact
-    link and a creation history row. With `commit=False` the caller commits."""
+    link and a creation history row. With `commit=False` the caller commits.
+
+    Defensive check (review A3): the contact must belong to `organization_id`, otherwise
+    `NotFoundError` and nothing is written, so a caller bug can't create a cross-tenant link."""
+    found = await contacts.get_contact_summaries(
+        db, _system_read_context(organization_id), [contact_id]
+    )
+    if contact_id not in found:
+        raise NotFoundError("Contact not found.")
     lead = Lead(
         organization_id=organization_id,
         title=title[:TITLE_MAX],

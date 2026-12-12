@@ -424,6 +424,13 @@ async def test_confidence(
         ("notes", "nul\x00"),
         ("projected_sale_date", "2027-02-30"),
         ("projected_sale_date", "tomorrow"),
+        ("projected_sale_date", "2026-12-12T00:00:00"),
+        ("projected_sale_date", "2026-12-12T00:00:00Z"),
+        ("projected_sale_date", "1999-12-31"),
+        ("projected_sale_date", "2101-01-01"),
+        ("projected_sale_date", "0001-01-01"),
+        ("projected_sale_date", "+10000-01-01"),
+        ("projected_sale_date", 20270101),
         ("salesperson_user_id", "not-a-uuid"),
     ],
 )
@@ -771,6 +778,35 @@ async def test_projected_sale_date_roundtrip(
     org = await new_org(db_session, settings)
     created = await lead(db_session, org.ctx, projected_sale_date=date(2027, 1, 31))
     assert created.projected_sale_date == date(2027, 1, 31)
+
+
+async def test_projected_sale_date_range_edges_and_errors(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    """Review A5: dates only (no datetime strings), from 2000-01-01 to 2100-12-31 inclusive;
+    anything else is 422 with a field error on `projected_sale_date`, on create and edit."""
+    org = await new_org(db_session, settings)
+    lead_id = (await lead(db_session, org.ctx)).id
+    body = {"contacts": [{"new_contact": {"name": "A"}, "is_primary": True}]}
+    async with await client_for(app, db_session, org.owner.id, org.id) as c:
+        for edge in ("2000-01-01", "2100-12-31"):
+            created = await c.post(LEADS, json={**body, "projected_sale_date": edge})
+            assert created.status_code == 201, created.text
+            assert created.json()["projected_sale_date"] == edge
+        midnight = await c.post(LEADS, json={**body, "projected_sale_date": "2026-12-12T00:00:00"})
+        early = await c.patch(f"{LEADS}/{lead_id}", json={"projected_sale_date": "1999-12-31"})
+        stamp = await c.patch(
+            f"{LEADS}/{lead_id}", json={"projected_sale_date": "2027-01-01T09:00"}
+        )
+        unchanged = (await c.get(f"{LEADS}/{lead_id}")).json()
+    assert midnight.status_code == 422
+    assert midnight.json()["error"]["details"][0]["field"] == "body.projected_sale_date"
+    assert midnight.json()["error"]["details"][0]["code"] == "date_only"
+    assert early.status_code == 422
+    assert early.json()["error"]["details"][0]["field"] == "body.projected_sale_date"
+    assert early.json()["error"]["details"][0]["code"] == "date_out_of_range"
+    assert stamp.status_code == 422
+    assert unchanged["projected_sale_date"] is None
 
 
 async def _org_row_counts(db: AsyncSession, org_id: UUID) -> dict[str, int]:

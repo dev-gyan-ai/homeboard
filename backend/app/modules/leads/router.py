@@ -54,7 +54,11 @@ async def list_leads(
     limit: LimitParam = DEFAULT_LIMIT,
 ) -> LeadPage:
     """Leads matching the filters (`status` repeatable), searched by title, address, contact
-    name, company, email or phone. Totals cover every matching lead, not just this page."""
+    name, company, email or phone. Totals cover every matching lead, not just this page.
+
+    Known limit: the contact side of `q` considers at most the first 500 matching contacts (by
+    name); leads linked only to further matches are left out. Title and address matches are
+    always complete."""
     filters = LeadFilters(
         statuses=tuple(status or ()),
         source=source,

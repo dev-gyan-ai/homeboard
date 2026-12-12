@@ -5,10 +5,12 @@ Text inputs are trimmed; an empty optional field becomes null. Control character
 allow newlines and tabs. Money comes in as `MoneyInput` (a JSON string) and goes out as `Money`.
 """
 
+import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from decimal import ROUND_HALF_UP, Context, Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -18,13 +20,16 @@ from pydantic import (
     BeforeValidator,
     EmailStr,
     Field,
+    PlainSerializer,
+    PlainValidator,
     StringConstraints,
+    WithJsonSchema,
     field_validator,
     model_validator,
 )
 from pydantic_core import PydanticCustomError
 
-from app.core.money import Money, MoneyInput
+from app.core.money import CENT, Money, MoneyInput
 from app.core.pagination import CursorPage
 from app.modules.contacts.schemas import ContactType
 from app.modules.leads.options import LeadOrigin, LeadSource, LeadStatus, ProjectType
@@ -81,6 +86,65 @@ ContactName = Annotated[
 ]
 Confidence = Annotated[int, Field(ge=0, le=100, strict=True)]
 
+SALE_DATE_MIN = date(2000, 1, 1)
+SALE_DATE_MAX = date(2100, 12, 31)
+_DATE_ONLY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")  # ASCII digits only (never `\d`)
+
+
+def _date_only(value: object) -> object:
+    """A calendar date as `YYYY-MM-DD` (or a `date` from Python); datetimes are rejected rather
+    than silently truncated (pydantic's lax mode would accept "2026-12-12T00:00:00")."""
+    if isinstance(value, datetime):
+        raise PydanticCustomError("date_only", "Enter a date like 2027-04-01, without a time.")
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str) and _DATE_ONLY_RE.fullmatch(value):
+        return value
+    raise PydanticCustomError("date_only", "Enter a date like 2027-04-01, without a time.")
+
+
+def _sale_date_in_range(value: date) -> date:
+    if not SALE_DATE_MIN <= value <= SALE_DATE_MAX:
+        raise PydanticCustomError(
+            "date_out_of_range", "Enter a date between 2000-01-01 and 2100-12-31."
+        )
+    return value
+
+
+SaleDate = Annotated[date, BeforeValidator(_date_only), AfterValidator(_sale_date_in_range)]
+
+
+# --- Output-only aggregate money ----------------------------------------------------------------
+
+_TOTAL_CONTEXT = Context(prec=60)  # a sum of NUMERIC(14,2) values never needs more digits
+
+
+def _money_total(value: object) -> Decimal:
+    if isinstance(value, bool) or not isinstance(value, Decimal | int):
+        raise ValueError("A money total must be a Decimal")
+    result = Decimal(value)
+    if not result.is_finite():
+        raise ValueError("A money total must be finite")
+    return result
+
+
+def _money_total_str(value: Decimal) -> str:
+    result = value.quantize(CENT, rounding=ROUND_HALF_UP, context=_TOTAL_CONTEXT)
+    return f"{Decimal('0.00') if result == 0 else result:f}"
+
+
+MoneyTotal = Annotated[
+    Decimal,
+    PlainValidator(_money_total),
+    PlainSerializer(_money_total_str, return_type=str, when_used="json"),
+    WithJsonSchema({"type": "string", "format": "decimal", "pattern": r"^-?[0-9]+\.[0-9]{2}$"}),
+]
+"""Response-only sum of `Money` values (S1-003 review B2): a 2-decimal string in JSON, never a
+float, and with no 12-digit bound, because a sum of valid NUMERIC(14,2) amounts can pass $1T
+(`Money`'s single-column bound would turn that into a 500). Never use it for input. Kept local to
+leads until another module needs aggregate totals; then move it next to `Money` in
+`app.core.money`."""
+
 
 # --- Requests ---------------------------------------------------------------------------------
 
@@ -129,7 +193,7 @@ class _LeadFields(BaseModel):
     project_type: ProjectType | None = None
     estimated_value: MoneyInput | None = None
     confidence: Confidence | None = None
-    projected_sale_date: date | None = None
+    projected_sale_date: SaleDate | None = None
     salesperson_user_id: UUID | None = None
     notes: OptNotes = None
 
@@ -246,8 +310,8 @@ class LeadPage(CursorPage[LeadListItem]):
     `open_estimated_value_total` counts only open statuses (not Won or Lost)."""
 
     total_count: int
-    estimated_value_total: Money
-    open_estimated_value_total: Money
+    estimated_value_total: MoneyTotal
+    open_estimated_value_total: MoneyTotal
 
 
 class LeadStatusChangeOut(BaseModel):

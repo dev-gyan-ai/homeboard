@@ -134,6 +134,17 @@ describe("Lead list (S1-003 AC4, AC11)", () => {
     expect(screen.getByRole("searchbox", { name: "Search leads" })).toHaveValue("oak");
   });
 
+  it("ignores a search with control characters in the URL instead of failing (review A2)", async () => {
+    const api = stubList(() => jsonResponse(leadPage([dana])));
+    await openList("/leads?source=referral&q=%01");
+    await screen.findAllByRole("link", { name: "Dana kitchen" });
+    const params = listCalls(api)[0] as URLSearchParams;
+    expect(params.get("q")).toBeNull();
+    expect(params.get("source")).toBe("referral");
+    expect(screen.getByRole("searchbox", { name: "Search leads" })).toHaveValue("");
+    expect(screen.queryByText(/couldn't load your leads/i)).not.toBeInTheDocument();
+  });
+
   it("sorts by estimated value and projected sale date", async () => {
     const api = stubList(() => jsonResponse(leadPage([dana])));
     await openList();

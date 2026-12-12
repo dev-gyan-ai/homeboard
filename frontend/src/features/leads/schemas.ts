@@ -18,7 +18,10 @@ export const PRIMARY_MESSAGE = "Mark exactly one contact as primary.";
 export const DUPLICATE_CONTACT_MESSAGE = "This contact is already on the lead.";
 export const CONTACT_COUNT_MESSAGE = `A lead needs between 1 and ${String(MAX_LEAD_CONTACTS)} contacts.`;
 export const SALESPERSON_MESSAGE = "Choose a salesperson from your team.";
-export const DATE_MESSAGE = "Enter a valid date.";
+export const DATE_MESSAGE = "Enter a date between 2000-01-01 and 2100-12-31.";
+// Same range as the API (S1-003 review A5).
+export const SALE_DATE_MIN = "2000-01-01";
+export const SALE_DATE_MAX = "2100-12-31";
 export const CONTACT_NAME_MESSAGE = "Enter the contact's name (up to 120 characters).";
 
 const PHONE_PATTERN = /^[0-9+().\- xX#]*$/;
@@ -93,7 +96,11 @@ export const leadFormSchema = z
       .refine((v) => v === "" || (/^[0-9]{1,3}$/.test(v) && Number(v) <= 100), CONFIDENCE_MESSAGE),
     projectedSaleDate: z
       .string()
-      .refine((v) => v === "" || /^\d{4}-\d{2}-\d{2}$/.test(v), DATE_MESSAGE),
+      .refine(
+        (v) =>
+          v === "" || (/^\d{4}-\d{2}-\d{2}$/.test(v) && v >= SALE_DATE_MIN && v <= SALE_DATE_MAX),
+        DATE_MESSAGE,
+      ),
     salespersonUserId: z.string().nullable(),
     notes: block("Notes", 5000),
   })

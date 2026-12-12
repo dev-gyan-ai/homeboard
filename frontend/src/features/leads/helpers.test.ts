@@ -90,6 +90,15 @@ describe("list filters in the URL (S1-003 AC4)", () => {
     ]);
   });
 
+  it("treats a search with control characters as no search (review A2)", () => {
+    for (const q of ["\u0001", "oak\u0000", "a\tb", "line\nbreak", "\u007f", "x\u0085y"]) {
+      const { filters } = parseLeadsSearch({ q, source: "referral" });
+      expect(filters).toEqual({ ...DEFAULT_LEAD_FILTERS, source: "referral" });
+    }
+    expect(parseLeadsSearch({ q: "  Oak Café  " }).filters.q).toBe("Oak Café");
+    expect(parseLeadsSearch({ q: "x".repeat(101) }).filters.q).toBe("");
+  });
+
   it("sorting alone is not a filter", () => {
     expect(hasActiveFilters({ ...DEFAULT_LEAD_FILTERS, sort: "estimated_value" })).toBe(false);
     expect(hasActiveFilters({ ...DEFAULT_LEAD_FILTERS, q: "x" })).toBe(true);
@@ -149,6 +158,17 @@ describe("lead form rules mirror the backend (S1-003 AC1, AC3)", () => {
     ]);
     expect(messages(valid({ estimatedValue: "1e5" }))).toEqual(["Enter an amount like 1250.00"]);
     expect(toLeadPayload(valid({ estimatedValue: " 1000 " })).estimated_value).toBe("1000");
+  });
+
+  it("accepts a projected sale date from 2000 to 2100 only, like the API (review A5)", () => {
+    for (const value of ["", "2000-01-01", "2027-04-01", "2100-12-31"]) {
+      expect(messages(valid({ projectedSaleDate: value }))).toEqual([]);
+    }
+    for (const value of ["1999-12-31", "2101-01-01", "0001-01-01", "2027-04-01T00:00"]) {
+      expect(messages(valid({ projectedSaleDate: value }))).toEqual([
+        "Enter a date between 2000-01-01 and 2100-12-31.",
+      ]);
+    }
   });
 
   it("accepts confidence 0 to 100 as a whole number only", () => {
@@ -261,7 +281,7 @@ describe("server errors become plain wording (S1-003 AC2, AC3)", () => {
       ["projectType", "Choose a project type from the list."],
       ["estimatedValue", "Amount can't be negative"],
       ["confidence", "Enter a whole number from 0 to 100."],
-      ["projectedSaleDate", "Enter a valid date."],
+      ["projectedSaleDate", "Enter a date between 2000-01-01 and 2100-12-31."],
       ["notes", "Notes can be at most 5000 characters."],
       ["contacts.root", "Each contact can be added only once."],
       ["contacts.1.picked", "Choose a contact or create a new one."],

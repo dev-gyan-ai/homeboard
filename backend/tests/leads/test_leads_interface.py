@@ -155,6 +155,34 @@ async def test_system_create_inbound_lead(
     assert (await leads.get_lead(db_session, org.ctx, lead_id)).updated_at == updated_at
 
 
+async def test_system_create_inbound_lead_rejects_another_orgs_contact(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    """Review A3: a contact from another organization (or an unknown id) is NotFoundError and
+    nothing is written for either organization."""
+    org = await new_org(db_session, settings)
+    other = await new_org(db_session, settings)
+    foreign = await contact(db_session, other.ctx, "Other Org Person")
+    for contact_id in (foreign, uuid4()):
+        with pytest.raises(NotFoundError):
+            await leads.system_create_inbound_lead(
+                db_session,
+                organization_id=org.id,
+                contact_id=contact_id,
+                title="Should not exist",
+                address=None,
+                project_type=None,
+                notes=None,
+            )
+    for model in (Lead, LeadContact, LeadStatusChange):
+        count = await db_session.scalar(
+            select(func.count())
+            .select_from(model)
+            .where(model.organization_id.in_([org.id, other.id]))
+        )
+        assert count == 0
+
+
 async def test_status_change_acknowledges_an_unseen_lead(
     db_session: AsyncSession, settings: Settings
 ) -> None:
