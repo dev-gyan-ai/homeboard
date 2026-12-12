@@ -122,8 +122,9 @@ seed:
 
 # Needs the stack up and migrated: make up, make migrate.
 # The first line clears the local stack's rate-limit counters (keys `rl:local:*`, RATE_LIMIT_PREFIX
-# default) so repeated runs never hit the sign-up limit (429). The limits themselves are unchanged;
-# pytest uses its own per-test prefixes and is not affected.
+# default) so repeated runs start from zero. The local .env also raises SIGNUP_MAX_PER_IP to 100
+# (the suite signs up a new user per spec; the app accepts that only with APP_ENV=local, deployed
+# environments keep 10). pytest uses its own per-test prefixes and the default limit.
 e2e:
 	docker compose exec -T redis sh -c "redis-cli --scan --pattern 'rl:local:*' | xargs -r redis-cli DEL > /dev/null"
 	docker compose --profile e2e run --rm playwright $(ARGS)

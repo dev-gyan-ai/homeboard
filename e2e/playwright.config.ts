@@ -11,6 +11,9 @@ export default defineConfig({
   forbidOnly: !!process.env["CI"],
   retries: process.env["CI"] ? 1 : 0,
   reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
+  // The suite runs against the Vite dev server, which compiles each route on its first load.
+  // With several workers hitting a cold server that can take longer than the default 5 s.
+  expect: { timeout: 15_000 },
   use: {
     baseURL,
     trace: "retain-on-failure",

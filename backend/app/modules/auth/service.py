@@ -70,7 +70,6 @@ LOGIN_WINDOW_S = 900
 LOGIN_MAX_PER_EMAIL = 5
 LOGIN_MAX_PER_IP = 30
 SIGN_UP_WINDOW_S = 3600
-SIGN_UP_MAX_PER_IP = 10
 SIGN_UP_NOTICE_MAX = 3
 RESET_WINDOW_S = 900
 RESET_MAX_PER_EMAIL = 5
@@ -455,7 +454,7 @@ async def sign_up(
 ) -> SignUpResult:
     from app.jobs.auth import SignUpNoticePayload, UserPayload
 
-    if await rl.hit("signup_ip", ip or "unknown", SIGN_UP_WINDOW_S) > SIGN_UP_MAX_PER_IP:
+    if await rl.hit("signup_ip", ip or "unknown", SIGN_UP_WINDOW_S) > settings.signup_max_per_ip:
         raise RateLimitedError(
             retry_after=await rl.ttl("signup_ip", ip or "unknown", SIGN_UP_WINDOW_S)
         )

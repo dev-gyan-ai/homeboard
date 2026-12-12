@@ -28,6 +28,10 @@ def _rebuild(url: str, scheme: str, query: list[tuple[str, str]]) -> str:
 PUBLIC_DEV_SECRET_KEY = "local-dev-secret-not-for-prod-0123456789abcdef"  # noqa: S105
 
 
+# Sign-ups allowed per client IP per hour outside APP_ENV=local.
+SIGNUP_MAX_PER_IP_DEFAULT = 10
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=None, extra="ignore", populate_by_name=True)
 
@@ -61,6 +65,9 @@ class Settings(BaseSettings):
     client_ip_header: str | None = Field(default=None, validate_default=True)
     resend_api_key: str | None = None
     rate_limit_prefix: str = "rl"
+    # Sign-ups per client IP per hour. Only APP_ENV=local may change it (the e2e suite signs up a
+    # new user per spec from one IP); every other environment must keep the default.
+    signup_max_per_ip: int = Field(default=SIGNUP_MAX_PER_IP_DEFAULT, ge=1)
     smtp_host: str | None = None
     smtp_port: int = 1025
     email_from: str = "Builders <no-reply@builders.local>"
@@ -166,6 +173,15 @@ class Settings(BaseSettings):
     def _dev_login_only_locally(self) -> "Settings":
         if self.dev_login and self.app_env != "local":
             raise ValueError("DEV_LOGIN=true is only allowed when APP_ENV=local")
+        return self
+
+    @model_validator(mode="after")
+    def _signup_limit_only_changed_locally(self) -> "Settings":
+        if self.signup_max_per_ip != SIGNUP_MAX_PER_IP_DEFAULT and self.app_env != "local":
+            raise ValueError(
+                f"SIGNUP_MAX_PER_IP may differ from {SIGNUP_MAX_PER_IP_DEFAULT} "
+                "only when APP_ENV=local"
+            )
         return self
 
     @property

@@ -13,7 +13,7 @@ CI runs the same commands, so a green local run predicts a green PR.
 | Tenant-isolation suite | `make test-isolation` | `tenant-isolation` |
 | Frontend unit tests | `make test-web` | `test-web` |
 | Generated API client is current | `make check-api` | `check-api` |
-| End-to-end tests (type-check, then run; `make e2e` clears the local rate-limit counters first) | `make lint-e2e`, `make e2e` | `e2e` |
+| End-to-end tests (type-check, then run; `make e2e` clears the local rate-limit counters first; the local `.env` sets `SIGNUP_MAX_PER_IP=100` because every spec signs up a new user, which the app allows only with `APP_ENV=local`) | `make lint-e2e`, `make e2e` | `e2e` |
 | Everything except e2e, in CI order | `make ci` | |
 
 `make help` lists all targets. Each target wraps a plain `docker compose run --rm ...` command (see the README Commands table). Run `make fmt` before committing and `make hooks` once per clone.
