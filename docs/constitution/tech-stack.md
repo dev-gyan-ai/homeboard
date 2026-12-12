@@ -2,7 +2,7 @@
 
 *Part 2 of the project constitution: Mission · **Tech Stack** · Roadmap*
 *Adopted 2026-12-11 · Revised 2026-12-11 (hosting moved to Vercel; Google and Apple sign-in; container-only development)*
-*Revised 2026-12-11: DR-0001 (Chainguard MinIO image as the local S3 stand-in), DR-0002 (Vercel installs from an exported `api/requirements.txt`) and DR-0003 (auth libraries, in-house `uuid7()`) accepted*
+*Revised 2026-12-12: DR-0001 (Chainguard MinIO image as the local S3 stand-in), DR-0002 (Vercel installs from an exported `api/requirements.txt`), DR-0003 (auth libraries, in-house `uuid7()`) and DR-0004 (`pillow-heif` for HEIC thumbnails, `pdfjs-dist` in-app PDF viewer, `tzdata` time-zone data) accepted*
 
 ---
 
@@ -65,6 +65,7 @@
 | Gantt / calendar | **Frappe Gantt** or a custom SVG Gantt; **FullCalendar** for calendar views | Decided by a spike in the schedule sprint (license and fit) |
 | Rich text | **Tiptap** | Proposals, daily-log notes |
 | Charts | **Recharts** | Dashboards, budget vs. actual |
+| PDF viewing | **pdfjs-dist** (PDF.js) | In-app PDF paging and zoom on phones; runs with `isEvalSupported: false` and a same-origin worker (DR-0004) |
 | Signatures | **signature_pad** | Drawn or typed e-signature capture |
 | PWA | **vite-plugin-pwa** (Workbox) | Installable, camera upload, offline read cache |
 | Dates | **date-fns** | Workday calculations live on the backend |
@@ -89,6 +90,8 @@
 | Scheduled jobs | **Vercel Cron Jobs** → `/api/cron/...` | Invoice reminders, daily digests, trial expiry; endpoints check Vercel's cron secret |
 | PDF generation | **xhtml2pdf** (pure Python, built on ReportLab) with **Jinja2** HTML templates | Proposals, change orders, invoices, signature audit pages. Chosen over WeasyPrint because WeasyPrint needs native system libraries that aren't in the Vercel Python runtime |
 | Images | **Pillow** | Thumbnails, EXIF handling for job photos |
+| HEIC images | **pillow-heif** | Decodes iPhone HEIC photos for thumbnails and previews (DR-0004) |
+| Time zones | **tzdata** | IANA time-zone data for `zoneinfo`, since slim images and Vercel may not ship it (DR-0004) |
 | File storage | **boto3 → Cloudflare R2** (S3-compatible), presigned upload and download URLs | The browser uploads directly to storage, so large files never pass through a function (functions have request-size limits) |
 | Payments | **Stripe Python SDK**: Billing (subscriptions) + Connect Express (client payments) | Webhooks are verified and handled idempotently |
 | Email | **Resend** (Vercel Marketplace) behind our own `EmailSender` interface | Domain set up with SPF, DKIM and DMARC; also registered with Apple's private relay service |

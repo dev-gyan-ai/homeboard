@@ -1,0 +1,179 @@
+# S1-002: Contacts (clients, subs, vendors)
+
+| Field | Value |
+|---|---|
+| Status | approved |
+| Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
+| MVP module | M2 Leads / CRM (contacts); feeds M3, M14 |
+| Size | M |
+| Dependencies | S1-001 |
+| Branch | `ticket/S1-002-contacts` |
+
+---
+
+## User story
+As a **project manager or office user**, I want **one place to keep the people I deal with (homeowners, subcontractors, vendors) and to find them fast**, so that **I enter each person once and reuse them on leads and projects**.
+
+## Context
+MVP spec §6 `Contact(type[client|sub|vendor], company, name, email, phone, trade)` and M2 ("contact(s)" on a lead). Contacts are the shared directory used by leads (S1-003), the public lead form (S1-006), project clients (S1-009) and, later, sub access (M14). Internal data: contacts are never visible to clients or subs. Mission principle 3: keep it simple, so there are no custom fields and no import in this sprint (CSV import is Phase 4).
+
+## Acceptance criteria
+- [ ] AC1: Given a user with `contacts.manage`, when they create a contact with type (client, sub or vendor) and a name or a company, then it is saved and appears in the contact list. Optional fields: email, phone, trade (shown only for sub and vendor), address, notes.
+- [ ] AC2: Validation: a contact needs at least a name or a company (inline error otherwise); the email, when given, must be a valid address; type must be one of the three values; text fields have length limits (name and company 120, notes 2000) with inline errors on the form and the standard error envelope from the API.
+- [ ] AC3: Given many contacts, when the user types in the search box, then the list filters by name, company, email or phone (case-insensitive, partial match), and a type filter narrows it to client, sub or vendor. The list is paginated and sorted by name.
+- [ ] AC4: Given a contact, when the user edits it, then changes are saved; when they archive it, then it disappears from the list and from pickers but is not hard-deleted, and existing leads or projects that reference it still show its name.
+- [ ] AC5: Duplicate warning: given an existing contact with the same email in the same organization, when a user creates another with that email, then the API returns a clear "possible duplicate" response that names the existing contact, and the form lets the user open the existing one or save anyway. Saving anyway succeeds.
+- [ ] AC6: Permissions: Owner, Project Manager and Office (`contacts.manage`) can create, read, edit and archive. Field, Client and Sub get 403 on every contacts endpoint, and Contacts is hidden from the Field navigation.
+- [ ] AC7: Tenancy: another organization cannot list, read, update or archive these contacts (404); the same email may exist as a contact in two organizations. The new table is registered in the tenant-isolation registry with get, list, update and delete isolation tests.
+- [ ] AC8: Other S1 tickets can use contacts through a service interface (find by id, search, create, get-or-create by email), not through the contacts tables, as required by the layering rule.
+- [ ] AC9: Mobile: list, search and the create form are usable at 375 px (single column, 44 px targets, tap-to-call and tap-to-email on phone and email values).
+- [ ] AC10: Empty state: with no contacts, the list shows a message and an "Add your first contact" button. Search with no match shows "No contacts match".
+- [ ] AC11 *(proposed by cto-architect at the orchestrator's request for S1-009; product-manager to confirm)*: Other modules can read contact summaries (name, company, type, email, phone, archived) for contact IDs they already hold, as any builder role with app access, including Field, without `contacts.manage`. This read is a service interface only (no new endpoint), returns only contacts of the caller's organization, and doesn't change AC6 (the contacts endpoints and screens stay closed to Field).
+
+## Out of scope
+- CSV import (Phase 4), custom fields, merge duplicates, contact photos.
+- Sub insurance expiration and the sub directory features of M14.
+- Linking contacts to leads or projects (those tickets do it).
+- Email or SMS sending.
+
+## Dependencies
+- **Depends on:** S1-001 (module wiring, navigation).
+- **Blocks:** S1-003 (lead contacts), S1-006 (public form creates contacts), S1-009 (project clients).
+- **Can be built in parallel with:** S1-008 (projects core), S1-011 (files upload; after S1-008's interface is agreed), S1-012, S1-013. It touches only the contacts module and the Contacts screens.
+
+---
+
+## Technical approach
+*(cto-architect)*
+
+File ownership for the whole contacts and leads track: `docs/architecture/sprint1-leads-contacts-layout.md`. This ticket writes only inside `backend/app/modules/contacts/` (package and empty `router.py` created by S1-001), its migration, its registry section file `backend/tests/tenancy/sections/contacts.py`, `backend/tests/contacts/`, `frontend/src/features/contacts/` (replacing the S1-001 `ContactsPage.tsx` placeholder) and two new route files. It uses the S1-001 helpers `core/pagination`, `RequirePermission`, `EmptyState`, `LoadMoreButton` and `lib/pagination.ts`.
+
+**Data / migrations:** one add-only migration, `…_contacts`.
+
+| Column | Type / rule |
+|---|---|
+| `id` | UUID PK (`uuid7`) |
+| `organization_id` | UUID NOT NULL FK `organizations.id` |
+| `type` | `varchar(10) NOT NULL`, `CHECK (type IN ('client','sub','vendor'))` |
+| `name`, `company` | `varchar(120) NULL` each; `CHECK (coalesce(btrim(name),'') <> '' OR coalesce(btrim(company),'') <> '')` named `ck_contacts_name_or_company` |
+| `email` | `varchar(320) NULL`, stored `strip().lower()` |
+| `phone` | `varchar(40) NULL` |
+| `trade` | `varchar(80) NULL`; the service forces NULL when `type = 'client'` |
+| `address` | `varchar(300) NULL` |
+| `notes` | `varchar(2000) NULL` |
+| `created_by_user_id`, `updated_by_user_id` | UUID NULL FK `users.id` (NULL when created by the public form) |
+| `created_at`, `updated_at` | `Timestamps` mixin |
+| `deleted_at` | `timestamptz NULL` (archive = soft delete; tech-stack §5 naming; the UI says "Archive") |
+| `sort_name` | generated `lower(coalesce(nullif(btrim(name),''), company))` STORED |
+| `search_text` | generated STORED: `lower(coalesce(name,'') \|\| ' ' \|\| coalesce(company,'') \|\| ' ' \|\| coalesce(email,'') \|\| ' ' \|\| coalesce(phone,'') \|\| ' ' \|\| regexp_replace(coalesce(phone,''), '\D', '', 'g'))` (only immutable functions; no `concat_ws`) |
+
+Indexes: `ix_contacts_org_sort (organization_id, sort_name, id) WHERE deleted_at IS NULL`; `ix_contacts_org_email (organization_id, email)`; `ix_contacts_search_trgm` GIN `(search_text gin_trgm_ops)` (`pg_trgm` exists since S0-004). No unique constraint on email (AC5 "save anyway"; AC7 same email in two orgs).
+
+**Backend (module, services, endpoints, permissions, jobs):** module `app/modules/contacts/` (`models.py`, `schemas.py`, `service.py`, `router.py`). No jobs (`jobs.py` stays empty).
+
+*Schemas*
+- `ContactType = Literal["client","sub","vendor"]`.
+- Text fields use `Annotated[str, StringConstraints(strip_whitespace=True, max_length=N)]`; empty strings become `None`. `email: EmailStr | None` (normalized lower). `phone` max 40, pattern `^[0-9+().\-\s xX#]*$`.
+- `ContactCreate{type, name?, company?, email?, phone?, trade?, address?, notes?, confirm_duplicate: bool = False}`. A `model_validator` raises `PydanticCustomError("name_or_company_required", "Enter a name or a company.")` with loc `name` when both are blank.
+- `ContactUpdate`: same fields, all optional (PATCH semantics via `model_fields_set`); the name-or-company rule is checked on the **merged** result in the service (422 `BusinessRuleError` with field `body.name`).
+- `ContactOut{id, type, name, company, display_name, email, phone, trade, address, notes, archived: bool, created_at, updated_at}`. `display_name` = name, else company.
+- `ContactSummary{id, type, name, company, display_name, email, phone, archived}` (for other modules and pickers; no notes, address or trade).
+- `class ContactPage(CursorPage[ContactOut])` (S1-001 `core/pagination`).
+- `ContactDuplicateConflict{error: ErrorBody, duplicates: list[ContactSummary]}`: a superset of the S0-004 `ErrorResponse` (same `error` key), used only for the 409 below.
+
+*Service (`service.py`)*. Endpoint-facing functions call `ctx.require(Perm.CONTACTS_MANAGE)`. Interface functions for other modules (AC8, AC11) require only `Perm.APP_ACCESS` (so Field users on S1-009 project screens can read client name and phone); the calling module enforces its own permission (documented in each docstring). Client and Sub contexts have no `app.access`, so they can never call them.
+```python
+# endpoint-facing
+async def list_contacts(db, ctx, *, q: str | None, type: ContactType | None, cursor: str | None, limit: int = 50) -> ContactPage
+async def get_contact(db, ctx, contact_id: UUID) -> ContactOut                         # archived contacts are still readable
+async def create_contact(db, ctx, data: ContactCreate, *, commit: bool = True) -> ContactOut  # raises PossibleDuplicateError
+async def update_contact(db, ctx, contact_id: UUID, data: ContactUpdate) -> ContactOut   # archived -> NotFoundError
+async def archive_contact(db, ctx, contact_id: UUID) -> None                              # sets deleted_at; archived -> NotFoundError
+# interface for other modules (AC8, AC11); all require only app.access
+async def get_contact_summaries(db, ctx, ids: Collection[UUID]) -> dict[UUID, ContactSummary]   # includes archived; foreign ids simply absent; max 500 ids
+async def search_contact_ids(db, ctx, q: str, *, limit: int = 500) -> list[UUID]               # includes archived (lead search)
+async def assert_contacts_linkable(db, ctx, ids: Collection[UUID]) -> None   # NotFoundError if any id is not in ctx's org; BusinessRuleError("contact_archived") if archived
+async def create_linked_contact(db, ctx, *, type: ContactType, name: str, email: str | None, phone: str | None, commit: bool = True) -> ContactSummary  # no duplicate check
+async def get_or_create_by_email(db, ctx, *, email: str, name: str, phone: str | None, type: ContactType = "client", commit: bool = True) -> tuple[ContactSummary, bool]
+async def system_get_or_create_by_email(db, *, organization_id: UUID, email: str, name: str, phone: str | None, commit: bool = True) -> tuple[ContactSummary, bool]
+```
+- **Get-or-create rule:** match the **oldest non-archived** contact in the org whose normalized email equals the input; if none, create a `client` contact. An existing contact is **never modified** (form input is untrusted). `system_…` is the documented no-user variant for S1-006; `created_by_user_id` stays NULL.
+- **Duplicate rule (AC5):** in `create_contact`, when `email` is set and `confirm_duplicate` is false, look up non-archived contacts in the org with that email (max 5, oldest first). If any, raise `PossibleDuplicateError(duplicates: list[ContactSummary])` (module-local subclass of `ConflictError`). With `confirm_duplicate=True` it saves.
+- **Search (AC3):** `q` is trimmed, 1..100 chars, lower-cased, `LIKE`-escaped (`%`, `_`, `\`), matched as `search_text LIKE '%' || :q || '%'`; if `q` contains digits, also match its digits-only form. Filter `deleted_at IS NULL`, optional `type`. Order `sort_name, id`.
+- **Cursor pagination:** keyset on `(sort_name, id)` with S1-001's `encode_cursor([sort_name, id])` / `decode_cursor(cursor, arity=2)` (bad cursor gives 422 `invalid_cursor`); router params `CursorParam` and `LimitParam` (1..100, default 50); fetch `limit+1` to set `next_cursor`.
+- Every query filters `organization_id = ctx.organization_id`; get/update/archive load with `WHERE id=:id AND organization_id=:org`, so foreign ids give `NotFoundError` (AC7).
+- No `audit_log` writes: contacts are not financial, signature or permission data (CLAUDE.md rule 8). `created_by`/`updated_by` record authorship.
+
+*Endpoints* (`router = APIRouter(prefix="/contacts", tags=["contacts"])`; every route uses `require_permission(Perm.CONTACTS_MANAGE)`; unsafe methods are CSRF-checked by the v1 router):
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /api/v1/contacts` | query `q?`, `type?`, `cursor?`, `limit?` | 200 `ContactPage` |
+| `POST /api/v1/contacts` | `ContactCreate` | 201 `ContactOut`; **409 `ContactDuplicateConflict`** (`error.code = "possible_duplicate"`, message "A contact with this email already exists."); 422 |
+| `GET /api/v1/contacts/{contact_id}` | — | 200 `ContactOut`; 404 |
+| `PATCH /api/v1/contacts/{contact_id}` | `ContactUpdate` | 200 `ContactOut`; 404; 422 |
+| `DELETE /api/v1/contacts/{contact_id}` | — | 204 (archive, soft); 404 |
+
+- The 409 is produced in the router: it catches `PossibleDuplicateError` and returns `JSONResponse(409, ContactDuplicateConflict(error=ErrorBody(code="possible_duplicate", message=…, details=None, request_id=request.state.request_id), duplicates=…).model_dump(mode="json"))`, declared in `responses={409: {"model": ContactDuplicateConflict}}` so it is in the generated client.
+- Operation function names (they become `contacts_<name>` operation IDs): `list_contacts`, `create_contact`, `get_contact`, `update_contact`, `archive_contact`.
+
+**Frontend (routes, screens, components, API calls):**
+- Routes: `/contacts` keeps the S1-001 route file `routes/_builder/contacts/index.tsx`; this ticket replaces the feature component `features/contacts/ContactsPage.tsx` (the list). New thin route files `routes/_builder/contacts/new.tsx` and `routes/_builder/contacts/$contactId.tsx` (detail with an Edit mode using the same form), each wrapped in `RequirePermission anyOf={[PERM.contactsManage]}`. `q` and `type` live in the URL, read with `useSearch({ strict: false })` and parsed by a Zod schema inside `ContactsPage.tsx` (invalid values ignored), written with `navigate({ search })`, so the S1-001 route file stays untouched.
+- `src/features/contacts/`:
+  - `queries.ts`: `contactsInfiniteQuery({q,type})` (`useInfiniteQuery` with S1-001's `cursorPageParams`, key `["org", orgId, "contacts", "list", {q, type}]`, items via `flattenPages`), `contactQuery(id)` (`["org", orgId, "contacts", id]`); mutations `useCreateContact`, `useUpdateContact`, `useArchiveContact` (invalidate `["org", orgId, "contacts"]`). Calls: `GET/POST /api/v1/contacts`, `GET/PATCH/DELETE /api/v1/contacts/{contact_id}`.
+  - `schemas.ts`: Zod mirror of AC2 (name/company 120, notes 2000, email, phone pattern, name-or-company refine).
+  - `ContactForm.tsx` (RHF + Zod; type as a 3-option segmented control; Trade shown only for sub/vendor; server `details` mapped with the S0-006 `applyServerErrors`).
+  - `DuplicateContactDialog.tsx`: on a 409 with `code === "possible_duplicate"`, narrow `ApiError.body` to `ContactDuplicateConflict`, list the duplicates with "Open" links and a "Save anyway" button that resubmits with `confirm_duplicate: true`.
+  - `ContactList.tsx`: shadcn `table` at `md+`, cards below `md`; search input debounced 250 ms bound to `q`; type filter as a native `<select>`; S1-001 `LoadMoreButton`. Phone renders as `<a href="tel:…">`, email as `<a href="mailto:…">`, each a 44 px target.
+  - `ArchiveContactButton.tsx` (shadcn `alert-dialog`).
+  - Empty states (AC10) with S1-001 `EmptyState`: no contacts gives "No contacts yet" plus "Add your first contact"; no match gives "No contacts match".
+  - **`ContactPicker.tsx`** (exported for S1-003, S1-009). No combobox library (S1-001 rule): a labelled search `input` (debounced 250 ms, `GET /api/v1/contacts?q=…&limit=10`) with a results list below it (`role="listbox"`, each result a 44 px `role="option"` button showing `display_name`, type and email; arrow keys move, Enter picks) and a final "Create '<typed text>'" option that returns `{ kind: "new", name }` to the caller instead of calling the API. Selected value shows as a chip with a "Change" button. Note: Field users can't use the picker (it calls the `contacts.manage` list endpoint); S1-009 must only show it to roles that have `contacts.manage`.
+- shadcn components: all needed ones come from S1-001 (`table`, `dialog`, `alert-dialog`, `textarea`, `badge`, `label`).
+- Mobile: single column, `h-11` controls, sticky "Add contact" button on the list at 375 px, no horizontal scroll.
+
+**Security and tenancy:**
+- `organization_id` only from `TenantContext`; all reads and writes filter on it; foreign ids return 404.
+- Permission enforced in the route dependency (403) and in services (`ctx.require`). Field, Client and Sub lack `contacts.manage`.
+- Contacts are internal: no portal route reads them, and no field is exposed to clients or subs.
+- The 409 lists only contacts from the caller's own organization.
+- `system_get_or_create_by_email` trusts only a server-resolved `organization_id` (S1-006) and never updates an existing contact.
+
+**Tests to write (mapped to ACs):** backend under `backend/tests/contacts/`.
+
+| AC | Tests |
+|---|---|
+| AC1 | `test_contacts_api.py::test_create_and_list` (each type; optional fields saved; trade dropped for client); FE `ContactForm.test.tsx` (trade field visible only for sub/vendor; submit calls POST) |
+| AC2 | `::test_validation` (parametrized: both name and company blank, bad email, type `"x"`, name 121, company 121, notes 2001: 422 with the right `details[].field`); DB `test_check_constraint_name_or_company`; FE Zod tests and inline error rendering |
+| AC3 | `test_contacts_search.py`: name, company, email and phone partial matches, case-insensitive; digits-only phone search; `%`/`_` treated literally; type filter; sort by name; cursor pages cover all rows with no duplicates; bad cursor 422 |
+| AC4 | `::test_update`; `::test_archive_hides_from_list_keeps_row` (row present with `deleted_at`; `GET /{id}` still 200 with `archived: true`; `get_contact_summaries` still returns it; `PATCH` on archived gives 404) |
+| AC5 | `test_duplicates.py`: same email (different case) gives 409 `possible_duplicate` with `duplicates[0].id`; `confirm_duplicate: true` gives 201; archived contact doesn't trigger it; FE `DuplicateContactDialog.test.tsx` (Open link, Save anyway resubmits) |
+| AC6 | `test_contacts_permissions.py`: Owner, PM, Office 200; Field, Client, Sub 403 on all five routes; service call with a Field ctx raises `PermissionDeniedError`; FE nav (S1-001 test covers hiding; add one route-guard test for `/contacts` as Field) |
+| AC7 | section file `tests/tenancy/sections/contacts.py`: `RESOURCES = [TenantResource("contact", table="contacts", create=…, service=ServiceOps(list, get, update, delete=archive), api=ApiOps(list="GET /api/v1/contacts", get="GET /api/v1/contacts/{id}", update=("PATCH /api/v1/contacts/{id}", lambda: {"notes": "x"}), delete="DELETE /api/v1/contacts/{id}"))]`; `SCOPED_ROUTES = [ScopedRoute("POST /api/v1/contacts", proof="tests/contacts/test_contacts_api.py::test_create_never_sees_other_org_duplicates")]` (org B's contact with the same email produces no 409 for org A and isn't returned); `::test_same_email_two_orgs_no_duplicate_warning` |
+| AC8 | `test_contacts_interface.py`: `get_or_create_by_email` reuses the oldest active match and never changes it; creates a client otherwise; `system_get_or_create_by_email` with org B never sees org A's contact; `assert_contacts_linkable` raises 404 for a foreign id and `contact_archived` for archived; `search_contact_ids`; `commit=False` leaves nothing after rollback |
+| AC11 | `::test_get_contact_summaries_field_allowed` (Field ctx gets summaries incl. phone; archived included; foreign ids absent); `::test_get_contact_summaries_client_and_sub_denied` (`PermissionDeniedError`); service-layer isolation: add `ServiceOps.actions` entry calling `get_contact_summaries(ctx_A, [b_id])` and asserting B's id is absent |
+| AC9 | FE `ContactList.test.tsx` (cards below md via a container class check; `tel:`/`mailto:` links); manual 375 px check recorded |
+| AC10 | FE empty-state tests (no data; no match) |
+
+**Risks / open questions:**
+- The 409 body extends the standard envelope with `duplicates`. It still has the `error` key, so generic error handling keeps working; reviewer should confirm this is acceptable as the pattern for "warning" conflicts.
+- Phone search is substring-based; formatting differences beyond digits-only are not normalized (fine for MVP).
+- AC11 was added at the orchestrator's request to serve S1-009; product-manager should confirm the wording.
+
+**Parallel build:** can be built in parallel with S1-008, S1-010, S1-011, S1-012, S1-013 (no shared files). Not with S1-003, S1-006 or S1-009, which consume this ticket's service interface (S1-009's frontend may start once this backend is merged and the client regenerated).
+
+**Work split and order:**
+1. backend-dev: migration, model, schemas, service (including the AC8 interface), router, registry entry, tests. Confirm `/openapi.json` shows `ContactDuplicateConflict`.
+2. frontend-dev: `make gen-api`; routes, `features/contacts/*` including `ContactPicker`, tests.
+
+---
+
+## Build notes
+*(backend-dev / frontend-dev)*
+
+## Test evidence
+*(backend-dev / frontend-dev / orchestrator)*
+
+---
+
+## Review
+*(code-reviewer)*

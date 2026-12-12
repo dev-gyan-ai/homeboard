@@ -1,0 +1,122 @@
+# S1-010: Project job dashboard (basic)
+
+| Field | Value |
+|---|---|
+| Status | approved |
+| Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
+| MVP module | M3 Projects (job dashboard) |
+| Size | M |
+| Dependencies | S1-008, S1-009 |
+| Branch | `ticket/S1-010-project-job-dashboard-basic` |
+
+---
+
+## User story
+As a **project manager or superintendent**, I want **one overview screen per job showing its status, address, dates, people and contract summary**, so that **I know where the job stands the moment I open it, from the truck or the office**.
+
+## Context
+MVP spec M3 job dashboard: schedule progress, open tasks, recent daily logs and photos, pending change orders, invoiced vs. paid, budget vs. actual (internal only). In Sprint 1 only project facts exist, so this ticket delivers the Overview tab with the cards that can be real today and clearly shaped slots for the cards that later sprints fill (schedule, tasks, logs, change orders, invoices, budget). It must not show fake numbers. Budget vs. actual is internal only and never client-visible; the contract value is hidden from roles without `financials.view`.
+
+## Acceptance criteria
+- [ ] AC1: Given a project the user can see, when they open its Overview tab, then it shows a header with project name, number, status badge, address with "Open in maps", contract type, start date and projected completion, and the client name(s) and team members from S1-009.
+- [ ] AC2: Given a user with `financials.view` (Owner, Project Manager, Office), then the page also shows a "Contract" card with the contract value as a 2-decimal amount. For a Field user the card is absent from the page and the field is absent from the API response.
+- [ ] AC3: Given the project dates, then the page shows days until start, days remaining until projected completion, or "Overdue by N days" when the projected completion has passed and the status is not Closed. Day counts use the organization's local date and are correct across month ends.
+- [ ] AC4: A user with `projects.manage` can change the project status from the header (any of the four statuses), and the change shows immediately and is recorded as in S1-008. Others see the status read-only.
+- [ ] AC5: Given the dashboard, then cards for Schedule, Tasks, Daily logs and photos, Change orders, Invoices and Budget are shown as "Available soon" placeholders in a fixed order, each as a self-contained slot, without any numbers. The Budget and Invoices placeholders are not shown to roles lacking `financials.view`.
+- [ ] AC6: A "Files" card links to the project's Files tab (S1-011). No file data is read by this ticket.
+- [ ] AC7: Permissions and visibility: a Field user can open the dashboard only for projects they are on (otherwise 404); Client and Sub roles get 403. No client- or sub-facing version exists in this sprint, and nothing on this page is exposed to them.
+- [ ] AC8: Tenancy: another organization's project returns 404 and no data. No new tables are added; any new route is registered in the tenant-isolation registry.
+- [ ] AC9: Mobile: at 375 px the cards stack in one column, the most important facts (status, address, next date) are visible without scrolling, the address opens the phone's map app, and tap targets are 44 px.
+- [ ] AC10: Edge cases: a project with no dates shows "No dates set" rather than a broken count; a project with no address hides the map link; a project with no clients shows "No client assigned".
+
+## Out of scope
+- Real content for schedule, tasks, logs, change orders, invoices and budget cards (Sprints 4 to 6).
+- The organization-wide home dashboard (S1-014).
+- Embedded map, charts, activity feed, weather.
+- Client portal overview (M13).
+
+## Dependencies
+- **Depends on:** S1-008 (project, project detail frame), S1-009 (team and clients). It reads the contract value only through the projects service.
+- **Blocks:** nothing (later sprints add cards).
+- **Can be built in parallel with:** the leads track (S1-003 to S1-007) and the files track (S1-011 to S1-013). It owns only the Overview tab content; the Files tab is owned by S1-011.
+
+---
+
+## Technical approach
+*(cto-architect)*
+
+Owns: `projects/service_overview.py`, `schemas_overview.py`, `router_overview.py`, `tests/tenancy/sections/projects_overview.py`, `frontend/src/features/projects/overview/**` (replaces S1-008's `ProjectOverview.tsx` stub). Reuses S1-008 (`get_project`, `ProjectStatusControl`, `ProjectActionsMenu`, `mapsUrl`) and S1-009 (`get_people`, `ProjectPeopleSection`).
+
+### Data
+None.
+
+### Backend
+**Schemas.**
+```python
+class TimelineState(StrEnum): NO_DATES, NOT_STARTED, IN_PROGRESS, OVERDUE, CLOSED
+class ProjectTimelineOut(BaseModel):
+    org_today: date; state: TimelineState
+    days_until_start: int | None; days_remaining: int | None; overdue_days: int | None
+class ProjectOverviewOut(BaseModel):
+    project: ProjectOut              # contract_value absent for roles without financials.view (S1-008 rule)
+    people: ProjectPeopleOut         # S1-009
+    timeline: ProjectTimelineOut
+```
+**Service.**
+```python
+def compute_timeline(today: date, start: date | None, end: date | None, status: ProjectStatus) -> ProjectTimelineOut   # pure
+async def get_overview(db, ctx, project_id) -> ProjectOverviewOut   # require_any(VIEW_ALL, VIEW_ASSIGNED); uses projects.get_project, service_people.get_people, orgs.org_today
+```
+`compute_timeline` rules: status `closed` gives `CLOSED` (no counts). No start and no end gives `NO_DATES`. `days_until_start = (start - today).days` when start > today (state `NOT_STARTED`). With an end date: `days_remaining = (end - today).days` when ≥ 0, otherwise `overdue_days = (today - end).days` and state `OVERDUE` (overrides `NOT_STARTED`). Date arithmetic on `date` objects, so month and year ends are exact. `today` comes from `orgs.service.org_today` (organization time zone, S1-001).
+
+**Endpoint** (`router_overview.py`, tag `projects`): `GET /api/v1/projects/{project_id}/overview` → `ProjectOverviewOut` with `response_model_exclude_unset=True`; permission `require_any_permission(VIEW_ALL, VIEW_ASSIGNED)`; invisible/foreign/archived gives 404, Client/Sub 403 (no `app.access`, so neither view permission). Status changes reuse S1-008's `POST /projects/{id}/status`.
+
+**Tenancy registry** (`sections/projects_overview.py`): resource `project_overview` on table `projects`, `create` returns `RecordRef(id=p, path_params={"project_id": p})`, api get `GET /api/v1/projects/{project_id}/overview`.
+
+### Frontend (`features/projects/overview/`)
+- `useProjectOverview(projectId)`: key `["org", orgId, "projects", projectId, "overview"]`. Invalidated by the S1-008 project mutations (they invalidate `["org", orgId, "projects"]`, which is a prefix) and S1-009 people mutations.
+- `ProjectOverview.tsx` layout, one column below `md`, two columns above:
+  1. `OverviewHeader`: name, number, `ProjectStatusControl` (editable only with `projects.manage`; optimistic update then invalidate), address with "Open in maps" (`mapsUrl`, hidden when null; `target="_blank" rel="noopener"`), contract type label, start and projected completion, `TimelineBadge` ("Starts in N days", "N days remaining", "Overdue by N days", "No dates set"), client names ("No client assigned"), `ProjectActionsMenu`. Status, address and next date are in the first screen at 375 px (AC9).
+  2. `ContractCard`: rendered only when `"contract_value" in project` **and** `usePermission(financials.view)`; shows `formatMoney` or "Not set".
+  3. `<ProjectPeopleSection projectId/>` (S1-009).
+  4. `FilesCard`: link to `/projects/$projectId/files`; no file data (AC6).
+  5. `PlaceholderCards`: fixed order Schedule, Tasks, Daily logs and photos, Change orders, Invoices, Budget. Each is its own component file under `overview/cards/` (so later sprints replace one file each), showing "Available soon" and no numbers. Invoices and Budget render only with `financials.view`.
+- Loading skeleton; 404 renders the frame's not-found state.
+
+### Security and tenancy
+Read-only endpoint built only from the projects/people services (no new queries on other modules' tables); the contract value omission is server-side, the UI check is cosmetic. No client/sub route.
+
+### Tests to write
+| AC | Tests |
+|---|---|
+| AC1 | `tests/projects/test_overview.py::test_overview_shape` (project, people, timeline); FE `ProjectOverview.test.tsx` header facts |
+| AC2 | `::test_field_overview_has_no_contract_value_key` (raw JSON); FE: card absent for Field, shown for Office |
+| AC3 | `test_timeline.py` (pure, parametrized): before start, in progress, overdue across Jan 31→Mar 1 and Dec 31→Jan 1, leap day, end today = 0 remaining, closed with past end not overdue; `::test_org_today_used` (org zone where UTC date differs) |
+| AC4 | FE: status control editable for PM, badge for Field; mutation calls the S1-008 endpoint |
+| AC5 | FE `PlaceholderCards.test.tsx`: order, "Available soon", no digits rendered, Invoices/Budget hidden for Field |
+| AC6 | FE: Files card link target |
+| AC7 | `::test_field_not_on_team_404`, `::test_client_sub_403` |
+| AC8 | registry `project_overview-get-api` isolation |
+| AC9 | manual 375 px check recorded (first-screen facts, tap targets) |
+| AC10 | `compute_timeline` no-dates case; FE: no map link without address, "No client assigned" |
+
+### Risks and open questions
+Day counts depend on the organization time zone default (S1-001 open question 1).
+
+### Work split and order
+1. backend-dev: schemas, pure function, service, route, registry section, tests. 2. frontend-dev: `make gen-api`, overview components, tests.
+
+**Parallel with:** S1-009 (code against S1-009's `get_people`/`ProjectPeopleOut`; merge after S1-009), S1-011, S1-012, S1-013, S1-014, and S1-003..S1-007. Starts after S1-008 is merged.
+
+---
+
+## Build notes
+*(backend-dev / frontend-dev)*
+
+## Test evidence
+*(backend-dev / frontend-dev / orchestrator)*
+
+---
+
+## Review
+*(code-reviewer)*
