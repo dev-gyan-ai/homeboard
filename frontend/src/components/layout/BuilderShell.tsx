@@ -1,6 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { MenuIcon } from "lucide-react";
+import { useRouter } from "@tanstack/react-router";
+import { LogOutIcon, MenuIcon } from "lucide-react";
 import { NavLinks } from "@/components/layout/NavLinks";
+import { EmailVerificationBanner } from "@/features/auth/EmailVerificationBanner";
+import { useSignOut } from "@/features/auth/hooks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -14,6 +17,16 @@ import {
 
 export function BuilderShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const router = useRouter();
+  const signOut = useSignOut();
+
+  const onSignOut = () => {
+    signOut.mutate(undefined, {
+      onSettled: () => {
+        router.history.push("/sign-in");
+      },
+    });
+  };
 
   return (
     <div className="flex min-h-dvh">
@@ -49,7 +62,17 @@ export function BuilderShell({ children }: { children: ReactNode }) {
             aria-label="Search (coming soon)"
             className="ml-auto hidden max-w-sm md:flex"
           />
+          <Button
+            variant="ghost"
+            className="max-md:ml-auto"
+            onClick={onSignOut}
+            disabled={signOut.isPending}
+          >
+            <LogOutIcon />
+            Sign out
+          </Button>
         </header>
+        <EmailVerificationBanner />
         <main className="min-w-0 flex-1 p-4">{children}</main>
       </div>
     </div>

@@ -11,7 +11,9 @@ from uuid import UUID
 import structlog
 from fastapi import Depends, Request
 
-from app.core.errors import UnauthenticatedError
+from app.core.config import Settings, get_settings
+from app.core.db import DbSession
+from app.core.errors import PermissionDeniedError, UnauthenticatedError
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,10 +22,37 @@ class TenantContext:
     user_id: UUID  # S0-007 adds role and permissions
 
 
-async def get_tenant_context(request: Request) -> TenantContext:
-    # No authentication exists yet, so this fails closed. S0-006 resolves the session to a
-    # user; S0-007 resolves the active organization and membership.
-    raise UnauthenticatedError("Authentication required.")
+@dataclass(frozen=True, slots=True)
+class Principal:
+    """The signed-in person (not yet tied to an organization)."""
+
+    user_id: UUID
+    session_id: UUID
+    email: str
+    email_verified: bool
+
+
+async def get_principal(
+    request: Request, db: DbSession, settings: Annotated[Settings, Depends(get_settings)]
+) -> Principal:
+    """Resolve the access-token cookie to a live session. Cookie only: no Authorization header."""
+    from app.modules.auth import service  # lazy: auth.service imports this module
+
+    token = request.cookies.get("access_token")
+    if not token:
+        raise UnauthenticatedError("Authentication required.")
+    principal = await service.authenticate_access_token(db, settings, token)
+    structlog.contextvars.bind_contextvars(user_id=str(principal.user_id))
+    return principal
+
+
+CurrentPrincipal = Annotated[Principal, Depends(get_principal)]
+
+
+async def get_tenant_context(principal: CurrentPrincipal) -> TenantContext:
+    # S0-007 resolves the active organization and membership. Until organizations exist, a
+    # signed-in user has no tenant, so this fails closed.
+    raise PermissionDeniedError("No active organization.")
 
 
 def bind_tenant_to_log(ctx: TenantContext) -> None:

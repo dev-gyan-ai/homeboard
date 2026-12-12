@@ -25,3 +25,4 @@ def test_dsn_initialises_sentry(test_settings: Settings, monkeypatch: pytest.Mon
     assert calls[0]["send_default_pii"] is False
     assert calls[0]["max_request_body_size"] == "never"
     assert calls[0]["environment"] == "test"
+    assert calls[0]["include_local_variables"] is False

@@ -34,6 +34,7 @@ COMMON_ERROR_RESPONSES: dict[int | str, dict[str, Any]] = {
         403: "Permission denied",
         404: "Not found",
         422: "Validation failed",
+        429: "Rate limited",
         500: "Unexpected error",
     }.items()
 }
@@ -44,9 +45,16 @@ class AppError(Exception):
     code: ClassVar[str] = "bad_request"
     default_message: ClassVar[str] = "The request could not be processed."
 
-    def __init__(self, message: str | None = None, *, details: list[ErrorDetail] | None = None):
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        details: list[ErrorDetail] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ):
         self.message = message or self.default_message
         self.details = details
+        self.headers = headers
         super().__init__(self.message)
 
 
@@ -78,6 +86,50 @@ class BusinessRuleError(AppError):
     status_code = 422
     code = "validation_error"
     default_message = "The request breaks a business rule."
+
+
+class RateLimitedError(AppError):
+    status_code = 429
+    code = "rate_limited"
+    default_message = "Too many attempts. Try again later."
+
+    def __init__(self, message: str | None = None, *, retry_after: int = 60):
+        self.retry_after = max(1, int(retry_after))
+        super().__init__(message, headers={"Retry-After": str(self.retry_after)})
+
+
+class InvalidCredentialsError(UnauthenticatedError):
+    code = "invalid_credentials"
+    default_message = "Email or password is incorrect."
+
+
+class TokenInvalidError(AppError):
+    status_code = 400
+    code = "token_invalid"
+    default_message = "This link isn't valid."
+
+
+class TokenExpiredError(AppError):
+    status_code = 400
+    code = "token_expired"
+    default_message = "This link has expired."
+
+
+class TokenUsedError(AppError):
+    status_code = 400
+    code = "token_used"
+    default_message = "This link was already used."
+
+
+class CsrfError(PermissionDeniedError):
+    code = "csrf_failed"
+    default_message = "The CSRF token is missing or wrong."
+
+
+class ServiceUnavailableError(AppError):
+    status_code = 503
+    code = "service_unavailable"
+    default_message = "The service is temporarily unavailable."
 
 
 def request_id_of(scope_state: object) -> str:
@@ -115,7 +167,9 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def _app_error(request: Request, exc: AppError) -> JSONResponse:
         rid = request_id_of(request.scope.get("state"))
-        return error_response(exc.status_code, exc.code, exc.message, rid, exc.details)
+        return error_response(
+            exc.status_code, exc.code, exc.message, rid, exc.details, headers=exc.headers
+        )
 
     @app.exception_handler(RequestValidationError)
     async def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:

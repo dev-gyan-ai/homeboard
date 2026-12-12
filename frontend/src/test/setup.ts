@@ -14,6 +14,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  document.cookie = "csrf_token=; max-age=0; path=/";
+  globalThis.localStorage.clear();
+  globalThis.history.replaceState(null, "", "/");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   expect(consoleIssues, "console.error/warn was called").toEqual([]);

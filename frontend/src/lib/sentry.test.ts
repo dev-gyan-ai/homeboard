@@ -4,7 +4,7 @@ import { vi } from "vitest";
 const { init } = vi.hoisted(() => ({ init: vi.fn() }));
 vi.mock("@sentry/react", () => ({ init, captureException: vi.fn() }));
 
-import { initSentry, scrubBreadcrumb, scrubEvent, scrubUrl } from "./sentry";
+import { initSentry, scrubBreadcrumb, scrubEvent, scrubTokens, scrubUrl } from "./sentry";
 
 describe("Sentry scrubbing (A3)", () => {
   afterEach(() => {
@@ -30,6 +30,25 @@ describe("Sentry scrubbing (A3)", () => {
   it("scrubs breadcrumb urls", () => {
     const out = scrubBreadcrumb({ data: { url: "/a?token=1", from: "/b#x", to: "/c?y=1" } });
     expect(out.data).toEqual({ url: "/a", from: "/b", to: "/c" });
+  });
+
+  it("scrubs emailed token fragments from messages, transactions and breadcrumbs", () => {
+    expect(scrubTokens("GET https://x.test/reset-password#token=abc_DEF-123 failed")).toBe(
+      "GET https://x.test/reset-password#token=[redacted] failed",
+    );
+    const event = {
+      transaction: "https://x.test/verify-email#token=secret",
+      message: "navigated to /reset-password#token=secret",
+      exception: { values: [{ value: "bad /verify-email#token=secret" }] },
+      request: {
+        url: "https://x.test/a#token=secret",
+        headers: { Referer: "https://x.test/#token=s" },
+      },
+      breadcrumbs: [{ message: "to /x#token=secret", data: { to: "/x#token=secret" } }],
+    } as unknown as Sentry.ErrorEvent;
+    const json = JSON.stringify(scrubEvent(event));
+    expect(json).not.toContain("secret");
+    expect(json).not.toContain("Referer");
   });
 
   it("initialises with explicit privacy options and an environment", () => {
