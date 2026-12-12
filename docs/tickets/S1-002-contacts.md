@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-progress |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM (contacts); feeds M3, M14 |
 | Size | M |
@@ -231,3 +231,8 @@ Files: `frontend/src/features/contacts/` (`ContactsPage`, `ContactList`, `Contac
 **Round 1 (code-reviewer, 2026-12-12): CHANGES REQUESTED.** See [`docs/reviews/S1-002-review-1.md`](../reviews/S1-002-review-1.md). Re-ran in Docker: backend 923 passed, ruff and mypy clean; frontend 365 passed, lint, typecheck and `check:api` clean. Tenancy, permissions (all 5 routes, Field/Client/Sub 403), the get-or-create advisory lock, the 409 duplicate flow (own org only), archive handling, the service interface and AC coverage all check out.
 - **B1 (blocking):** a NUL character (`\u0000`) in any text field or in `q` gets past validation and returns a 500 from Postgres instead of a 422 (verified on POST, PATCH and `GET ?q=`). It also reaches `system_get_or_create_by_email`, which the public form (S1-006) will use. Reject NUL in the schema types and in `_clean_query`, and add tests.
 - 10 advisories (unencoded `mailto:`, `system_` variant with an unknown org gives 500, interface error field paths, a spurious name error next to company-too-long, search box not re-synced from the URL, hidden Trade still validated, no `maxLength` on the picker, no duplicate check on PATCH email, 375 px not browser-checked, AC11 PM confirmation).
+
+**Round 2 (code-reviewer, 2026-12-12): APPROVE.** See [`docs/reviews/S1-002-review-2.md`](../reviews/S1-002-review-2.md). Re-ran in Docker at `f63c4ec`: backend 980 passed, ruff, format and mypy clean; frontend 41 files, 374 passed, lint, typecheck and `check:api` clean.
+- **B1 closed.** A 43-case probe got 422s, never 500s, from NUL, C1 and lone-surrogate input on POST and PATCH (all 7 text fields), `q` (including raw invalid UTF-8 bytes), cursors, `get_or_create_by_email`, `system_get_or_create_by_email` and `create_linked_contact`. The core `decode_cursor` guard is correct: contacts is its only caller, and cursors the server issued still decode.
+- A1, A2, A4–A7 and A9 are fixed and tested (the Playwright spec covers 375 px). A3 is documented. A8 (no duplicate warning on a PATCH email change) is accepted as out of scope for AC5 and can be a follow-up ticket. A10 (PM sign-off on AC11) is still open but doesn't block.
+- 4 new advisories: the IDN domain is percent-encoded in `mailto`, a rare keystroke-drop race in the search box re-sync, the e2e sign-ups are nearing the per-IP rate limit, and a platform follow-up for NUL in older modules.
