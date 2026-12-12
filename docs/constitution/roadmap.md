@@ -42,11 +42,13 @@
 | CI/CD | GitHub Actions running compose-based checks; Vercel project linked with preview deployments and a Neon branch per preview; staging domain set up (the Vercel part, S0-011, is deferred to after Sprint 1 by the human 2026-12-12) |
 | Accounts | Vercel Pro, Neon, Upstash, Cloudflare R2, Resend, Stripe (test mode), Google OAuth client |
 
+**Phase status: closed by the human on 2026-12-12.** The deploy criteria (production auto-deploy, preview URLs, staging sign-up) stay open and are carried by S0-011, scheduled after Sprint 1.
+
 **Exit criteria**
-- [ ] A new developer is running the app locally within 30 minutes, with only Docker installed.
+- [x] A new developer is running the app locally within 30 minutes, with only Docker installed. *(Met 2026-12-12.)*
 - [ ] A merged pull request deploys to production automatically; preview URLs work. *(Deferred with S0-011 to after Sprint 1, by the human 2026-12-12.)*
-- [ ] Sign-up works with Google and email on staging; a user can create an organization. *(Apple deferred 2026-12-11. The staging part is deferred with S0-011 to after Sprint 1, by the human 2026-12-12; locally it is checked against the mock Google provider.)*
-- [ ] A tenant-isolation test fails the build if one organization can read another's data.
+- [ ] Sign-up works with Google and email on staging; a user can create an organization. *(Apple deferred 2026-12-11. The staging part is deferred with S0-011 to after Sprint 1, by the human 2026-12-12; locally it is checked against the mock Google provider.)* *(Local part met 2026-12-12; staging part still open with S0-011.)*
+- [x] A tenant-isolation test fails the build if one organization can read another's data. *(Met 2026-12-12.)*
 
 ---
 
