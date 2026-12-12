@@ -6,7 +6,7 @@ override configuration.
 
 Rate-limit windows: failed sign-ins 5 per email and 30 per IP per 15 minutes; sign-ups 10 per IP
 per hour; password-reset requests 5 per email and 20 per IP per 15 minutes; verification resends
-3 per user per 15 minutes.
+3 per user per 15 minutes; sign-in link requests 5 per email and 20 per IP per 15 minutes.
 """
 
 import contextlib
@@ -27,6 +27,7 @@ from app.core.config import Settings
 from app.core.email import EmailMessage, EmailSender, render_email
 from app.core.errors import (
     InvalidCredentialsError,
+    NotFoundError,
     RateLimitedError,
     TokenExpiredError,
     TokenInvalidError,
@@ -43,6 +44,7 @@ from app.core.security import (
     hash_password,
     needs_rehash,
     new_token,
+    safe_redirect,
     token_hash,
     verify_password,
 )
@@ -59,7 +61,7 @@ from app.modules.auth.models import (
     TokenPurpose,
     User,
 )
-from app.modules.auth.schemas import MeResponse, UserOut
+from app.modules.auth.schemas import DevLoginUser, MeResponse, UserOut
 from app.modules.orgs import service as orgs
 
 _log = structlog.get_logger("app.auth")
@@ -74,6 +76,12 @@ RESET_MAX_PER_EMAIL = 5
 RESET_MAX_PER_IP = 20
 RESEND_WINDOW_S = 900
 RESEND_MAX_PER_USER = 3
+MAGIC_WINDOW_S = 900
+MAGIC_MAX_PER_EMAIL = 5
+MAGIC_MAX_PER_IP = 20
+MAGIC_CONSUME_WINDOW_S = 900
+MAGIC_CONSUME_MAX_PER_IP = 30
+DEV_LOGIN_LIST_LIMIT = 50
 RESET_TOKEN_TTL = timedelta(minutes=30)
 VERIFY_TOKEN_TTL = timedelta(hours=24)
 INVALID_CREDENTIALS = "Email or password is incorrect."
@@ -156,6 +164,14 @@ async def create_user(
 
 async def _get_user_by_email(db: AsyncSession, email: str) -> User | None:
     return (await db.execute(select(User).where(User.email == email))).scalar_one_or_none()
+
+
+async def find_user_by_email(db: AsyncSession, *, email: str) -> UserOut | None:
+    """For system code (the local seed). Never expose its result to anonymous callers."""
+    user = await _get_user_by_email(db, normalize_email(email))
+    if user is None:
+        return None
+    return _user_out(user, await db.get(PasswordCredential, user.id) is not None)
 
 
 async def get_me(db: AsyncSession, *, user_id: UUID) -> MeResponse:
@@ -629,13 +645,27 @@ async def request_password_reset(
 
     email = normalize_email(email)
     ip_key = ip or "unknown"
-    per_email = await rl.hit("reset_email", email, RESET_WINDOW_S)
-    per_ip = await rl.hit("reset_ip", ip_key, RESET_WINDOW_S)
-    if per_email > RESET_MAX_PER_EMAIL:
-        raise RateLimitedError(retry_after=await rl.ttl("reset_email", email, RESET_WINDOW_S))
-    if per_ip > RESET_MAX_PER_IP:
+    # The IP is checked first, so an IP over its limit cannot keep charging (and locking out)
+    # other people's per-email quota.
+    if await rl.hit("reset_ip", ip_key, RESET_WINDOW_S) > RESET_MAX_PER_IP:
         raise RateLimitedError(retry_after=await rl.ttl("reset_ip", ip_key, RESET_WINDOW_S))
+    if await rl.hit("reset_email", email, RESET_WINDOW_S) > RESET_MAX_PER_EMAIL:
+        raise RateLimitedError(retry_after=await rl.ttl("reset_email", email, RESET_WINDOW_S))
     await jobs.enqueue("auth.send_password_reset_email", EmailPayload(email=email))
+
+
+async def _void_sign_in_links(db: AsyncSession, *, user_id: UUID) -> None:
+    """Mark every outstanding sign-in link of the user as consumed, so a link harvested before
+    a password reset can no longer open a session."""
+    await db.execute(
+        update(AuthToken)
+        .where(
+            AuthToken.user_id == user_id,
+            AuthToken.purpose == TokenPurpose.SIGN_IN.value,
+            AuthToken.consumed_at.is_(None),
+        )
+        .values(consumed_at=func.now())
+    )
 
 
 async def reset_password(
@@ -662,6 +692,7 @@ async def reset_password(
     if user.email_verified_at is None and user.email == record.email:
         user.email_verified_at = datetime.now(UTC)  # they proved control of the inbox
     await revoke_all_sessions(db, user_id=user.id, reason=RevokedReason.PASSWORD_RESET)
+    await _void_sign_in_links(db, user_id=user.id)
     await audit.record(
         db,
         action="auth.password_reset",
@@ -708,6 +739,171 @@ async def request_verification_email(
     if await rl.hit("verify_resend", key, RESEND_WINDOW_S) > RESEND_MAX_PER_USER:
         raise RateLimitedError(retry_after=await rl.ttl("verify_resend", key, RESEND_WINDOW_S))
     await jobs.enqueue("auth.send_verification_email", UserPayload(user_id=user.id))
+
+
+# --- Magic sign-in links (S0-009) --------------------------------------------------------
+
+
+def magic_link_ttl(settings: Settings) -> timedelta:
+    return timedelta(minutes=settings.magic_link_ttl_minutes)
+
+
+async def request_sign_in_link(
+    db: AsyncSession,
+    rl: RateLimiter,
+    jobs: JobQueue,
+    *,
+    email: str,
+    redirect: str | None,
+    ip: str | None,
+) -> None:
+    """Rate limit and enqueue only. The account lookup happens in the job, so the response and
+    the request path are identical whether or not the email belongs to a user. A rate-limited
+    request enqueues nothing, so it sends no email."""
+    from app.jobs.auth import SignInLinkPayload
+
+    email = normalize_email(email)
+    ip_key = ip or "unknown"
+    # The IP is checked first, so an IP over its limit cannot keep charging (and locking out)
+    # other people's per-email quota.
+    if await rl.hit("magic_ip", ip_key, MAGIC_WINDOW_S) > MAGIC_MAX_PER_IP:
+        raise RateLimitedError(retry_after=await rl.ttl("magic_ip", ip_key, MAGIC_WINDOW_S))
+    if await rl.hit("magic_email", email, MAGIC_WINDOW_S) > MAGIC_MAX_PER_EMAIL:
+        raise RateLimitedError(retry_after=await rl.ttl("magic_email", email, MAGIC_WINDOW_S))
+    await jobs.enqueue(
+        "auth.send_sign_in_link",
+        SignInLinkPayload(email=email, redirect=safe_redirect(redirect)),
+    )
+
+
+async def send_sign_in_link(
+    db: AsyncSession, sender: EmailSender, settings: Settings, *, email: str, redirect: str
+) -> None:
+    """Job handler body: issue the token here (never in the payload) and email the link. The
+    redirect is stored with the token, so the link cannot be edited to point elsewhere."""
+    user = await _get_user_by_email(db, normalize_email(email))
+    if user is None:
+        return
+    ttl = magic_link_ttl(settings)
+    token = await issue_token(
+        db,
+        settings,
+        purpose=TokenPurpose.SIGN_IN,
+        email=user.email,
+        user_id=user.id,
+        ttl=ttl,
+        scope_data={"redirect": safe_redirect(redirect)},
+    )
+    await db.commit()
+    link = f"{settings.app_base_url}/auth/magic#token={token}"
+    await _send(
+        sender,
+        user.email,
+        "sign_in_link",
+        link=link,
+        ttl_minutes=settings.magic_link_ttl_minutes,
+    )
+
+
+async def limit_sign_in_link_consume(rl: RateLimiter, *, ip: str | None) -> None:
+    """Per-IP limit on spending sign-in links (load protection; the 256-bit token itself is
+    not guessable). Checked before the token is touched, so a limited request spends nothing."""
+    ip_key = ip or "unknown"
+    if await rl.hit("magic_consume_ip", ip_key, MAGIC_CONSUME_WINDOW_S) > MAGIC_CONSUME_MAX_PER_IP:
+        raise RateLimitedError(
+            retry_after=await rl.ttl("magic_consume_ip", ip_key, MAGIC_CONSUME_WINDOW_S)
+        )
+
+
+async def sign_in_with_link(
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    token: str,
+    ip: str | None,
+    user_agent: str | None,
+) -> tuple[IssuedSession, str]:
+    """Spend a sign-in link (atomic, single use) and open a session. Returns the session and
+    the safe redirect stored when the link was issued."""
+    record = await consume_token(db, settings, token=token, purpose=TokenPurpose.SIGN_IN)
+    user = await db.get(User, record.user_id) if record.user_id else None
+    if user is None or user.email != record.email:
+        raise TokenInvalidError  # the account is gone or the address changed since sending
+    if user.email_verified_at is None:
+        user.email_verified_at = datetime.now(UTC)  # they proved control of the inbox
+    issued = await create_session(
+        db, settings, user_id=user.id, method=AuthMethod.MAGIC_LINK, ip=ip, user_agent=user_agent
+    )
+    await audit.record(
+        db,
+        action="auth.sign_in.succeeded",
+        actor_user_id=user.id,
+        ip=ip,
+        user_agent=user_agent,
+        metadata={"method": AuthMethod.MAGIC_LINK.value},
+    )
+    await db.commit()
+    stored = record.scope_data.get("redirect")
+    return issued, safe_redirect(stored if isinstance(stored, str) else None)
+
+
+# --- Local dev-login shortcut (S0-009; only mounted and enabled when APP_ENV=local) --------
+
+
+def _require_dev_login(settings: Settings) -> None:
+    """Defense in depth on top of the startup refusal and the local-only mount."""
+    if not settings.dev_login_enabled:
+        raise NotFoundError
+
+
+async def list_dev_login_users(db: AsyncSession, settings: Settings) -> list[DevLoginUser]:
+    _require_dev_login(settings)
+    users = (
+        (await db.execute(select(User).order_by(User.email).limit(DEV_LOGIN_LIST_LIMIT)))
+        .scalars()
+        .all()
+    )
+    result: list[DevLoginUser] = []
+    for user in users:
+        memberships = await orgs.list_memberships(db, user_id=user.id)
+        result.append(
+            DevLoginUser(
+                user_id=user.id,
+                email=user.email,
+                name=user.name,
+                organizations=[m.organization_name for m in memberships],
+            )
+        )
+    return result
+
+
+async def dev_login(
+    db: AsyncSession,
+    settings: Settings,
+    *,
+    user_id: UUID,
+    ip: str | None,
+    user_agent: str | None,
+) -> IssuedSession:
+    _require_dev_login(settings)
+    user = await db.get(User, user_id)
+    if user is None:
+        raise NotFoundError
+    issued = await create_session(
+        db, settings, user_id=user.id, method=AuthMethod.DEV_LOGIN, ip=ip, user_agent=user_agent
+    )
+    await audit.record(
+        db,
+        action="auth.dev_login",
+        actor_user_id=user.id,
+        entity_type="user",
+        entity_id=user.id,
+        ip=ip,
+        user_agent=user_agent,
+        metadata={"dev_login": True, "method": AuthMethod.DEV_LOGIN.value},
+    )
+    await db.commit()
+    return issued
 
 
 # --- Job handlers' service functions -----------------------------------------------------

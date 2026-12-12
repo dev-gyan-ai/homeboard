@@ -33,3 +33,17 @@ async def send_password_reset_email(payload: BaseModel, ctx: JobContext) -> None
 async def send_sign_up_notice(payload: BaseModel, ctx: JobContext) -> None:
     assert isinstance(payload, SignUpNoticePayload)  # noqa: S101
     await service.send_sign_up_notice(ctx.db, ctx.sender, ctx.settings, email=payload.email)
+
+
+class SignInLinkPayload(BaseModel):
+    """Email and a safe redirect path only: the token is issued inside the job."""
+
+    email: str
+    redirect: str = "/"
+
+
+async def send_sign_in_link(payload: BaseModel, ctx: JobContext) -> None:
+    assert isinstance(payload, SignInLinkPayload)  # noqa: S101
+    await service.send_sign_in_link(
+        ctx.db, ctx.sender, ctx.settings, email=payload.email, redirect=payload.redirect
+    )

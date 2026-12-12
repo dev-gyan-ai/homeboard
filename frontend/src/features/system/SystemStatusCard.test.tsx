@@ -10,6 +10,8 @@ describe("SystemStatusCard (AC5)", () => {
   it("shows Connected and the API version on 200", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(ok)));
     renderRoute("/");
+    // The router loads the route asynchronously: wait for the card itself, then for the data.
+    await screen.findByRole("heading", { name: "System status" });
     expect(await screen.findByText("Connected")).toBeInTheDocument();
     expect(screen.getByText("API v1.2.3")).toBeInTheDocument();
     expect(screen.getByRole("status")).toBeInTheDocument();

@@ -79,6 +79,13 @@ export function SignInForm({
       </form>
       <div className="flex flex-col gap-1 text-sm">
         <Link
+          to="/sign-in-link"
+          search={search}
+          className="flex min-h-11 items-center text-primary underline-offset-4 hover:underline"
+        >
+          Email me a sign-in link
+        </Link>
+        <Link
           to="/forgot-password"
           className="flex min-h-11 items-center text-primary underline-offset-4 hover:underline"
         >

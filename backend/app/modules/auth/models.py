@@ -32,6 +32,7 @@ class RevokedReason(StrEnum):
 class TokenPurpose(StrEnum):
     EMAIL_VERIFY = "email_verify"
     PASSWORD_RESET = "password_reset"  # noqa: S105
+    SIGN_IN = "sign_in"  # magic sign-in link (S0-009)
 
 
 class User(UUIDPk, Timestamps, Base):

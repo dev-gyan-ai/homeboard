@@ -18,9 +18,11 @@ import { Route as AccountSelectOrganizationRouteImport } from './routes/_account
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth/forgot-password'
 import { Route as AuthResetPasswordRouteImport } from './routes/_auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/_auth/sign-in'
+import { Route as AuthSignInLinkRouteImport } from './routes/_auth/sign-in-link'
 import { Route as AuthSignUpRouteImport } from './routes/_auth/sign-up'
 import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email'
 import { Route as BuilderIndexRouteImport } from './routes/_builder/index'
+import { Route as AuthMagicRouteImport } from './routes/auth.magic'
 import { Route as PortalIndexRouteImport } from './routes/portal/index'
 import { Route as SubIndexRouteImport } from './routes/sub/index'
 import { Route as AccountOnboardingCompanyRouteImport } from './routes/_account/onboarding/company'
@@ -68,6 +70,11 @@ const AuthSignInRoute = AuthSignInRouteImport.update({
   path: '/sign-in',
   getParentRoute: () => AuthRoute,
 } as any)
+const AuthSignInLinkRoute = AuthSignInLinkRouteImport.update({
+  id: '/sign-in-link',
+  path: '/sign-in-link',
+  getParentRoute: () => AuthRoute,
+} as any)
 const AuthSignUpRoute = AuthSignUpRouteImport.update({
   id: '/sign-up',
   path: '/sign-up',
@@ -82,6 +89,11 @@ const BuilderIndexRoute = BuilderIndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => BuilderRoute,
+} as any)
+const AuthMagicRoute = AuthMagicRouteImport.update({
+  id: '/auth/magic',
+  path: '/auth/magic',
+  getParentRoute: () => rootRouteImport,
 } as any)
 const PortalIndexRoute = PortalIndexRouteImport.update({
   id: '/',
@@ -108,8 +120,10 @@ export interface FileRoutesByFullPath {
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/reset-password': typeof AuthResetPasswordRoute
   '/sign-in': typeof AuthSignInRoute
+  '/sign-in-link': typeof AuthSignInLinkRoute
   '/sign-up': typeof AuthSignUpRoute
   '/verify-email': typeof AuthVerifyEmailRoute
+  '/auth/magic': typeof AuthMagicRoute
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
@@ -120,8 +134,10 @@ export interface FileRoutesByTo {
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/reset-password': typeof AuthResetPasswordRoute
   '/sign-in': typeof AuthSignInRoute
+  '/sign-in-link': typeof AuthSignInLinkRoute
   '/sign-up': typeof AuthSignUpRoute
   '/verify-email': typeof AuthVerifyEmailRoute
+  '/auth/magic': typeof AuthMagicRoute
   '/portal': typeof PortalIndexRoute
   '/sub': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
@@ -137,8 +153,10 @@ export interface FileRoutesById {
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
   '/_auth/reset-password': typeof AuthResetPasswordRoute
   '/_auth/sign-in': typeof AuthSignInRoute
+  '/_auth/sign-in-link': typeof AuthSignInLinkRoute
   '/_auth/sign-up': typeof AuthSignUpRoute
   '/_auth/verify-email': typeof AuthVerifyEmailRoute
+  '/auth/magic': typeof AuthMagicRoute
   '/_builder/': typeof BuilderIndexRoute
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
@@ -154,8 +172,10 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/reset-password'
     | '/sign-in'
+    | '/sign-in-link'
     | '/sign-up'
     | '/verify-email'
+    | '/auth/magic'
     | '/portal/'
     | '/sub/'
     | '/onboarding/company'
@@ -166,8 +186,10 @@ export interface FileRouteTypes {
     | '/forgot-password'
     | '/reset-password'
     | '/sign-in'
+    | '/sign-in-link'
     | '/sign-up'
     | '/verify-email'
+    | '/auth/magic'
     | '/portal'
     | '/sub'
     | '/onboarding/company'
@@ -182,8 +204,10 @@ export interface FileRouteTypes {
     | '/_auth/forgot-password'
     | '/_auth/reset-password'
     | '/_auth/sign-in'
+    | '/_auth/sign-in-link'
     | '/_auth/sign-up'
     | '/_auth/verify-email'
+    | '/auth/magic'
     | '/_builder/'
     | '/portal/'
     | '/sub/'
@@ -196,6 +220,7 @@ export interface RootRouteChildren {
   BuilderRoute: typeof BuilderRouteWithChildren
   PortalRoute: typeof PortalRouteWithChildren
   SubRoute: typeof SubRouteWithChildren
+  AuthMagicRoute: typeof AuthMagicRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -263,6 +288,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthSignInRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/_auth/sign-in-link': {
+      id: '/_auth/sign-in-link'
+      path: '/sign-in-link'
+      fullPath: '/sign-in-link'
+      preLoaderRoute: typeof AuthSignInLinkRouteImport
+      parentRoute: typeof AuthRoute
+    }
     '/_auth/sign-up': {
       id: '/_auth/sign-up'
       path: '/sign-up'
@@ -283,6 +315,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/'
       preLoaderRoute: typeof BuilderIndexRouteImport
       parentRoute: typeof BuilderRoute
+    }
+    '/auth/magic': {
+      id: '/auth/magic'
+      path: '/auth/magic'
+      fullPath: '/auth/magic'
+      preLoaderRoute: typeof AuthMagicRouteImport
+      parentRoute: typeof rootRouteImport
     }
     '/portal/': {
       id: '/portal/'
@@ -325,6 +364,7 @@ interface AuthRouteChildren {
   AuthForgotPasswordRoute: typeof AuthForgotPasswordRoute
   AuthResetPasswordRoute: typeof AuthResetPasswordRoute
   AuthSignInRoute: typeof AuthSignInRoute
+  AuthSignInLinkRoute: typeof AuthSignInLinkRoute
   AuthSignUpRoute: typeof AuthSignUpRoute
   AuthVerifyEmailRoute: typeof AuthVerifyEmailRoute
 }
@@ -333,6 +373,7 @@ const AuthRouteChildren: AuthRouteChildren = {
   AuthForgotPasswordRoute: AuthForgotPasswordRoute,
   AuthResetPasswordRoute: AuthResetPasswordRoute,
   AuthSignInRoute: AuthSignInRoute,
+  AuthSignInLinkRoute: AuthSignInLinkRoute,
   AuthSignUpRoute: AuthSignUpRoute,
   AuthVerifyEmailRoute: AuthVerifyEmailRoute,
 }
@@ -377,6 +418,7 @@ const rootRouteChildren: RootRouteChildren = {
   BuilderRoute: BuilderRouteWithChildren,
   PortalRoute: PortalRouteWithChildren,
   SubRoute: SubRouteWithChildren,
+  AuthMagicRoute: AuthMagicRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

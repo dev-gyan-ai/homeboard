@@ -2,7 +2,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/api/client";
 import { unwrap, unwrapJson } from "@/api/errors";
 import { setActiveOrgId } from "@/features/orgs/activeOrg";
+import { adoptSession } from "./magicLink";
 import { meQuery } from "./meQuery";
+import { setSignedInUserId } from "./signedInUser";
 
 export function useSignIn() {
   const queryClient = useQueryClient();
@@ -10,7 +12,7 @@ export function useSignIn() {
     mutationFn: async (body: { email: string; password: string }) =>
       unwrapJson(await api.POST("/api/v1/auth/sign-in", { body })),
     onSuccess: (me) => {
-      queryClient.setQueryData(meQuery.queryKey, me);
+      adoptSession(queryClient, me);
     },
   });
 }
@@ -38,6 +40,7 @@ export function useSignOut() {
     onSettled: () => {
       // The next person on this device must not inherit this user's company selection.
       setActiveOrgId(null);
+      setSignedInUserId(null);
       queryClient.clear();
       queryClient.setQueryData(meQuery.queryKey, null);
     },
