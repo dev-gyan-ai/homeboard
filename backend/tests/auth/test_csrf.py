@@ -1,3 +1,4 @@
+import pytest
 from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -97,3 +98,110 @@ async def test_every_unsafe_v1_route_is_csrf_protected(app: FastAPI) -> None:
                 assert response.json()["error"]["code"] == "csrf_failed"
                 checked += 1
         assert checked >= 7
+
+
+# --- Cookie name per environment (S0-006 A5): `__Host-csrf_token` when Secure ----------------
+
+
+def test_csrf_cookie_name_per_environment(settings: Settings) -> None:
+    from app.core.csrf import csrf_cookie_name
+
+    for env, name in (
+        ("production", "__Host-csrf_token"),
+        ("staging", "__Host-csrf_token"),
+        ("preview", "__Host-csrf_token"),
+        ("local", "csrf_token"),
+        ("test", "csrf_token"),
+    ):
+        assert csrf_cookie_name(settings.model_copy(update={"app_env": env})) == name, env
+
+
+def test_host_prefixed_cookie_attributes(settings: Settings) -> None:
+    """`__Host-` requires Secure, Path=/ and no Domain, or browsers drop the cookie."""
+    from fastapi import Response
+
+    from app.modules.auth.cookies import clear_session_cookies, ensure_csrf_cookie
+
+    secure = settings.model_copy(update={"app_env": "production"})
+
+    class _NoCookies:
+        cookies: dict[str, str] = {}  # noqa: RUF012
+
+    response = Response()
+    ensure_csrf_cookie(_NoCookies(), response, secure)  # type: ignore[arg-type]
+    header = response.headers["set-cookie"]
+    assert header.startswith("__Host-csrf_token=")
+    assert "; Secure" in header
+    assert "Path=/;" in header or header.endswith("Path=/")
+    assert "Domain" not in header
+    assert "HttpOnly" not in header
+
+    cleared = Response()
+    clear_session_cookies(cleared, secure)
+    names = [v.decode().split("=")[0] for k, v in cleared.raw_headers if k == b"set-cookie"]
+    assert "__Host-csrf_token" in names
+    assert "csrf_token" not in names
+
+
+def _secure_app(app: FastAPI, settings: Settings) -> Settings:
+    from app.core.config import get_settings
+
+    secure = settings.model_copy(update={"app_env": "staging"})
+    app.dependency_overrides[get_settings] = lambda: secure
+    return secure
+
+
+async def test_secure_mode_issues_and_checks_host_cookie(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    _secure_app(app, settings)
+    user = await make_user(db_session, settings)
+    body = {"email": user.email, "password": DEFAULT_PASSWORD}
+    async with ApiClient(app, auto_csrf=False, base_url="https://test") as client:
+        first = await client.get("/api/v1/auth/csrf")
+        assert first.headers["set-cookie"].startswith("__Host-csrf_token=")
+        token = client.cookie("__Host-csrf_token")
+        assert token
+        assert client.cookie("csrf_token") is None
+
+        missing = await client.post("/api/v1/auth/sign-in", json=body)
+        assert missing.status_code == 403
+        assert missing.json()["error"]["code"] == "csrf_failed"
+
+        ok = await client.post("/api/v1/auth/sign-in", json=body, headers={"X-CSRF-Token": token})
+        assert ok.status_code == 200
+        # The session's fresh CSRF cookie uses the same name.
+        rotated = [h for h in ok.headers.get_list("set-cookie") if "csrf_token=" in h]
+        assert len(rotated) == 1
+        assert rotated[0].startswith("__Host-csrf_token=")
+
+
+@pytest.mark.parametrize(
+    ("secure", "cookie_name", "passes"),
+    [
+        (True, "__Host-csrf_token", True),  # control: the right name passes
+        (True, "csrf_token", False),  # tossed unprefixed cookie is ignored
+        (False, "csrf_token", True),  # control
+        (False, "__Host-csrf_token", False),  # local and test read `csrf_token` only
+    ],
+)
+async def test_check_reads_only_the_environment_cookie_name(
+    app: FastAPI, settings: Settings, secure: bool, cookie_name: str, passes: bool
+) -> None:
+    if secure:
+        _secure_app(app, settings)
+    base_url = "https://test" if secure else "http://test"
+    async with ApiClient(app, auto_csrf=False, base_url=base_url) as client:
+        client.put_cookie(cookie_name, "planted-value", "/")
+        assert client.cookie(cookie_name) == "planted-value"
+        response = await client.post(
+            "/api/v1/auth/sign-in",
+            json={"email": "nobody@example.com", "password": "wrong-password"},
+            headers={"X-CSRF-Token": "planted-value"},
+        )
+    if passes:
+        assert response.status_code == 401  # got past CSRF to the credential check
+        assert response.json()["error"]["code"] == "invalid_credentials"
+    else:
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "csrf_failed"

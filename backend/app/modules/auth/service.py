@@ -60,6 +60,7 @@ from app.modules.auth.models import (
     User,
 )
 from app.modules.auth.schemas import MeResponse, UserOut
+from app.modules.orgs import service as orgs
 
 _log = structlog.get_logger("app.auth")
 LOGIN_WINDOW_S = 900
@@ -162,7 +163,12 @@ async def get_me(db: AsyncSession, *, user_id: UUID) -> MeResponse:
     if user is None:
         raise UnauthenticatedError
     has_password = await db.get(PasswordCredential, user_id) is not None
-    return MeResponse(user=_user_out(user, has_password))
+    mine = await orgs.memberships_for_user(db, user_id=user_id)
+    return MeResponse(
+        user=_user_out(user, has_password),
+        memberships=mine.memberships,
+        default_organization_id=mine.default_organization_id,
+    )
 
 
 # --- Sessions ----------------------------------------------------------------------------

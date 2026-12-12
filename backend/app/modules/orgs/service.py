@@ -1,0 +1,304 @@
+"""Organizations, memberships and the per-organization role-permission rows.
+
+Tenant services take `ctx: TenantContext` and call `ctx.require(...)` before anything else,
+whether or not the router already checked. Documented exceptions (no tenant exists yet, or the
+caller is choosing one): `create_organization`, `resolve_membership`, `list_memberships`,
+`memberships_for_user`, `activate_organization` and the system function `system_add_member`.
+"""
+
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import ColumnElement, and_, delete, func, insert, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.errors import BusinessRuleError, NotFoundError
+from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, Perm, Role
+from app.core.tenancy import ORG_NOT_FOUND_MESSAGE, Principal, TenantContext
+from app.modules.audit import service as audit
+from app.modules.orgs.models import Membership, Organization, RolePermission
+from app.modules.orgs.schemas import (
+    CurrentOrganizationOut,
+    MembershipGrant,
+    MembershipSummary,
+    OrganizationOut,
+)
+
+MEMBER_NOT_FOUND_MESSAGE = "Member not found."
+
+
+class LastOwnerError(BusinessRuleError):
+    code = "last_owner"
+    default_message = "An organization must keep at least one owner."
+
+
+@dataclass(frozen=True, slots=True)
+class UserMemberships:
+    memberships: list[MembershipSummary]
+    default_organization_id: UUID | None
+
+
+def _live_org(organization_id: Any) -> ColumnElement[bool]:
+    """Join condition: the membership's organization exists and is not soft-deleted."""
+    return and_(Organization.id == organization_id, Organization.deleted_at.is_(None))
+
+
+# --- Creating and choosing an organization (principal, no tenant yet) ---------------------
+
+
+async def create_organization(
+    db: AsyncSession,
+    principal: Principal,
+    *,
+    name: str,
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> OrganizationOut:
+    """Organization, Owner membership, seeded role permissions and the audit row: one
+    transaction, one commit. Any failure before the commit leaves nothing behind."""
+    try:
+        org = Organization(name=name, settings={})
+        db.add(org)
+        await db.flush()
+        membership = Membership(
+            organization_id=org.id,
+            user_id=principal.user_id,
+            role=Role.OWNER.value,
+            last_active_at=func.clock_timestamp(),  # one DB clock orders every choice
+        )
+        db.add(membership)
+        await db.execute(
+            insert(RolePermission),
+            [
+                {"organization_id": org.id, "role": role.value, "permission": perm.value}
+                for role, perms in DEFAULT_ROLE_PERMISSIONS.items()
+                for perm in sorted(perms)
+            ],
+        )
+        await db.flush()
+        await audit.record(
+            db,
+            action="org.created",
+            actor_user_id=principal.user_id,
+            organization_id=org.id,
+            entity_type="organization",
+            entity_id=org.id,
+            ip=ip,
+            user_agent=user_agent,
+            metadata={"membership_id": str(membership.id)},
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return OrganizationOut(id=org.id, name=org.name, role=Role.OWNER)
+
+
+async def resolve_membership(
+    db: AsyncSession, *, user_id: UUID, organization_id: UUID
+) -> MembershipGrant | None:
+    """One query: membership + live organization + that role's permission rows."""
+    permissions = func.array_agg(RolePermission.permission).filter(
+        RolePermission.permission.is_not(None)
+    )
+    row = (
+        await db.execute(
+            select(Membership.id, Membership.role, permissions.label("permissions"))
+            .join(Organization, _live_org(Membership.organization_id))
+            .outerjoin(
+                RolePermission,
+                and_(
+                    RolePermission.organization_id == Membership.organization_id,
+                    RolePermission.role == Membership.role,
+                ),
+            )
+            .where(Membership.user_id == user_id, Membership.organization_id == organization_id)
+            .group_by(Membership.id, Membership.role)
+        )
+    ).first()
+    if row is None:
+        return None
+    return MembershipGrant(
+        membership_id=row.id,
+        role=Role(row.role),
+        permissions=frozenset(row.permissions or ()),
+    )
+
+
+async def list_memberships(db: AsyncSession, *, user_id: UUID) -> list[MembershipSummary]:
+    return (await memberships_for_user(db, user_id=user_id)).memberships
+
+
+async def memberships_for_user(db: AsyncSession, *, user_id: UUID) -> UserMemberships:
+    """Memberships ordered by organization name, and the organization to open by default: the
+    latest non-null `last_active_at`, else the only membership, else none."""
+    rows = (
+        await db.execute(
+            select(
+                Membership.organization_id,
+                Organization.name,
+                Membership.role,
+                Membership.last_active_at,
+            )
+            .join(Organization, _live_org(Membership.organization_id))
+            .where(Membership.user_id == user_id)
+            .order_by(Organization.name, Membership.organization_id)
+        )
+    ).all()
+    summaries = [
+        MembershipSummary(
+            organization_id=row.organization_id,
+            organization_name=row.name,
+            role=Role(row.role),
+        )
+        for row in rows
+    ]
+    active = [row for row in rows if row.last_active_at is not None]
+    default: UUID | None = None
+    if active:
+        default = max(active, key=lambda row: row.last_active_at).organization_id
+    elif len(rows) == 1:
+        default = rows[0].organization_id
+    return UserMemberships(memberships=summaries, default_organization_id=default)
+
+
+async def activate_organization(
+    db: AsyncSession, principal: Principal, organization_id: UUID
+) -> None:
+    """Remember the organization the user last chose. Non-members get 404."""
+    live = select(Organization.id).where(_live_org(organization_id))
+    result = await db.execute(
+        update(Membership)
+        .where(
+            Membership.user_id == principal.user_id,
+            Membership.organization_id == organization_id,
+            Membership.organization_id.in_(live),
+        )
+        .values(last_active_at=func.clock_timestamp())
+    )
+    if result.rowcount == 0:  # type: ignore[attr-defined]
+        await db.rollback()
+        raise NotFoundError(ORG_NOT_FOUND_MESSAGE)
+    await db.commit()
+
+
+# --- Tenant services -----------------------------------------------------------------------
+
+
+async def get_current_organization(db: AsyncSession, ctx: TenantContext) -> CurrentOrganizationOut:
+    org = (
+        await db.execute(select(Organization).where(_live_org(ctx.organization_id)))
+    ).scalar_one_or_none()
+    if org is None:
+        raise NotFoundError(ORG_NOT_FOUND_MESSAGE)
+    return CurrentOrganizationOut(
+        id=org.id, name=org.name, role=ctx.role, permissions=sorted(ctx.permissions)
+    )
+
+
+async def _lock_owners(db: AsyncSession, organization_id: UUID) -> list[UUID]:
+    """Lock every owner row of the organization (in id order, so lockers never deadlock)."""
+    return list(
+        (
+            await db.execute(
+                select(Membership.id)
+                .where(
+                    Membership.organization_id == organization_id,
+                    Membership.role == Role.OWNER.value,
+                )
+                .order_by(Membership.id)
+                .with_for_update()
+            )
+        ).scalars()
+    )
+
+
+async def _load_member_for_update(
+    db: AsyncSession, ctx: TenantContext, membership_id: UUID
+) -> Membership:
+    member = (
+        await db.execute(
+            select(Membership)
+            .where(
+                Membership.id == membership_id, Membership.organization_id == ctx.organization_id
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
+    if member is None:
+        raise NotFoundError(MEMBER_NOT_FOUND_MESSAGE)
+    return member
+
+
+async def change_member_role(
+    db: AsyncSession, ctx: TenantContext, *, membership_id: UUID, role: Role
+) -> None:
+    """Change a member's role. The last owner can't be demoted (owner rows are locked first)."""
+    ctx.require(Perm.MEMBERS_MANAGE)
+    try:
+        owners = await _lock_owners(db, ctx.organization_id)
+        member = await _load_member_for_update(db, ctx, membership_id)
+        previous = Role(member.role)
+        if previous == role:
+            await db.rollback()
+            return
+        if previous == Role.OWNER and owners == [member.id]:
+            raise LastOwnerError
+        member.role = role.value
+        await audit.record(
+            db,
+            action="membership.role_changed",
+            actor_user_id=ctx.user_id,
+            organization_id=ctx.organization_id,
+            entity_type="membership",
+            entity_id=member.id,
+            metadata={"user_id": str(member.user_id), "from": previous.value, "to": role.value},
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+
+async def remove_member(db: AsyncSession, ctx: TenantContext, *, membership_id: UUID) -> None:
+    """Hard-delete a membership (audited). The last owner can't be removed."""
+    ctx.require(Perm.MEMBERS_MANAGE)
+    try:
+        owners = await _lock_owners(db, ctx.organization_id)
+        member = await _load_member_for_update(db, ctx, membership_id)
+        if member.role == Role.OWNER.value and owners == [member.id]:
+            raise LastOwnerError
+        await audit.record(
+            db,
+            action="membership.removed",
+            actor_user_id=ctx.user_id,
+            organization_id=ctx.organization_id,
+            entity_type="membership",
+            entity_id=member.id,
+            metadata={"user_id": str(member.user_id), "role": member.role},
+        )
+        await db.execute(
+            delete(Membership).where(
+                Membership.id == member.id, Membership.organization_id == ctx.organization_id
+            )
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+
+
+# --- System functions (no endpoint, no TenantContext) --------------------------------------
+
+
+async def system_add_member(
+    db: AsyncSession, *, organization_id: UUID, user_id: UUID, role: Role
+) -> UUID:
+    """SYSTEM FUNCTION for seed scripts and tests only: adds a membership with no permission
+    check and no audit row. Never call it from a request path. Flushes; the caller commits."""
+    membership = Membership(organization_id=organization_id, user_id=user_id, role=role.value)
+    db.add(membership)
+    await db.flush()
+    return membership.id

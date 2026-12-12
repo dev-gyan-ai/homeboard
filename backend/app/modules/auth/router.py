@@ -52,7 +52,8 @@ def _user_agent(request: Request) -> str | None:
 
 @router.get("/csrf", status_code=204, response_class=Response)
 async def get_csrf(request: Request, response: Response, settings: SettingsDep) -> None:
-    """Sets the `csrf_token` cookie if the browser has none."""
+    """Sets the CSRF cookie if the browser has none: `__Host-csrf_token` in Secure environments,
+    `csrf_token` in local and test. Echo its value in the `X-CSRF-Token` header."""
     ensure_csrf_cookie(request, response, settings)
 
 

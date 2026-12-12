@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { vi } from "vitest";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { jsonResponse, renderRoute } from "@/test/render";
+import { jsonResponse, renderRoute, testCurrentOrg, testMe, testOrgId } from "@/test/render";
 
 describe("BuilderShell (AC9)", () => {
   beforeEach(() => {
@@ -51,5 +51,41 @@ describe("BuilderShell (AC9)", () => {
     expect(screen.getByRole("button", { name: "Default" })).toHaveClass("h-11");
     expect(screen.getByRole("button", { name: "Icon" })).toHaveClass("size-11");
     expect(screen.getByLabelText("Field")).toHaveClass("h-11");
+  });
+});
+
+describe("BuilderShell organization (S0-007 AC10)", () => {
+  beforeEach(() => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          jsonResponse({ status: "ok", version: "1", commit: null, database: true }),
+        ),
+    );
+  });
+
+  it("shows the organization name and the user's role in the top bar", async () => {
+    renderRoute("/");
+    const header = within(await screen.findByRole("banner"));
+    expect(await header.findByText(testCurrentOrg.name)).toBeInTheDocument();
+    expect(header.getByText("Owner")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["project_manager", "Project Manager"],
+    ["field", "Field"],
+    ["office", "Office"],
+  ] as const)("labels the %s role as %s", async (role, label) => {
+    renderRoute("/", {
+      me: {
+        ...testMe,
+        memberships: [{ organization_id: testOrgId, organization_name: "Ada Builds", role }],
+      },
+      currentOrgs: [{ ...testCurrentOrg, role }],
+    });
+    const header = within(await screen.findByRole("banner"));
+    expect(await header.findByText(label)).toBeInTheDocument();
   });
 });

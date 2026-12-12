@@ -10,7 +10,7 @@ vi.mock("sonner", async (importOriginal) => {
   return { ...actual, toast: { success: vi.fn(), error: vi.fn() } };
 });
 
-const unverified = { user: { ...testMe.user, email_verified: false } };
+const unverified = { ...testMe, user: { ...testMe.user, email_verified: false } };
 const health = () => jsonResponse({ status: "ok", version: "1", commit: null, database: true });
 
 describe("EmailVerificationBanner (AC9)", () => {

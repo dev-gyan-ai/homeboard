@@ -9,10 +9,12 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AccountRouteImport } from './routes/_account'
 import { Route as AuthRouteImport } from './routes/_auth'
 import { Route as BuilderRouteImport } from './routes/_builder'
 import { Route as PortalRouteImport } from './routes/portal'
 import { Route as SubRouteImport } from './routes/sub'
+import { Route as AccountSelectOrganizationRouteImport } from './routes/_account/select-organization'
 import { Route as AuthForgotPasswordRouteImport } from './routes/_auth/forgot-password'
 import { Route as AuthResetPasswordRouteImport } from './routes/_auth/reset-password'
 import { Route as AuthSignInRouteImport } from './routes/_auth/sign-in'
@@ -21,7 +23,12 @@ import { Route as AuthVerifyEmailRouteImport } from './routes/_auth/verify-email
 import { Route as BuilderIndexRouteImport } from './routes/_builder/index'
 import { Route as PortalIndexRouteImport } from './routes/portal/index'
 import { Route as SubIndexRouteImport } from './routes/sub/index'
+import { Route as AccountOnboardingCompanyRouteImport } from './routes/_account/onboarding/company'
 
+const AccountRoute = AccountRouteImport.update({
+  id: '/_account',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthRoute = AuthRouteImport.update({
   id: '/_auth',
   getParentRoute: () => rootRouteImport,
@@ -40,6 +47,12 @@ const SubRoute = SubRouteImport.update({
   path: '/sub',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AccountSelectOrganizationRoute =
+  AccountSelectOrganizationRouteImport.update({
+    id: '/select-organization',
+    path: '/select-organization',
+    getParentRoute: () => AccountRoute,
+  } as any)
 const AuthForgotPasswordRoute = AuthForgotPasswordRouteImport.update({
   id: '/forgot-password',
   path: '/forgot-password',
@@ -80,11 +93,18 @@ const SubIndexRoute = SubIndexRouteImport.update({
   path: '/',
   getParentRoute: () => SubRoute,
 } as any)
+const AccountOnboardingCompanyRoute =
+  AccountOnboardingCompanyRouteImport.update({
+    id: '/onboarding/company',
+    path: '/onboarding/company',
+    getParentRoute: () => AccountRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof BuilderIndexRoute
   '/portal': typeof PortalRouteWithChildren
   '/sub': typeof SubRouteWithChildren
+  '/select-organization': typeof AccountSelectOrganizationRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/reset-password': typeof AuthResetPasswordRoute
   '/sign-in': typeof AuthSignInRoute
@@ -92,9 +112,11 @@ export interface FileRoutesByFullPath {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
+  '/onboarding/company': typeof AccountOnboardingCompanyRoute
 }
 export interface FileRoutesByTo {
   '/': typeof BuilderIndexRoute
+  '/select-organization': typeof AccountSelectOrganizationRoute
   '/forgot-password': typeof AuthForgotPasswordRoute
   '/reset-password': typeof AuthResetPasswordRoute
   '/sign-in': typeof AuthSignInRoute
@@ -102,13 +124,16 @@ export interface FileRoutesByTo {
   '/verify-email': typeof AuthVerifyEmailRoute
   '/portal': typeof PortalIndexRoute
   '/sub': typeof SubIndexRoute
+  '/onboarding/company': typeof AccountOnboardingCompanyRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/_account': typeof AccountRouteWithChildren
   '/_auth': typeof AuthRouteWithChildren
   '/_builder': typeof BuilderRouteWithChildren
   '/portal': typeof PortalRouteWithChildren
   '/sub': typeof SubRouteWithChildren
+  '/_account/select-organization': typeof AccountSelectOrganizationRoute
   '/_auth/forgot-password': typeof AuthForgotPasswordRoute
   '/_auth/reset-password': typeof AuthResetPasswordRoute
   '/_auth/sign-in': typeof AuthSignInRoute
@@ -117,6 +142,7 @@ export interface FileRoutesById {
   '/_builder/': typeof BuilderIndexRoute
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
+  '/_account/onboarding/company': typeof AccountOnboardingCompanyRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -124,6 +150,7 @@ export interface FileRouteTypes {
     | '/'
     | '/portal'
     | '/sub'
+    | '/select-organization'
     | '/forgot-password'
     | '/reset-password'
     | '/sign-in'
@@ -131,9 +158,11 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/portal/'
     | '/sub/'
+    | '/onboarding/company'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/select-organization'
     | '/forgot-password'
     | '/reset-password'
     | '/sign-in'
@@ -141,12 +170,15 @@ export interface FileRouteTypes {
     | '/verify-email'
     | '/portal'
     | '/sub'
+    | '/onboarding/company'
   id:
     | '__root__'
+    | '/_account'
     | '/_auth'
     | '/_builder'
     | '/portal'
     | '/sub'
+    | '/_account/select-organization'
     | '/_auth/forgot-password'
     | '/_auth/reset-password'
     | '/_auth/sign-in'
@@ -155,9 +187,11 @@ export interface FileRouteTypes {
     | '/_builder/'
     | '/portal/'
     | '/sub/'
+    | '/_account/onboarding/company'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
+  AccountRoute: typeof AccountRouteWithChildren
   AuthRoute: typeof AuthRouteWithChildren
   BuilderRoute: typeof BuilderRouteWithChildren
   PortalRoute: typeof PortalRouteWithChildren
@@ -166,6 +200,13 @@ export interface RootRouteChildren {
 
 declare module '@tanstack/react-router' {
   interface FileRoutesByPath {
+    '/_account': {
+      id: '/_account'
+      path: ''
+      fullPath: '/'
+      preLoaderRoute: typeof AccountRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/_auth': {
       id: '/_auth'
       path: ''
@@ -193,6 +234,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/sub'
       preLoaderRoute: typeof SubRouteImport
       parentRoute: typeof rootRouteImport
+    }
+    '/_account/select-organization': {
+      id: '/_account/select-organization'
+      path: '/select-organization'
+      fullPath: '/select-organization'
+      preLoaderRoute: typeof AccountSelectOrganizationRouteImport
+      parentRoute: typeof AccountRoute
     }
     '/_auth/forgot-password': {
       id: '/_auth/forgot-password'
@@ -250,8 +298,28 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SubIndexRouteImport
       parentRoute: typeof SubRoute
     }
+    '/_account/onboarding/company': {
+      id: '/_account/onboarding/company'
+      path: '/onboarding/company'
+      fullPath: '/onboarding/company'
+      preLoaderRoute: typeof AccountOnboardingCompanyRouteImport
+      parentRoute: typeof AccountRoute
+    }
   }
 }
+
+interface AccountRouteChildren {
+  AccountSelectOrganizationRoute: typeof AccountSelectOrganizationRoute
+  AccountOnboardingCompanyRoute: typeof AccountOnboardingCompanyRoute
+}
+
+const AccountRouteChildren: AccountRouteChildren = {
+  AccountSelectOrganizationRoute: AccountSelectOrganizationRoute,
+  AccountOnboardingCompanyRoute: AccountOnboardingCompanyRoute,
+}
+
+const AccountRouteWithChildren =
+  AccountRoute._addFileChildren(AccountRouteChildren)
 
 interface AuthRouteChildren {
   AuthForgotPasswordRoute: typeof AuthForgotPasswordRoute
@@ -304,6 +372,7 @@ const SubRouteChildren: SubRouteChildren = {
 const SubRouteWithChildren = SubRoute._addFileChildren(SubRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
+  AccountRoute: AccountRouteWithChildren,
   AuthRoute: AuthRouteWithChildren,
   BuilderRoute: BuilderRouteWithChildren,
   PortalRoute: PortalRouteWithChildren,

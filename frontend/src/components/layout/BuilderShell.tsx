@@ -1,9 +1,11 @@
 import { useState, type ReactNode } from "react";
-import { useRouter } from "@tanstack/react-router";
+import { useRouteContext, useRouter } from "@tanstack/react-router";
 import { LogOutIcon, MenuIcon } from "lucide-react";
 import { NavLinks } from "@/components/layout/NavLinks";
 import { EmailVerificationBanner } from "@/features/auth/EmailVerificationBanner";
 import { useSignOut } from "@/features/auth/hooks";
+import { useCurrentOrg } from "@/features/orgs/hooks";
+import { OrgSwitcher } from "@/features/orgs/OrgSwitcher";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -19,6 +21,9 @@ export function BuilderShell({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const signOut = useSignOut();
+  const { me, current: loaded } = useRouteContext({ from: "/_builder" });
+  // The guard loaded it; the query keeps the name, role and permissions fresh.
+  const current = useCurrentOrg().data ?? loaded;
 
   const onSignOut = () => {
     signOut.mutate(undefined, {
@@ -47,6 +52,14 @@ export function BuilderShell({ children }: { children: ReactNode }) {
                 <SheetTitle>HomeBoard</SheetTitle>
                 <SheetDescription className="sr-only">Site navigation</SheetDescription>
               </SheetHeader>
+              <OrgSwitcher
+                current={current}
+                memberships={me.memberships}
+                className="px-3"
+                onSwitched={() => {
+                  setOpen(false);
+                }}
+              />
               <NavLinks
                 label="Mobile navigation"
                 onNavigate={() => {
@@ -55,7 +68,7 @@ export function BuilderShell({ children }: { children: ReactNode }) {
               />
             </SheetContent>
           </Sheet>
-          <span className="font-semibold md:hidden">HomeBoard</span>
+          <OrgSwitcher current={current} memberships={me.memberships} className="min-w-0" />
           <Input
             disabled
             placeholder="Search (coming soon)"
@@ -64,12 +77,12 @@ export function BuilderShell({ children }: { children: ReactNode }) {
           />
           <Button
             variant="ghost"
-            className="max-md:ml-auto"
+            className="shrink-0 max-md:ml-auto max-md:px-3"
             onClick={onSignOut}
             disabled={signOut.isPending}
           >
             <LogOutIcon />
-            Sign out
+            <span className="max-sm:sr-only">Sign out</span>
           </Button>
         </header>
         <EmailVerificationBanner />

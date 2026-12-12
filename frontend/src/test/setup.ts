@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, expect, vi } from "vitest";
+import { setActiveOrgId } from "@/features/orgs/activeOrg";
 import { consoleIssues } from "./console";
 
 // jsdom does not implement scrollTo; the router calls it on navigation.
@@ -15,6 +16,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   document.cookie = "csrf_token=; max-age=0; path=/";
+  document.cookie = "__Host-csrf_token=; max-age=0; path=/; secure";
+  setActiveOrgId(null);
   globalThis.localStorage.clear();
   globalThis.history.replaceState(null, "", "/");
   vi.restoreAllMocks();

@@ -52,17 +52,20 @@ function parseRetryAfter(response: Response): number | undefined {
 }
 
 /** Field-level errors from the error envelope (`details[]`). */
-export function errorDetails(err: ApiError): { field: string | undefined; message: string }[] {
+export function errorDetails(
+  err: ApiError,
+): { field: string | undefined; message: string; code: string | undefined }[] {
   const body = err.body;
   if (!isRecord(body) || !isRecord(body["error"])) return [];
   const details = body["error"]["details"];
   if (!Array.isArray(details)) return [];
-  const out: { field: string | undefined; message: string }[] = [];
+  const out: { field: string | undefined; message: string; code: string | undefined }[] = [];
   for (const item of details as unknown[]) {
     if (!isRecord(item) || typeof item["message"] !== "string") continue;
     out.push({
       field: typeof item["field"] === "string" ? item["field"] : undefined,
       message: item["message"],
+      code: typeof item["code"] === "string" ? item["code"] : undefined,
     });
   }
   return out;

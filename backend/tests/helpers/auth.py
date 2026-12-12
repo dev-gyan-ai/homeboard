@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
+from app.core.csrf import csrf_cookie_name
 from app.core.security import encode_access_token
 from app.modules.auth import service
 from app.modules.auth.cookies import ACCESS_PATH, REFRESH_PATH
@@ -22,10 +23,11 @@ async def signed_in_client(
     db: AsyncSession,
     user_id: UUID,
     *,
-    org_id: UUID | None = None,  # used from S0-007 (X-Organization-Id)
+    org_id: UUID | None = None,
 ) -> ApiClient:
     """A browser that is already signed in: session created through the service, the three
-    cookies set, and the CSRF header echoed automatically. The caller closes it."""
+    cookies set, and the CSRF header echoed automatically. With `org_id`, every request carries
+    `X-Organization-Id` (the active organization). The caller closes it."""
     settings = settings_of(app)
     issued = await service.create_session(
         db, settings, user_id=user_id, method=AuthMethod.PASSWORD, ip=None, user_agent="pytest"
@@ -33,7 +35,7 @@ async def signed_in_client(
     await db.commit()
     client = await ApiClient(app).__aenter__()
     await client.get("/api/v1/auth/csrf")
-    client.put_cookie("csrf_token", issued.csrf_token, "/")
+    client.put_cookie(csrf_cookie_name(settings), issued.csrf_token, "/")
     client.put_cookie("access_token", issued.access_token, ACCESS_PATH)
     client.put_cookie("refresh_token", issued.refresh_token, REFRESH_PATH)
     if org_id is not None:

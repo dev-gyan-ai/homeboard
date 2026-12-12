@@ -4,6 +4,8 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, BeforeValidator, EmailStr, Field, StringConstraints
 from pydantic_core import PydanticCustomError
 
+from app.modules.orgs.schemas import MembershipSummary
+
 PASSWORD_MIN = 10
 PASSWORD_MAX = 128
 
@@ -72,3 +74,12 @@ class UserOut(BaseModel):
 
 class MeResponse(BaseModel):
     user: UserOut
+    memberships: list[MembershipSummary] = Field(
+        description="Organizations the user belongs to, ordered by name."
+    )
+    default_organization_id: UUID | None = Field(
+        description=(
+            "Organization to open without asking: the last one used, else the only membership,"
+            " else null."
+        ),
+    )

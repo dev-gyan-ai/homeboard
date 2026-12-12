@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | approved (deferred to after Sprint 1 by the human 2026-12-12) |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | Groundwork |
 | Size | L |
