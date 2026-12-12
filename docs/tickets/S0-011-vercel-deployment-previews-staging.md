@@ -24,9 +24,9 @@ Roadmap Phase 0 "CI/CD" and exit criteria 2 and 3; tech-stack §7 (one Vercel pr
 - [ ] AC4: Given a merge to `main`, then GitHub Actions runs `alembic upgrade head` on production Neon, Vercel promotes the production deployment, and a smoke test calls `/api/health` on the production URL. A failed smoke test fails the workflow and notifies the team.
 - [ ] AC5: The production and staging domains (`app.` and `staging.`) serve over HTTPS. Staging is a fixed environment with its own Neon database and its own environment variables.
 - [ ] AC6: On the staging domain, email/password sign-up works end to end, a user can create an organization, and a real verification email arrives through Resend with SPF, DKIM and DMARC passing.
-- [ ] AC7: On the staging domain, Sign in with Google and Sign in with Apple work with the real providers (new user and returning user), and a user can then create an organization. The test is recorded in the build notes with date and results.
+- [ ] AC7: On the staging domain, Sign in with Google works with the real provider (new user and returning user), and a user can then create an organization. The test is recorded in the build notes with date and results.
 - [ ] AC8: Preview URLs are protected by Deployment Protection. Preview deployments do not use production data or production secrets.
-- [ ] AC8a: On staging, only the Apple callback URL registered with Apple passes Deployment Protection, through a dedicated, revocable bypass secret (`apple-callback-staging`), so Apple's cross-site POST can reach the app. Every other staging request stays protected: an unauthenticated request to `/`, `/api/health`, the Google callback, or the Apple callback *without* the secret returns the Vercel login (401 or redirect). The secret, its exposure and its rotation steps are documented in `.github/DEPLOYMENT.md`. Previews are unaffected.
+- ~~AC8a: On staging, only the Apple callback URL registered with Apple passes Deployment Protection, through a dedicated, revocable bypass secret (`apple-callback-staging`), so Apple's cross-site POST can reach the app. Every other staging request stays protected: an unauthenticated request to `/`, `/api/health`, the Google callback, or the Apple callback *without* the secret returns the Vercel login (401 or redirect). The secret, its exposure and its rotation steps are documented in `.github/DEPLOYMENT.md`. Previews are unaffected.~~ *Deferred with Apple sign-in (scope change 2026-12-11). Google's callback is a normal redirect, so it needs no exemption: testers are signed in to Vercel when they use staging.*
 - [ ] AC9: With `DEV_LOGIN` set on any deployed environment, the app refuses to start (verified in a preview deployment). Environment variables are set per environment (Development, Preview, Production), and the list of names is documented without values.
 - [ ] AC10: Rollback: the documented procedure (Instant Rollback) is performed once on staging and `/api/health` stays ok afterwards. Migration compatibility rule (add first, remove later) is written into the contributing guide.
 - [ ] AC11: Sentry receives a test error from the deployed backend and frontend (if S0-001 AC10 is done), and the structured log line with the request ID appears in Vercel logs.
@@ -36,7 +36,8 @@ Roadmap Phase 0 "CI/CD" and exit criteria 2 and 3; tech-stack §7 (one Vercel pr
 - Stripe webhooks and Connect (first needed in Phase 1). QStash *is* in scope as configuration only (integration variables plus the `qstash-jobs` bypass secret on preview and staging), because S0-006 sends auth emails through it; new job types beyond auth emails start in Phase 1.
 - Custom marketing site and public pricing (Phase 3).
 - Nightly `pg_dump` backup action (a later ops ticket) and log drain.
-- Making the whole staging domain public or restricting staging sign-up to an allowlist (not needed; only the Apple callback is exempted, see AC8a).
+- Making the whole staging domain public or restricting staging sign-up to an allowlist.
+- Apple sign-in and its `apple-callback-staging` bypass secret (deferred, scope change 2026-12-11).
 - Production data seeding.
 
 ---
@@ -143,17 +144,17 @@ Facts below were checked against the current Vercel and Neon docs and the `@verc
 
 The only per-request bypass is a **Protection Bypass for Automation** secret. Vercel accepts it as the query parameter `x-vercel-protection-bypass` on any method, which is how it documents webhook URLs. Vercel also allows several named secrets per project, each revocable on its own. So:
 - The human creates a dedicated bypass secret named `apple-callback-staging`. It's used for nothing else, and it isn't the one Vercel exposes as `VERCEL_AUTOMATION_BYPASS_SECRET`.
-- The staging Return URL registered with Apple is `https://staging.<domain>/api/v1/auth/oidc/apple/callback?x-vercel-protection-bypass=<secret>`.
+- The staging Return URL registered with Apple is `https://staging.homeboard.live/api/v1/auth/oidc/apple/callback?x-vercel-protection-bypass=<secret>`.
 - The staging-only variable `APPLE_OIDC_REDIRECT_URI` (Sensitive) holds the same full URL. S0-008 uses it as `redirect_uri` in both the authorization request and the code exchange. Production doesn't set it, because production domains aren't protected.
 - **Result:** Apple's cross-site POST passes protection. Every other staging URL still requires Vercel login, including the bare callback path, the Google callback, `/` and `/api/health`. Previews are unaffected.
 - **Exposure (accepted; written in DEPLOYMENT.md):**
   - Where the secret is visible: the Apple authorize URL in the tester's browser (testers have already passed Vercel login to reach `/start`), the Apple Developer console, and Vercel's request logs. Our own logs record `path` without the query string (S0-004).
   - The secret works on any path of any deployment in the project, so **rotate it** after the AC7 test run and whenever someone with access leaves. To rotate: create a new secret, update the Apple Return URL and `APPLE_OIDC_REDIRECT_URI`, redeploy staging, then revoke the old secret.
 - **Verification** (manual unauthenticated `curl`, outputs recorded in Build notes; `$SECRET` is read from the environment so it stays out of shell history):
-  1. `curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" https://staging.<domain>/` returns the Vercel login (401, or a redirect to vercel.com).
+  1. `curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" https://staging.homeboard.live/` returns the Vercel login (401, or a redirect to vercel.com).
   2. The same for `/api/health`.
   3. The same for `GET /api/v1/auth/oidc/google/callback`, and for `POST /api/v1/auth/oidc/apple/callback` **without** the secret.
-  4. `curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" -X POST --data "state=x" "https://staging.<domain>/api/v1/auth/oidc/apple/callback?x-vercel-protection-bypass=$SECRET"` returns **our** 303 to `/sign-in?error=oidc_failed&provider=apple`. This proves the request reached FastAPI and that the callback fails safely without a transaction cookie.
+  4. `curl -s -o /dev/null -w "%{http_code} %{redirect_url}\n" -X POST --data "state=x" "https://staging.homeboard.live/api/v1/auth/oidc/apple/callback?x-vercel-protection-bypass=$SECRET"` returns **our** 303 to `/sign-in?error=oidc_failed&provider=apple`. This proves the request reached FastAPI and that the callback fails safely without a transaction cookie.
   5. An unauthenticated request to a preview URL returns the Vercel login.
   6. Finally, the real Apple run for AC7.
 
@@ -185,7 +186,7 @@ It prints PASS/FAIL per check and exits non-zero on any failure. `--skip-headers
 | Variable | Preview | staging (custom) | Production | Source |
 |---|---|---|---|---|
 | `APP_ENV` | `preview` | `staging` | `production` | manual |
-| `APP_BASE_URL` | **unset** (derived from `VERCEL_BRANCH_URL`, S0-006) | `https://staging.<domain>` | `https://app.<domain>` | manual |
+| `APP_BASE_URL` | **unset** (derived from `VERCEL_BRANCH_URL`, S0-006) | `https://staging.homeboard.live` | `https://app.homeboard.live` | manual |
 | `CLIENT_IP_HEADER` | `x-real-ip` | `x-real-ip` | `x-real-ip` | manual |
 | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | per-branch (`builders-preview`) | `builders-staging` | `builders-production` | Neon integration |
 | `SECRET_KEY`, `CRON_SECRET` | own value | own value | own value | manual, random, 32+ bytes |
@@ -227,7 +228,7 @@ It prints PASS/FAIL per check and exits non-zero on any failure. `--skip-headers
 1. Vercel Pro project: import the repo, Root Directory = repo root, Node 22.x. The first deployment is always Production, so set the Production env vars **before** importing.
 2. Three Neon resources (table above) in the same region as `regions`. Turn on preview branching only on `builders-preview`.
 3. Upstash and Resend integrations; R2 buckets and keys; all env var **values**.
-4. Custom environment `staging`: branch tracking `staging`, domain `staging.<domain>`. Production domain `app.<domain>`. DNS records at the registrar.
+4. Custom environment `staging`: branch tracking `staging`, domain `staging.homeboard.live`. Production domain `app.homeboard.live`. DNS records at the registrar.
 5. Production settings: keep auto-assign of production domains on, and add the Deployment Check `migrate-production` (GitHub provider).
 6. Deployment Protection: Standard + Vercel Authentication; create the automation bypass secret (exposed as `VERCEL_AUTOMATION_BYPASS_SECRET`) plus the `apple-callback-staging` and `qstash-jobs` secrets; no Deployment Protection Exceptions; disable the Toolbar on previews.
 7. GitHub: environment `production` (secret `PRODUCTION_DATABASE_URL_UNPOOLED`, restricted to `main`); repo secrets `VERCEL_AUTOMATION_BYPASS_SECRET` and `NEON_API_KEY`; vars `PRODUCTION_URL`, `STAGING_URL`, `NEON_PREVIEW_PROJECT_ID`; label `deploy-failure`; allow `github-actions[bot]` to push `staging` (protect `staging` against everyone else); add the Vercel preview status to `main`'s required checks.
@@ -239,7 +240,7 @@ It prints PASS/FAIL per check and exits non-zero on any failure. `--skip-headers
 *Rollback runbook (in DEPLOYMENT.md):*
 - **Production:** Instant Rollback to the previous production deployment from the dashboard (Pro can pick any earlier one). After a rollback, Vercel **stops auto-assigning** new production deployments until someone uses "Undo Rollback" or promotes one. The runbook says so explicitly.
 - Rolling back never rolls back the schema; expand/contract makes that safe.
-- **Staging (the AC10 drill):** reassign `staging.<domain>` to the previous staging deployment (dashboard rollback or promote for the environment if offered, else `vercel alias set <previous-staging-url> staging.<domain>`), then run `deploy_smoke.py` against staging. Record which method worked.
+- **Staging (the AC10 drill):** reassign `staging.homeboard.live` to the previous staging deployment (dashboard rollback or promote for the environment if offered, else `vercel alias set <previous-staging-url> staging.homeboard.live`), then run `deploy_smoke.py` against staging. Record which method worked.
 
 **Tests to write (mapped to ACs):**
 
@@ -249,7 +250,7 @@ It prints PASS/FAIL per check and exits non-zero on any failure. `--skip-headers
 | AC2 | `deploy-smoke` green on the PR's preview (link); build log shows the `preview/<branch>` host; Neon console screenshot noted |
 | AC3 | a throwaway PR with a broken migration shows a failed Vercel build check (recorded) |
 | AC4 | first merge: `migrate-production` green, deployment promoted after the check, `deploy-smoke` with `--wait-for-promotion` green (links); `deploy_smoke.py` tested locally with `make smoke-deploy` |
-| AC5 | `curl -I https://app.<domain>` and `https://staging.<domain>` over HTTPS (recorded); env matrix in DEPLOYMENT.md |
+| AC5 | `curl -I https://app.homeboard.live` and `https://staging.homeboard.live` over HTTPS (recorded); env matrix in DEPLOYMENT.md |
 | AC6 | manual staging run: sign up, create an org, verification email received with SPF/DKIM/DMARC pass in its headers (recorded). The email arriving also proves the QStash callback to protected staging works (forwarded bypass header); the unit test is in S0-006 `test_jobs.py` |
 | AC7 | manual: Google and Apple, new and returning user, then create an org (date and results recorded) |
 | AC8 | review of the Neon and env matrix (previews have their own Neon project, nonprod keys, no OIDC or `APPLE_OIDC_REDIRECT_URI`); an unauthenticated `curl` of a preview URL returns the Vercel login (401/redirect) |

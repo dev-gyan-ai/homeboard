@@ -37,15 +37,15 @@
 | Local stack | `docker-compose.yml` with web, api, postgres, redis + redis-http, qstash, cron, minio, mailpit, mock-oidc |
 | Backend skeleton | FastAPI app factory, settings, async SQLAlchemy + Alembic, `TenantContext`, error envelope, `/api/health`, structured logging, Sentry |
 | Frontend skeleton | Vite + React + TypeScript, TanStack Router (builder, client portal and sub portal route trees), TanStack Query, Tailwind + shadcn/ui, generated API client |
-| Auth core | Email/password sign-up, **Google** and **Apple** sign-in (mock provider locally), sessions with refresh tokens, magic-link plumbing, the `DEV_LOGIN` shortcut |
+| Auth core | Email/password sign-up, **Google** sign-in (mock provider locally; Apple deferred to a later phase), sessions with refresh tokens, magic-link plumbing, the `DEV_LOGIN` shortcut |
 | Tenancy | Organizations, memberships, roles and permission map; tenant-isolation test harness |
 | CI/CD | GitHub Actions running compose-based checks; Vercel project linked with preview deployments and a Neon branch per preview; staging domain set up |
-| Accounts | Vercel Pro, Neon, Upstash, Cloudflare R2, Resend, Stripe (test mode), Google OAuth client, Apple Developer Program |
+| Accounts | Vercel Pro, Neon, Upstash, Cloudflare R2, Resend, Stripe (test mode), Google OAuth client |
 
 **Exit criteria**
 - [ ] A new developer is running the app locally within 30 minutes, with only Docker installed.
 - [ ] A merged pull request deploys to production automatically; preview URLs work.
-- [ ] Sign-up works with Google, Apple (on staging) and email; a user can create an organization.
+- [ ] Sign-up works with Google and email on staging; a user can create an organization. *(Apple deferred 2026-12-11.)*
 - [ ] A tenant-isolation test fails the build if one organization can read another's data.
 
 ---
@@ -177,7 +177,7 @@
 |---|---|
 | The Gantt scheduler takes longer than planned | Spike on the library choice in Phase 0; keep critical path and baselines out of the MVP |
 | Limits of Vercel functions (time, size) | Background jobs via QStash and direct-to-R2 uploads from day one; the Dockerfiles allow a move off Vercel |
-| Apple sign-in setup delays | Start the Apple Developer enrollment in week 1; the mock provider unblocks local work |
+| Apple sign-in setup delays | Deferred out of Phase 0 (2026-12-11); add it in a later phase once Apple enrollment is done. The design keeps providers generic |
 | Stripe Connect onboarding friction for builders | Use Stripe Express onboarding inside the app; allow manual payment records as a fallback |
 | E-signature legal challenge | Store the full audit trail (identity, IP, timestamp, document hash); have counsel review the consent text before beta |
 | Scope creep toward the competitor's full feature list | Every new feature is checked against the mission's principles and non-goals; anything outside the current phase goes to the backlog |

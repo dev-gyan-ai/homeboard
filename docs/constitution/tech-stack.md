@@ -13,7 +13,7 @@
 | Frontend | **React + TypeScript**, built as a single-page app with **Vite** |
 | Backend | **Python + FastAPI** |
 | Database | **PostgreSQL** (Neon, through the Vercel Marketplace) |
-| Auth | **Built into our own backend**: sign up and sign in with **Google**, **Apple** or email; no vendor auth service |
+| Auth | **Built into our own backend**: sign up and sign in with **Google** or email (**Apple** deferred, added later without schema changes); no vendor auth service |
 | Hosting | **Vercel**: the frontend as static files on Vercel's CDN, the FastAPI backend as **Vercel Python Functions**, in one Vercel project and one domain |
 | Developer machine | **Only Docker is required.** The app, database, tests and tools all run in containers |
 | Portability | Dockerfiles are kept and production-ready, so the same backend can move to a container host (e.g., AWS) later without code changes |

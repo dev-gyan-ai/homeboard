@@ -1,4 +1,4 @@
-# S0-008: Sign in with Google and Apple (mock provider locally)
+# S0-008: Sign in with Google (mock provider locally; Apple deferred)
 
 | Field | Value |
 |---|---|
@@ -12,23 +12,25 @@
 ---
 
 ## User story
-As a **builder**, I want **to sign up or sign in with my Google or Apple account**, so that **I can start in seconds without creating another password**.
+**Scope change 2026-12-11 (human decision):** Apple sign-in is deferred to a later ticket. Sprint 0 ships Google only. The design stays provider-generic, so adding Apple later needs no schema change.
+
+As a **builder**, I want **to sign up or sign in with my Google account**, so that **I can start in seconds without creating another password**.
 
 ## Context
 Roadmap Phase 0 "Auth core" and exit criterion 3; tech-stack §4 (accounts keyed by the provider's stable `sub`, matched to existing accounts only by a provider-verified email, Apple name sent only on first sign-in) and §6 (mock-oidc stands in for both providers through issuer settings). Real Google works locally; real Apple works only on the fixed staging domain and needs S0-001 credentials. Real-provider verification on staging is completed in S0-011.
 
 ## Acceptance criteria
-- [ ] AC1: The sign-in and sign-up screens show "Continue with Google" and "Continue with Apple" buttons. With the local stack, both go through the `mock-oidc` container, where the tester chooses an identity, and then return signed in.
+- [ ] AC1: The sign-in and sign-up screens show a "Continue with Google" button. With the local stack, it goes through the `mock-oidc` container, where the tester chooses an identity, and then return signed in.
 - [ ] AC2: Given a new identity, when completing sign-in, then a user is created with the provider's name and verified email, a linked identity record keyed by provider and `sub` is stored, and the user lands on the "Create your company" screen from S0-007 (or the dashboard if they already have an organization).
 - [ ] AC3: Given a returning identity (same `sub`), when signing in, then the same user is signed in even if the email in the provider's token has changed.
 - [ ] AC4: Given a provider identity whose email is **verified** by the provider and matches an existing password account, then the identity is linked to that account. Given an email that is **not verified** by the provider, then no automatic link is made, and the user is asked to sign in with their existing method first. Tests cover both.
-- [ ] AC5: Apple edge cases: given a first sign-in where the name is provided, then it is saved. Given a later sign-in without a name, then the saved name is kept. A "Hide My Email" relay address is accepted as an ordinary email.
+- ~~AC5: Apple edge cases: given a first sign-in where the name is provided, then it is saved. Given a later sign-in without a name, then the saved name is kept. A "Hide My Email" relay address is accepted as an ordinary email.~~ *Deferred with Apple.*
 - [ ] AC6: Security: the login flow validates `state`, `nonce`, issuer, audience, expiry and signature of the identity token. A test with a wrong state, a replayed state, an expired token and a wrong audience each returns an error and creates no session.
 - [ ] AC7: A user can link a second provider or a password from a signed-in account settings call (API only; a minimal screen is optional). A user's last remaining sign-in method cannot be removed.
-- [ ] AC8: Provider issuer, client ID and secret come only from environment variables (`GOOGLE_OIDC_*`, `APPLE_OIDC_*`). Apple's client secret is generated as a signed JWT from the private key, with a unit test showing it is regenerated before expiry. Pointing to real providers requires no code change.
+- [ ] AC8: Provider issuer, client ID and secret come only from environment variables (`GOOGLE_OIDC_*`). Pointing to real providers requires no code change.
 - [ ] AC9: Cancelled or failed provider sign-in returns the user to the sign-in screen with a friendly message.
 - [ ] AC10: Audit-log entries are written for social sign-in and identity linking. Tenancy: identities and users are never exposed across organizations (the standard isolation test from S0-010 includes these endpoints where tenant-scoped).
-- [ ] AC11: Both buttons work at 375 px, and Apple's button follows Apple's styling rules.
+- [ ] AC11: The Google button works at 375 px and follows Google's branding guidelines.
 
 ## Out of scope
 - Real Google/Apple verification on staging (S0-011, needs S0-001). Apple works there because S0-011 (AC8a) exempts only the Apple callback path from Deployment Protection; this ticket must keep that callback path stable and documented.
@@ -39,6 +41,8 @@ Roadmap Phase 0 "Auth core" and exit criterion 3; tech-stack §4 (accounts keyed
 
 ## Technical approach
 *(cto-architect)*
+
+> **Scope change 2026-12-11:** build only the Google path. Everything Apple-specific below (the Apple client-secret JWT, the `form_post` callback parsing, the `SameSite=None` state cookie, saving the name on first sign-in, `APPLE_OIDC_*` settings and `APPLE_OIDC_REDIRECT_URI`, and Apple tests) is **deferred**. Keep the provider registry, `auth_identities` table and callback route generic (`/api/v1/auth/oidc/{provider}/callback`) so Apple can be added later without a migration. The mock-oidc setup and host-rewrite transport stay as designed.
 
 This ticket builds on S0-006: sessions, cookies, `safe_redirect`, `RateLimiter.set_nx` and audit. Libraries follow **DR-0003 (accepted)**: authlib's `AsyncOAuth2Client` for the authorization URL and code exchange, and PyJWT for ID-token and Apple client-secret JWTs.
 
