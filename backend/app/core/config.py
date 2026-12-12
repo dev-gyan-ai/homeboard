@@ -172,6 +172,7 @@ class Settings(BaseSettings):
     def dev_login_enabled(self) -> bool:
         """The dev-login shortcut is live: the flag is on AND the environment is local."""
         return self.dev_login and self.app_env == "local"
+
     @field_validator("google_oidc_issuer")
     @classmethod
     def _check_oidc_issuer(cls, value: str | None) -> str | None:

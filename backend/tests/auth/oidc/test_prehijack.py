@@ -16,15 +16,16 @@ from uuid import UUID
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
-from app.core.errors import InvalidCredentialsError, UnauthenticatedError
+from app.core.errors import InvalidCredentialsError, TokenInvalidError, UnauthenticatedError
 from app.core.ratelimit import RateLimiter
 from app.modules.audit.models import AuditLog
 from app.modules.auth import identity_service
 from app.modules.auth import service as auth_service
+from app.modules.auth.cookies import IssuedSession
 from app.modules.auth.identity_service import OIDC_FAILED, OidcOutcome
 from app.modules.auth.models import (
     AuthIdentity,
@@ -532,3 +533,135 @@ async def test_password_sign_in_that_wins_the_lock_is_revoked_by_the_takeover(
         )
         await db.commit()
     assert await _committed_live_methods(test_engine, user.id) == []
+
+
+async def _issue_token(
+    engine: AsyncEngine, settings: Settings, user: User, purpose: TokenPurpose
+) -> str:
+    async with AsyncSession(engine) as db:
+        token = await auth_service.issue_token(
+            db,
+            settings,
+            purpose=purpose,
+            email=user.email,
+            user_id=user.id,
+            ttl=timedelta(minutes=30),
+        )
+        await db.commit()
+    return token
+
+
+async def test_reset_waits_for_a_password_sign_in_holding_the_user_lock(
+    test_engine: AsyncEngine,
+    test_settings: Settings,
+    settings: Settings,
+    committed_squatter: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review round 3 A1: the opposite order, guarding `reset_password`'s own user lock. The
+    sign-in has passed its re-check and holds the lock (paused just before creating its
+    session); the reset, in its own task, must wait for it, so the session the sign-in then
+    commits is revoked by the reset. Replacing the reset's `_lock_user_row` with `db.get` lets
+    the reset finish without waiting, and this test fails."""
+    user = committed_squatter["user"]
+    # Verified, so the reset never writes the users row itself (an unverified user's
+    # `email_verified_at` write would block on the sign-in's lock even without the reset's
+    # own `_lock_user_row`, hiding its removal).
+    async with AsyncSession(test_engine) as db:
+        await db.execute(
+            update(User).where(User.id == user.id).values(email_verified_at=func.now())
+        )
+        await db.commit()
+    reset_token = await _issue_token(test_engine, test_settings, user, TokenPurpose.PASSWORD_RESET)
+
+    holding, release = asyncio.Event(), asyncio.Event()
+    sign_in_pid: list[int] = []
+    real_create_session = auth_service.create_session
+
+    async def paused_create_session(
+        db: AsyncSession, settings_: Settings, **kwargs: Any
+    ) -> IssuedSession:
+        sign_in_pid.append(int((await db.execute(text("SELECT pg_backend_pid()"))).scalar_one()))
+        holding.set()
+        await release.wait()
+        return await real_create_session(db, settings_, **kwargs)
+
+    monkeypatch.setattr(auth_service, "create_session", paused_create_session)
+
+    async def reset() -> None:
+        async with AsyncSession(test_engine, expire_on_commit=False) as db:
+            await auth_service.reset_password(
+                db,
+                test_settings,
+                token=reset_token,
+                new_password="owner-new-password-1",
+                ip=None,
+                user_agent=None,
+            )
+
+    sign_in = asyncio.ensure_future(
+        _password_sign_in(test_engine, test_settings, _limiter(settings), user.email, "10.9.9.4")
+    )
+    reset_task: asyncio.Task[None] | None = None
+    try:
+        await asyncio.wait_for(holding.wait(), timeout=10)
+        reset_task = asyncio.ensure_future(reset())
+        await _wait_until_blocked(test_engine, reset_task, sign_in_pid[0])
+    finally:
+        release.set()
+        signed_in = await asyncio.wait_for(sign_in, timeout=10)
+        if reset_task is not None:
+            await asyncio.wait_for(reset_task, timeout=10)
+
+    assert signed_in == "signed in"
+    assert await _committed_live_methods(test_engine, user.id) == []
+    async with AsyncSession(test_engine) as db:
+        reasons = (
+            await db.execute(
+                select(AuthSession.revoked_reason).where(
+                    AuthSession.user_id == user.id, AuthSession.auth_method == "password"
+                )
+            )
+        ).scalars()
+        assert set(reasons) == {RevokedReason.PASSWORD_RESET.value}
+
+
+# --- Magic-link consume under the user lock (S0-009 rebase note) -----------------------------
+
+
+async def test_magic_link_consume_waits_for_the_user_lock(
+    test_engine: AsyncEngine, test_settings: Settings, committed_squatter: dict[str, Any]
+) -> None:
+    """`sign_in_with_link` re-reads the user under its row lock: an address change committed
+    while the consume waited makes the link invalid (it was sent to the old address). With a
+    plain `db.get` the consume doesn't wait, and this test fails."""
+    user = committed_squatter["user"]
+    link_token = await _issue_token(test_engine, test_settings, user, TokenPurpose.SIGN_IN)
+
+    async def consume() -> str:
+        async with AsyncSession(test_engine, expire_on_commit=False) as db:
+            try:
+                await auth_service.sign_in_with_link(
+                    db, test_settings, token=link_token, ip=None, user_agent=None
+                )
+            except TokenInvalidError:
+                return "refused"
+            return "signed in"
+
+    async def change_address(db: AsyncSession) -> None:
+        await db.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(email=f"moved-{uuid.uuid4().hex[:10]}@example.com")
+        )
+        await db.commit()
+
+    assert await _race_with_lock_holder(test_engine, user.id, consume(), change_address) == (
+        "refused"
+    )
+    assert AuthMethod.MAGIC_LINK.value not in await _committed_live_methods(test_engine, user.id)
+    async with AsyncSession(test_engine) as db:
+        verified = (
+            await db.execute(select(User.email_verified_at).where(User.id == user.id))
+        ).scalar_one()
+        assert verified is None

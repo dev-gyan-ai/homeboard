@@ -60,6 +60,7 @@ describe("linkErrorMessage", () => {
     ["oidc_failed", "google", "We couldn't link Google. Please try again."],
     ["oidc_failed", undefined, "We couldn't link that account. Please try again."],
     ["session_expired", "google", "Your session timed out. Please try linking again."],
+    ["rate_limited", "google", "Too many sign-in attempts. Wait a few minutes and try again."],
     ["weird", "google", "Linking didn't complete. Please try again."],
   ])("%s / %s", (code, provider, text) => {
     expect(linkErrorMessage(code, provider)).toBe(text);

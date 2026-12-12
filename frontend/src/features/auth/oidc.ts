@@ -65,6 +65,8 @@ export function linkErrorMessage(code: string, provider: string | undefined): st
         : "We couldn't link that account. Please try again.";
     case "session_expired":
       return "Your session timed out. Please try linking again.";
+    case "rate_limited":
+      return "Too many sign-in attempts. Wait a few minutes and try again.";
     default:
       return "Linking didn't complete. Please try again.";
   }

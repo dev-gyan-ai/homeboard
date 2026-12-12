@@ -517,6 +517,7 @@ async def sign_in_with_password(
     user = await _get_user_by_email(db, email)
     credential = await db.get(PasswordCredential, user.id) if user else None
     reason = "ok"
+    rehash: str | None = None
     if user is None:
         reason = "unknown_email"
         await dummy_verify(settings, password)
@@ -531,6 +532,10 @@ async def sign_in_with_password(
         # removes the password and revokes every session) or a password reset may have
         # committed in between, and a session created after it must not exist.
         verified_hash = credential.password_hash
+        # Upgrading an outdated Argon2 hash is slow too, so it is computed here, before the
+        # lock, and written only if the re-check below passes (review round 3 A2).
+        if needs_rehash(settings, verified_hash):
+            rehash = await hash_password(settings, password)
         current_hash = (
             await _current_password_hash(db, user.id)
             if await _lock_user_row(db, user.id) is not None
@@ -554,8 +559,8 @@ async def sign_in_with_password(
     assert user is not None  # noqa: S101  (narrowing for mypy)
     assert credential is not None  # noqa: S101
     await _release_login_slots(rl, email, ip_key, per_email, per_ip)  # only failures count
-    if needs_rehash(settings, credential.password_hash):
-        credential.password_hash = await hash_password(settings, password)
+    if rehash is not None:
+        credential.password_hash = rehash
     issued = await create_session(
         db, settings, user_id=user.id, method=AuthMethod.PASSWORD, ip=ip, user_agent=user_agent
     )
@@ -713,6 +718,12 @@ async def reset_password(
 ) -> None:
     record = await consume_token(db, settings, token=token, purpose=TokenPurpose.PASSWORD_RESET)
     new_hash = await hash_password(settings, new_password)  # slow: before taking the lock
+    # Lock order on every path: auth_tokens rows first, the user row last. The magic-link
+    # consume spends its token and then waits for the user lock, so the sign-in links are
+    # voided here, before this transaction takes the user lock (no deadlock cycle). The
+    # write still commits or rolls back with everything below.
+    if record.user_id is not None:
+        await _void_sign_in_links(db, user_id=record.user_id)
     # Under the user's row lock (see `_lock_user_row`): a password sign-in that verified the
     # old password either commits its session before this (and `revoke_all_sessions` below
     # ends it) or waits, re-reads the credential, and is refused.
@@ -729,7 +740,6 @@ async def reset_password(
     if user.email_verified_at is None and user.email == record.email:
         user.email_verified_at = datetime.now(UTC)  # they proved control of the inbox
     await revoke_all_sessions(db, user_id=user.id, reason=RevokedReason.PASSWORD_RESET)
-    await _void_sign_in_links(db, user_id=user.id)
     await audit.record(
         db,
         action="auth.password_reset",
@@ -863,7 +873,10 @@ async def sign_in_with_link(
     """Spend a sign-in link (atomic, single use) and open a session. Returns the session and
     the safe redirect stored when the link was issued."""
     record = await consume_token(db, settings, token=token, purpose=TokenPurpose.SIGN_IN)
-    user = await db.get(User, record.user_id) if record.user_id else None
+    # Under the user's row lock (see `_lock_user_row`), like the password reset and the
+    # pre-hijack takeover: the address check and the email_verified_at write below cannot
+    # interleave with a concurrent change to the account's sign-in methods.
+    user = await _lock_user_row(db, record.user_id) if record.user_id else None
     if user is None or user.email != record.email:
         raise TokenInvalidError  # the account is gone or the address changed since sending
     if user.email_verified_at is None:

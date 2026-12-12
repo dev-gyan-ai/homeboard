@@ -361,6 +361,7 @@ describe("Account settings: returning from Google (AC7)", () => {
     ["identity_in_use", "That Google account is already linked to another user."],
     ["oidc_cancelled", "Linking Google was cancelled."],
     ["oidc_failed", "We couldn't link Google. Please try again."],
+    ["rate_limited", "Too many sign-in attempts. Wait a few minutes and try again."],
   ])("shows ?error=%s as a friendly message", async (code, text) => {
     stub({ "GET /api/v1/auth/sign-in-methods": methods(true, []) });
     const { router } = renderRoute(`/settings/account?error=${code}&provider=google`);

@@ -126,7 +126,6 @@ ProviderName = Literal["google", "apple"]
 
 class AuthConfigResponse(BaseModel):
     providers: list[ProviderName] = Field(
-        default_factory=list,
         description="Social sign-in providers that are configured; render a button for each.",
     )
     dev_login: bool = Field(
