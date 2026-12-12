@@ -21,14 +21,8 @@ beforeEach(() => {
 // setup.ts fails any test that logs console.error or console.warn, so each render below also
 // proves "no console errors".
 describe("placeholder screens (S1-001 AC2)", () => {
-  it.each([["/leads", "Leads"]])(
-    "%s shows its heading and the coming-soon empty state",
-    async (path, heading) => {
-      renderRoute(path, signedInAs("owner"));
-      expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
-      expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
-    },
-  );
+  // Leads (S1-003), Contacts (S1-002) and Projects (S1-008) are real screens now; their own
+  // tests cover them. Only the not-allowed checks below remain here.
 
   it.each([
     ["field", "/leads"],

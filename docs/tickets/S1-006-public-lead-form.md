@@ -201,3 +201,5 @@ Logging: never log the body (PII). Log `lead_form_submitted` with `organization_
 
 ## Review
 *(code-reviewer)*
+
+- **Carried from S1-003 review 2 (A6):** `leads.service.system_create_inbound_lead` checks the contact org with a private read-only `TenantContext` (`_system_read_context`). Replace it with a contacts `system_*` read function (e.g. `system_contact_in_organization`) in this ticket; the S1-006 review must check it.
