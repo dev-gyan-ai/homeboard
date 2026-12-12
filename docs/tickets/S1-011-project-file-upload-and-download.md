@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-progress |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M9 Files and photos |
 | Size | L |
@@ -369,3 +369,10 @@ Query keys: files list `["org", orgId, "projects", projectId, "files", search]`;
 - **B1:** `files/service.py:367-378` `_decode_list_cursor` doesn't normalize the cursor timestamp to UTC inside the `try`. Cursors `["0001-01-01T00:00:00+14:00", uuid]` and `["9999-12-31T23:59:59-14:00", uuid]` return **500** instead of 422 (same bug as S1-008 B1). Reuse `projects.service._cursor_datetime`'s pattern and add both cursors to the tests.
 - Merge precondition (A1): all `S3_*` variables and the R2 CORS rule must exist in every deployed environment before merge, or the whole API fails to start. This needs the human's confirmation.
 - Checks: pytest 1233 passed; ruff, format and mypy clean; web 550 passed, lint, typecheck and check:api clean; Playwright `--workers=1` 10/10; single Alembic head.
+
+**Round 2 (code-reviewer, 2026-12-12): APPROVE.** [docs/reviews/S1-011-review-2.md](../reviews/S1-011-review-2.md). 0 blocking, 4 new advisory.
+- **B1 closed:** both round-1 cursors now return 422 `invalid_cursor`, and so do 13 more crafted shapes (leap second, hour 24, a trailing newline, a full-width digit and others). Server-shaped bounds return 200, and a real multi-page walk returns every file once.
+- **A2, A5 and A8 closed.** The https check doesn't affect local, test, CI or e2e (`APP_ENV=local`/`test`), and the fixture changes only add https values. Keeping ZWNJ/ZWJ between characters is accepted. A7 (cancel while finishing) can't show a false success or lose data; it stays a frontend UX follow-up. The rebase kept the `SIGNUP_MAX_PER_IP` settings tests intact.
+- **New advisories:** other invisible characters (U+3164, U+00AD, U+2061 and others) still allow a name that looks empty; the zero-width sets are literal invisible characters in the source (use `\u` escapes); one storage-settings positive test is loose; a first e2e run had 2 slow-render timeouts in pre-existing specs (rerun 12/12).
+- **Still open for the human:** A1, the deploy precondition (all six https `S3_*` variables and the R2 CORS rule in every deployed environment, S0-011), and A11, the real-phone camera check.
+- **Checks:** pytest 1547 passed; ruff, format and mypy clean; single Alembic head `d4c8e2f6a1b3` on top of leads; web 618 passed, lint, typecheck and check:api clean; Playwright `--workers=1`: 10/12 on the first run, then 12/12 on the rerun.
