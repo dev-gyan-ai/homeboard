@@ -9,7 +9,11 @@ import { PROJECT_TABS } from "./projectTabs";
 const GET = `GET /api/v1/projects/${projectId}`;
 
 function stubProject(project = makeProject()) {
-  return stubApi({ [GET]: () => jsonResponse(project) });
+  return stubApi({
+    [GET]: () => jsonResponse(project),
+    // S1-011: the Files tab lists the project's files.
+    [`${GET}/files`]: () => jsonResponse({ items: [], next_cursor: null }),
+  });
 }
 
 function tabs() {
@@ -41,7 +45,7 @@ describe("project-detail frame (S1-001 AC3)", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "Overview" })).toBeInTheDocument();
   });
 
-  it("/projects/<id>/files shows the Files placeholder with Files active", async () => {
+  it("/projects/<id>/files shows the Files tab with Files active", async () => {
     stubProject(withoutMoney(makeProject()));
     renderRoute(`/projects/${projectId}/files`, signedInAs("field"));
     expect(await screen.findByRole("heading", { level: 2, name: "Files" })).toBeInTheDocument();

@@ -49,6 +49,9 @@ def env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@h/db")
     monkeypatch.setenv("SECRET_KEY", "abcdefghijklmnopqrstuvwxyz0123456789")
     monkeypatch.setenv("CLIENT_IP_HEADER", "x-real-ip")
+    # deployed environments need https:// storage endpoints (S1-011 review A2)
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com")
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com")
     monkeypatch.setenv("APP_BASE_URL", "https://app.example.com")
     return monkeypatch
 

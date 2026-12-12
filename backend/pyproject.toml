@@ -20,6 +20,8 @@ dependencies = [
     "jinja2>=3.1",
     # DR-0004: IANA zone data for zoneinfo (slim images and Vercel may lack the OS database)
     "tzdata>=2025.2",
+    # S1-011: object storage (R2 / MinIO) adapter, app/core/storage.py
+    "boto3>=1.36",
 ]
 
 [dependency-groups]
@@ -36,7 +38,6 @@ dev = [
     "watchfiles>=1.0",
     "croniter>=6.0",
     "types-croniter",
-    "boto3>=1.35",
     "boto3-stubs[s3]",
 ]
 

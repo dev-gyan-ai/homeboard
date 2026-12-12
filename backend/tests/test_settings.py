@@ -34,6 +34,9 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     # the other required variables
     monkeypatch.setenv("SECRET_KEY", "abcdefghijklmnopqrstuvwxyz0123456789")
     monkeypatch.setenv("CLIENT_IP_HEADER", "x-real-ip")
+    # deployed environments need https:// storage endpoints (S1-011 review A2)
+    monkeypatch.setenv("S3_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com")
+    monkeypatch.setenv("S3_PUBLIC_ENDPOINT_URL", "https://acct.r2.cloudflarestorage.com")
     monkeypatch.setenv("APP_BASE_URL", "http://localhost:5173")
     monkeypatch.setenv("UPSTASH_REDIS_REST_URL", "http://redis")
     monkeypatch.setenv("UPSTASH_REDIS_REST_TOKEN", "token")
