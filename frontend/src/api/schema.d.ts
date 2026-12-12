@@ -476,6 +476,105 @@ export interface paths {
         patch: operations["contacts_update_contact"];
         trace?: never;
     };
+    "/api/v1/leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Leads
+         * @description Leads matching the filters (`status` repeatable), searched by title, address, contact
+         *     name, company, email or phone. Totals cover every matching lead, not just this page.
+         *
+         *     Known limit: the contact side of `q` considers at most the first 500 matching contacts (by
+         *     name); leads linked only to further matches are left out. Title and address matches are
+         *     always complete.
+         */
+        get: operations["leads_list_leads"];
+        put?: never;
+        /**
+         * Create Lead
+         * @description Create a lead (status New). Contacts are existing ones or created inline; exactly one is
+         *     primary. A contact from another organization is 404; an archived contact or a salesperson
+         *     who isn't on the team is 422.
+         */
+        post: operations["leads_create_lead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/leads/{lead_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Lead
+         * @description One lead. Archived or another organization's: 404.
+         */
+        get: operations["leads_get_lead"];
+        put?: never;
+        post?: never;
+        /**
+         * Archive Lead
+         * @description Archive the lead: it leaves every list; nothing is deleted.
+         */
+        delete: operations["leads_archive_lead"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Lead
+         * @description Edit a lead. Only sent fields change; `contacts`, when sent, replaces the whole set.
+         */
+        patch: operations["leads_update_lead"];
+        trace?: never;
+    };
+    "/api/v1/leads/{lead_id}/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Lead Status
+         * @description Move the lead to any status. `lost_reason` is kept only for Lost.
+         */
+        post: operations["leads_change_lead_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/leads/{lead_id}/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Acknowledge Lead
+         * @description Mark the lead as seen (clears `is_unseen`).
+         */
+        post: operations["leads_acknowledge_lead"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -894,6 +993,209 @@ export interface components {
              */
             created_at: string;
         };
+        /**
+         * LeadContactIn
+         * @description Exactly one of `contact_id` (an existing contact) or `new_contact`.
+         */
+        LeadContactIn: {
+            /** Contact Id */
+            contact_id?: string | null;
+            new_contact?: components["schemas"]["NewContactIn"] | null;
+            /** Is Primary */
+            is_primary: boolean;
+        };
+        /** LeadContactOut */
+        LeadContactOut: {
+            /**
+             * Contact Id
+             * Format: uuid
+             */
+            contact_id: string;
+            /** Display Name */
+            display_name: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "client" | "sub" | "vendor";
+            /** Email */
+            email: string | null;
+            /** Phone */
+            phone: string | null;
+            /** Is Primary */
+            is_primary: boolean;
+            /** Archived */
+            archived: boolean;
+        };
+        /**
+         * LeadCreate
+         * @description `title` defaults to the primary contact's name. Status is always New.
+         */
+        LeadCreate: {
+            /** Title */
+            title?: string | null;
+            /** Address */
+            address?: string | null;
+            source?: components["schemas"]["LeadSource"] | null;
+            project_type?: components["schemas"]["ProjectType"] | null;
+            /** Estimated Value */
+            estimated_value?: string | null;
+            /** Confidence */
+            confidence?: number | null;
+            /** Projected Sale Date */
+            projected_sale_date?: string | null;
+            /** Salesperson User Id */
+            salesperson_user_id?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Contacts */
+            contacts: components["schemas"]["LeadContactIn"][];
+        };
+        /** LeadListItem */
+        LeadListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            status: components["schemas"]["LeadStatus"];
+            source: components["schemas"]["LeadSource"] | null;
+            project_type: components["schemas"]["ProjectType"] | null;
+            /** Address */
+            address: string | null;
+            /** Estimated Value */
+            estimated_value: string | null;
+            /** Confidence */
+            confidence: number | null;
+            /** Projected Sale Date */
+            projected_sale_date: string | null;
+            salesperson: components["schemas"]["app__modules__leads__schemas__PersonRef"] | null;
+            primary_contact: components["schemas"]["LeadContactOut"] | null;
+            /** Is Unseen */
+            is_unseen: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * LeadOrigin
+         * @enum {string}
+         */
+        LeadOrigin: "user" | "public_form";
+        /** LeadOut */
+        LeadOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
+            status: components["schemas"]["LeadStatus"];
+            source: components["schemas"]["LeadSource"] | null;
+            project_type: components["schemas"]["ProjectType"] | null;
+            /** Address */
+            address: string | null;
+            /** Estimated Value */
+            estimated_value: string | null;
+            /** Confidence */
+            confidence: number | null;
+            /** Projected Sale Date */
+            projected_sale_date: string | null;
+            salesperson: components["schemas"]["app__modules__leads__schemas__PersonRef"] | null;
+            /** Notes */
+            notes: string | null;
+            /** Lost Reason */
+            lost_reason: string | null;
+            origin: components["schemas"]["LeadOrigin"];
+            /** Is Unseen */
+            is_unseen: boolean;
+            /** Contacts */
+            contacts: components["schemas"]["LeadContactOut"][];
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            created_by: components["schemas"]["app__modules__leads__schemas__PersonRef"] | null;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            updated_by: components["schemas"]["app__modules__leads__schemas__PersonRef"] | null;
+        };
+        /**
+         * LeadPage
+         * @description Totals cover every lead matching the filters (all pages), not just this page.
+         *     `open_estimated_value_total` counts only open statuses (not Won or Lost).
+         */
+        LeadPage: {
+            /** Items */
+            items: components["schemas"]["LeadListItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Total Count */
+            total_count: number;
+            /**
+             * Estimated Value Total
+             * Format: decimal
+             */
+            estimated_value_total: string;
+            /**
+             * Open Estimated Value Total
+             * Format: decimal
+             */
+            open_estimated_value_total: string;
+        };
+        /**
+         * LeadSource
+         * @enum {string}
+         */
+        LeadSource: "website_form" | "referral" | "repeat_client" | "home_show" | "online_ad" | "yard_sign" | "other";
+        /**
+         * LeadStatus
+         * @enum {string}
+         */
+        LeadStatus: "new" | "contacted" | "estimating" | "proposal_sent" | "won" | "lost";
+        /**
+         * LeadStatusChangeIn
+         * @description `lost_reason` is kept only when `status` is `lost`.
+         */
+        LeadStatusChangeIn: {
+            status: components["schemas"]["LeadStatus"];
+            /** Lost Reason */
+            lost_reason?: string | null;
+        };
+        /**
+         * LeadUpdate
+         * @description PATCH: only the fields sent change; `null` clears an optional field (a null `title`
+         *     resets it to the primary contact's name). `contacts`, when sent, replaces the whole set.
+         */
+        LeadUpdate: {
+            /** Title */
+            title?: string | null;
+            /** Address */
+            address?: string | null;
+            source?: components["schemas"]["LeadSource"] | null;
+            project_type?: components["schemas"]["ProjectType"] | null;
+            /** Estimated Value */
+            estimated_value?: string | null;
+            /** Confidence */
+            confidence?: number | null;
+            /** Projected Sale Date */
+            projected_sale_date?: string | null;
+            /** Salesperson User Id */
+            salesperson_user_id?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /** Contacts */
+            contacts?: components["schemas"]["LeadContactIn"][] | null;
+        };
         /** MagicLinkConsumeRequest */
         MagicLinkConsumeRequest: {
             /** Token */
@@ -946,6 +1248,18 @@ export interface components {
             organization_name: string;
             role: components["schemas"]["Role"];
         };
+        /**
+         * NewContactIn
+         * @description A contact created inline with the lead (a `client` contact).
+         */
+        NewContactIn: {
+            /** Name */
+            name: string;
+            /** Email */
+            email?: string | null;
+            /** Phone */
+            phone?: string | null;
+        };
         /** OrganizationOut */
         OrganizationOut: {
             /**
@@ -956,16 +1270,6 @@ export interface components {
             /** Name */
             name: string;
             role: components["schemas"]["Role"];
-        };
-        /** PersonRef */
-        PersonRef: {
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Name */
-            name: string;
         };
         /**
          * ProjectCreate
@@ -1030,7 +1334,7 @@ export interface components {
         /** ProjectPeopleSummary */
         ProjectPeopleSummary: {
             /** Team */
-            team: components["schemas"]["PersonRef"][];
+            team: components["schemas"]["app__modules__projects__schemas__PersonRef"][];
             /** Client Names */
             client_names: string[];
         };
@@ -1043,6 +1347,11 @@ export interface components {
         ProjectStatusChange: {
             status: components["schemas"]["ProjectStatus"];
         };
+        /**
+         * ProjectType
+         * @enum {string}
+         */
+        ProjectType: "new_build" | "remodel" | "addition" | "kitchen" | "bath" | "roofing" | "other";
         /**
          * ProjectUpdate
          * @description PATCH: only the fields sent change. `name` and `number` can't be cleared (null or blank is
@@ -1171,6 +1480,26 @@ export interface components {
         VerifyEmailRequest: {
             /** Token */
             token: string;
+        };
+        /** PersonRef */
+        app__modules__leads__schemas__PersonRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Display Name */
+            display_name: string;
+        };
+        /** PersonRef */
+        app__modules__projects__schemas__PersonRef: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
         };
     };
     responses: never;
@@ -3299,6 +3628,552 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ContactOut"];
                 };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    leads_list_leads: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["LeadStatus"][] | null;
+                source?: components["schemas"]["LeadSource"] | null;
+                salesperson_id?: string | null;
+                project_type?: components["schemas"]["ProjectType"] | null;
+                q?: string | null;
+                sort?: "created_at" | "estimated_value" | "projected_sale_date";
+                order?: "asc" | "desc";
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadPage"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    leads_create_lead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    leads_get_lead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    leads_archive_lead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    leads_update_lead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    leads_change_lead_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LeadStatusChangeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    leads_acknowledge_lead: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Authentication required */
             401: {

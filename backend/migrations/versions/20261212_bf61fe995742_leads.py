@@ -1,7 +1,7 @@
 """leads: leads, lead_contacts, lead_status_changes (S1-003)
 
 Revision ID: bf61fe995742
-Revises: c0a7a1c70001
+Revises: 195284c450dc
 Create Date: 2026-12-12 20:42:02.579529
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "bf61fe995742"
-down_revision: str | None = "c0a7a1c70001"
+down_revision: str | None = "195284c450dc"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
