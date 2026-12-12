@@ -22,7 +22,7 @@ from uuid import UUID
 import httpx
 from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
-from fastapi.routing import APIRoute, iter_route_contexts
+from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
 from sqlalchemy import (
     MetaData,
     Select,
@@ -35,6 +35,7 @@ from sqlalchemy import (
     table,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.routing import BaseRoute, Host, Mount, Route, WebSocketRoute
 
 from app.core.errors import NotFoundError
 from app.core.tenancy import TenantContext
@@ -234,35 +235,123 @@ def route_uses_tenant_context(route: AppRoute | APIRoute, tenant_deps: Collectio
     return _depends_on(route.dependant, tenant_deps)
 
 
+# Starlette routes FastAPI itself adds for the API docs. They are the only non-API routes the
+# coverage check accepts, and only when FastAPI's own code serves them (so an app route that
+# happens to reuse one of these paths is still reported).
+FRAMEWORK_ROUTES: frozenset[str] = frozenset(
+    {"/openapi.json", "/docs", "/docs/oauth2-redirect", "/redoc"}
+)
+_FRAMEWORK_MODULE = "fastapi.applications"
+
+
+def _is_framework_route(route: BaseRoute, path: str) -> bool:
+    endpoint = getattr(route, "endpoint", None)
+    return (
+        type(route) is Route
+        and path in FRAMEWORK_ROUTES
+        and getattr(endpoint, "__module__", None) == _FRAMEWORK_MODULE
+    )
+
+
+def _walk_routes(
+    routes: Sequence[BaseRoute], prefix: str, api: dict[str, AppRoute], other: list[str]
+) -> None:
+    """Collect API routes into `api` (keyed `"METHOD path"`) and describe everything else in
+    `other`, so nothing the app serves is silently skipped (fail closed)."""
+    for context in iter_route_contexts(routes):
+        original = context.original_route
+        path = prefix + (context.path or getattr(original, "path", "") or "")
+        if isinstance(original, APIRoute):
+            dependant = getattr(context, "dependant", None) or original.dependant
+            for method in sorted(context.methods or original.methods or ()):
+                api[f"{method} {path}"] = AppRoute(method, path, original.name, dependant)
+        elif isinstance(original, Mount):
+            inner = list(original.routes)
+            other.append(
+                f"MOUNT {path or '/'}: mounted app ({type(original.app).__name__}); "
+                + (
+                    "its routes are listed separately and can't be registered"
+                    if inner
+                    else "its routes can't be inspected"
+                )
+            )
+            inner_api: dict[str, AppRoute] = {}
+            _walk_routes(inner, path, inner_api, other)
+            for key in sorted(inner_api):
+                other.append(f"{key}: API route inside the mount at {path or '/'}")
+        elif isinstance(original, Host):
+            other.append(f"HOST {original.host}: host-routed app; its routes can't be inspected")
+        elif isinstance(original, WebSocketRoute | APIWebSocketRoute):
+            other.append(f"WEBSOCKET {path}: WebSocket route")
+        elif isinstance(original, Route):
+            if _is_framework_route(original, path):
+                continue
+            methods = ",".join(sorted(original.methods or ())) or "ANY"
+            other.append(f"{methods} {path}: raw Starlette route (not a FastAPI APIRoute)")
+        else:
+            other.append(f"{path or '?'}: unknown route type {type(original).__name__}")
+
+
 def app_routes(app: FastAPI) -> dict[str, AppRoute]:
     """`"METHOD path"` -> route, for every API route and method the app serves.
 
     FastAPI (0.16x) keeps included routers as nested `_IncludedRouter` entries in `app.routes`,
     so a flat `isinstance(route, APIRoute)` scan would miss nearly every route. The public
-    `iter_route_contexts` resolves them the same way the OpenAPI generator does.
+    `iter_route_contexts` resolves them the same way the OpenAPI generator does. Routes that
+    aren't API routes are reported by `unsupported_routes`.
     """
-    keys: dict[str, AppRoute] = {}
-    for context in iter_route_contexts(app.routes):
-        original = context.original_route
-        if not isinstance(original, APIRoute):
-            continue
-        dependant = getattr(context, "dependant", None) or original.dependant
-        for method in sorted(context.methods or original.methods or ()):
-            path = context.path or original.path
-            keys[f"{method} {path}"] = AppRoute(method, path, original.name, dependant)
-    return keys
+    api: dict[str, AppRoute] = {}
+    _walk_routes(app.routes, "", api, [])
+    return api
+
+
+def unsupported_routes(app: FastAPI) -> list[str]:
+    """Everything the app serves that isn't a FastAPI API route at the top level: mounts (and
+    every route inside them), raw Starlette routes, WebSocket routes, host routes and FastAPI's
+    low-priority (`frontend(...)`) routes, which live outside `app.routes`. The registry can't
+    classify these, so each one is a coverage problem. Only FastAPI's own docs routes
+    (`FRAMEWORK_ROUTES`) are exempt."""
+    other: list[str] = []
+    _walk_routes(app.routes, "", {}, other)
+    # Private in FastAPI 0.16x; if it is renamed, the frontend self-test fails (not silently).
+    low_priority = getattr(app.router, "_iter_low_priority_routes", None)
+    for candidate in low_priority() if low_priority else ():
+        route = getattr(candidate, "original_route", candidate)
+        prefix = getattr(candidate, "frontend_prefix", "") or ""
+        inner = getattr(route, "routes", None) or [route]
+        paths = [prefix + str(getattr(r, "path", "?")) for r in inner]
+        other.append(
+            f"LOW-PRIORITY {', '.join(map(str, paths))}: {type(route).__name__} "
+            "(served after every other route)"
+        )
+    return other
 
 
 def check_route_registry(
-    app: FastAPI,
+    apps: FastAPI | Sequence[FastAPI],
     resources: Sequence[TenantResource],
     global_routes: Mapping[str, str],
     tenant_deps: Collection[Any],
 ) -> list[str]:
     """Every route is registered exactly once (a resource's ApiOps or GLOBAL_ROUTES with a
-    reason), no entry is stale, and every resource has a way to be reached or says why not."""
+    reason), no entry is stale, every resource has a way to be reached or says why not, and the
+    app serves nothing the registry can't classify (mounts, raw or WebSocket routes).
+
+    Pass several apps (e.g. one per `APP_ENV`) to check the union of what they serve: an entry is
+    stale only if no app serves it."""
     problems: list[str] = []
-    routes = app_routes(app)
+    routes: dict[str, AppRoute] = {}
+    unsupported: set[str] = set()
+    for app in [apps] if isinstance(apps, FastAPI) else apps:
+        routes.update(app_routes(app))
+        for entry in unsupported_routes(app):
+            if entry not in unsupported:
+                unsupported.add(entry)
+                problems.append(
+                    f"{entry}: unsupported route; the tenancy registry only understands FastAPI "
+                    "API routes (APIRouter). Serve it from an APIRouter and register it, or "
+                    "teach tests/tenancy/harness.py to classify it"
+                )
     owned: dict[str, list[str]] = {}
     for resource in resources:
         unreachable = resource.service is None and resource.api is None

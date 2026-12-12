@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help hooks hooks-run hooks-selftest secrets-scan build up down reset logs smoke lock-api lock-web migrate migration test lint lint-api lint-web fmt test-web gen-api check-api seed e2e test-core test-isolation ci
+.PHONY: help hooks hooks-run hooks-selftest secrets-scan build up down reset logs smoke lock-api lock-web migrate migration test lint lint-api lint-web lint-e2e fmt test-web gen-api check-api seed e2e test-core test-isolation ci
 
 help:
 	@echo Targets - the README Commands table lists the plain command for each:
@@ -23,7 +23,8 @@ help:
 	@echo   make test-core       Backend tests except the tenant-isolation suite
 	@echo   make test-isolation  Tenant-isolation suite - tests/tenancy
 	@echo   make lint            Lint backend and frontend - from S0-004 and S0-005
-	@echo   make lint-api        Ruff and mypy
+	@echo   make lint-api        Ruff, mypy app and mypy tests.tenancy
+	@echo   make lint-e2e        Type-check the Playwright tests - tsc in the playwright image
 	@echo   make lint-web        ESLint, typecheck, Prettier check - from S0-005
 	@echo   make fmt             Format backend (frontend from S0-005)
 	@echo   make test-web        Run frontend tests - from S0-005
@@ -31,7 +32,7 @@ help:
 	@echo   make check-api       Check the API client is current - from S0-005
 	@echo   make seed            Load demo data - from S0-009
 	@echo   make e2e             Run Playwright end-to-end tests - extra arguments: ARGS=...
-	@echo   make ci              lint, test, test-web, check-api in order - what CI runs
+	@echo   make ci              lint, lint-e2e, test, test-web, check-api in order - what CI runs
 
 hooks:
 	git config core.hooksPath tools/git-hooks
@@ -92,11 +93,15 @@ lint-api:
 	docker compose run --rm api ruff check .
 	docker compose run --rm api ruff format --check .
 	docker compose run --rm api mypy app
+	docker compose run --rm api mypy --explicit-package-bases -p tests.tenancy
 
 lint-web:
 	docker compose run --rm web npm run lint
 	docker compose run --rm web npm run typecheck
 	docker compose run --rm web npm run format:check
+
+lint-e2e:
+	docker compose --profile e2e run --rm --no-deps playwright npm run typecheck
 
 fmt:
 	docker compose run --rm api ruff check . --fix
@@ -116,8 +121,12 @@ seed:
 	$(error seed is not available yet: it arrives with S0-009)
 
 # Needs the stack up and migrated: make up, make migrate.
+# The first line clears the local stack's rate-limit counters (keys `rl:local:*`, RATE_LIMIT_PREFIX
+# default) so repeated runs never hit the sign-up limit (429). The limits themselves are unchanged;
+# pytest uses its own per-test prefixes and is not affected.
 e2e:
+	docker compose exec -T redis sh -c "redis-cli --scan --pattern 'rl:local:*' | xargs -r redis-cli DEL > /dev/null"
 	docker compose --profile e2e run --rm playwright $(ARGS)
 
 # Local parity with CI (CI runs the same targets as separate jobs).
-ci: lint test test-web check-api
+ci: lint lint-e2e test test-web check-api

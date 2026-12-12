@@ -2,11 +2,14 @@
 tenant-scoped (with isolation ops) or as explicitly global (with a reason). A new table or route
 that isn't registered fails here."""
 
-from typing import Annotated
+from typing import Annotated, get_args
 
+import pytest
 from fastapi import FastAPI
 
 import app.models_registry  # noqa: F401  (every model on Base.metadata)
+from app import main
+from app.core.config import Settings
 from app.core.db import Base
 from app.core.permissions import Perm, require_permission
 from app.core.tenancy import BuilderTenant, CurrentPrincipal, TenantContext
@@ -37,11 +40,38 @@ def test_every_table_registered(
     assert problems == [], "\n".join(problems)
 
 
-def test_every_route_registered(isolation_app: FastAPI) -> None:
+def _app_envs() -> list[str]:
+    """Every `APP_ENV` value the settings accept (a new value is picked up automatically)."""
+    return list(get_args(Settings.model_fields["app_env"].annotation))
+
+
+@pytest.fixture
+def apps_per_env(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> dict[str, FastAPI]:
+    """The shipped app as built for each `APP_ENV`. `model_copy` skips the deployed-env
+    validators, which only concern secrets and URLs, not which routers are mounted. Logging and
+    Sentry setup are global side effects, so they are skipped here."""
+    monkeypatch.setattr(main, "configure_logging", lambda _settings: None)
+    monkeypatch.setattr(main, "init_sentry", lambda _settings: False)
+    return {
+        env: main.create_app(settings.model_copy(update={"app_env": env})) for env in _app_envs()
+    }
+
+
+def test_every_route_registered(apps_per_env: dict[str, FastAPI]) -> None:
+    """The union of the routes served in every `APP_ENV`, so env-only routers (today the local
+    dev smoke routes) are classified too. An entry is stale only if no env serves it."""
     problems = check_route_registry(
-        isolation_app, TENANT_RESOURCES, GLOBAL_ROUTES, TENANT_DEPENDENCIES
+        list(apps_per_env.values()), TENANT_RESOURCES, GLOBAL_ROUTES, TENANT_DEPENDENCIES
     )
     assert problems == [], "\n".join(problems)
+
+
+def test_route_scan_covers_every_env(apps_per_env: dict[str, FastAPI]) -> None:
+    assert set(apps_per_env) == {"local", "test", "preview", "staging", "production"}
+    local, production = app_routes(apps_per_env["local"]), app_routes(apps_per_env["production"])
+    assert {"POST /api/jobs/_smoke", "GET /api/cron/_smoke"} <= set(local)
+    assert "POST /api/jobs/_smoke" not in production
+    assert "GET /api/v1/organizations/current" in production
 
 
 def test_scan_is_not_vacuous(isolation_app: FastAPI, live_tables: set[str]) -> None:

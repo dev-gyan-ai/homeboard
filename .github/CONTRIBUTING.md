@@ -13,7 +13,7 @@ CI runs the same commands, so a green local run predicts a green PR.
 | Tenant-isolation suite | `make test-isolation` | `tenant-isolation` |
 | Frontend unit tests | `make test-web` | `test-web` |
 | Generated API client is current | `make check-api` | `check-api` |
-| End-to-end tests | `make e2e` | `e2e` |
+| End-to-end tests (type-check, then run; `make e2e` clears the local rate-limit counters first) | `make lint-e2e`, `make e2e` | `e2e` |
 | Everything except e2e, in CI order | `make ci` | |
 
 `make help` lists all targets. Each target wraps a plain `docker compose run --rm ...` command (see the README Commands table). Run `make fmt` before committing and `make hooks` once per clone.
@@ -24,6 +24,8 @@ Every new table and every new route must be registered in `backend/tests/tenancy
 
 - as **tenant-scoped**, with isolation coverage (a `TenantResource` with a sample-row factory and the service functions and API routes that read, list, update or delete it), or
 - as **explicitly global**, with a reason a reviewer can check (`GLOBAL_TABLES` / `GLOBAL_ROUTES`).
+
+Routes are checked as the app is built for every `APP_ENV`. Serve routes from an `APIRouter`: mounted sub-apps, raw Starlette routes (`add_route`), WebSocket routes and `frontend(...)` routes can't be classified, so the check reports them (only FastAPI's own docs routes are exempt).
 
 `backend/tests/tenancy/test_registry_coverage.py` fails the `tenant-isolation` job when something is missing or stale. Do not weaken the harness to make a table pass.
 

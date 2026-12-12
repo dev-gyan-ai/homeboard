@@ -76,8 +76,8 @@ class TenantResource:
     nullable_reason: str | None = None  # required when `org_column` is nullable
 
 
-# Route dependencies that mean "this route resolves a tenant". S0-007's `require_permission` is
-# and `BuilderTenant` (`require_app_access`) are built on `get_tenant_context`, so the recursive
+# Route dependencies that mean "this route resolves a tenant". S0-007's `require_permission` and
+# `BuilderTenant` (`require_app_access`) are both built on `get_tenant_context`, so the recursive
 # walk finds them without being listed here (test_registry_coverage proves it).
 TENANT_DEPENDENCIES: set[Callable[..., Any]] = {get_tenant_context}
 
@@ -160,4 +160,7 @@ GLOBAL_ROUTES: dict[str, str] = {
         "membership-checked selector; 404 for non-members; returns no data "
         "(tests/orgs/test_activate.py)"
     ),
+    # Mounted only when APP_ENV=local (app/main.py); never served in a deployed env.
+    "POST /api/jobs/_smoke": "local-only QStash smoke test; no tenant data",
+    "GET /api/cron/_smoke": "local-only cron smoke test (CRON_SECRET bearer); no tenant data",
 }

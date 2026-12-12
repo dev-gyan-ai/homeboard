@@ -1,12 +1,8 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Chromium refuses to load plain-HTTP pages from the compose hostname "web" (it fails with
-// ERR_SSL_PROTOCOL_ERROR). So the browser uses the alias "web-e2e" and resolves it to the real
-// service host. Vite lists the alias in server.allowedHosts.
-const serviceUrl = new URL(process.env["E2E_BASE_URL"] ?? "http://web:5173");
-const browserUrl = new URL(serviceUrl);
-const aliased = serviceUrl.hostname === "web";
-if (aliased) browserUrl.hostname = "web-e2e";
+// The browser reaches the app through the compose network alias "web-e2e" (Chromium refuses
+// plain-HTTP pages on the bare "web" hostname). Vite lists the alias in server.allowedHosts.
+const baseURL = process.env["E2E_BASE_URL"] ?? "http://web-e2e:5173";
 
 export default defineConfig({
   testDir: "./tests",
@@ -16,11 +12,8 @@ export default defineConfig({
   retries: process.env["CI"] ? 1 : 0,
   reporter: [["list"], ["html", { open: "never", outputFolder: "playwright-report" }]],
   use: {
-    baseURL: browserUrl.origin,
+    baseURL,
     trace: "retain-on-failure",
-    launchOptions: {
-      args: aliased ? [`--host-resolver-rules=MAP web-e2e ${serviceUrl.hostname}`] : [],
-    },
   },
   projects: [
     { name: "desktop-chromium", use: { ...devices["Desktop Chrome"] } },

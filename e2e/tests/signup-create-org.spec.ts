@@ -16,6 +16,9 @@ test("sign up, create a company and land on the dashboard", async ({ page }, tes
   await page.getByLabel("Company name").fill(company);
   await page.getByRole("button", { name: "Create company" }).click();
 
-  await expect(page.getByText(company).first()).toBeVisible();
-  await expect(page.getByText("Owner").first()).toBeVisible();
+  await expect(page).toHaveURL(/^[^?#]*\/$/);
+  await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible();
+  // A single membership has no switcher button: the shell shows the company and role as text.
+  await expect(page.getByText(company, { exact: true })).toBeVisible();
+  await expect(page.getByText("Owner", { exact: true })).toBeVisible();
 });

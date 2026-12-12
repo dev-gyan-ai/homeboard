@@ -64,6 +64,7 @@ jobs:
       - uses: ./.github/actions/setup-stack
         with:
           targets: api
+          cache-export: api
       - name: Backend tests (without the isolation suite)
         run: make test-core ARGS=--junitxml=.ci-artifacts/junit-core.xml
       - name: Collect compose logs
@@ -122,6 +123,7 @@ jobs:
       - uses: ./.github/actions/setup-stack
         with:
           targets: api,web
+          cache-export: web
       - name: Frontend unit tests
         run: make test-web
       - name: Collect compose logs
@@ -176,6 +178,9 @@ jobs:
       - uses: ./.github/actions/setup-stack
         with:
           targets: api,web,playwright
+          cache-export: playwright
+      - name: Type-check the Playwright tests
+        run: make lint-e2e
       - name: Start the stack
         run: docker compose up -d --wait web api mailpit
       - name: Apply migrations
@@ -210,5 +215,6 @@ jobs:
       - uses: ./.github/actions/setup-stack
         with:
           targets: tools
+          cache-export: tools
       - name: gitleaks over the full git history
         run: make secrets-scan

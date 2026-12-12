@@ -96,15 +96,16 @@ One row per Makefile target, in the same order as `make help`. The plain command
 | `make test-core` | backend tests except the tenant-isolation suite | `docker compose run --rm api pytest --ignore=tests/tenancy` | S0-010 |
 | `make test-isolation` | tenant-isolation suite (`tests/tenancy`) | `docker compose run --rm api pytest tests/tenancy` | S0-010 |
 | `make lint` | lint backend and frontend | the `lint-api` commands, then the `lint-web` commands | S0-004 / S0-005 |
-| `make lint-api` | Ruff and mypy | `docker compose run --rm api ruff check .`<br>`docker compose run --rm api ruff format --check .`<br>`docker compose run --rm api mypy app` | S0-004 |
+| `make lint-api` | Ruff and mypy (`app` and `tests.tenancy`) | `docker compose run --rm api ruff check .`<br>`docker compose run --rm api ruff format --check .`<br>`docker compose run --rm api mypy app`<br>`docker compose run --rm api mypy --explicit-package-bases -p tests.tenancy` | S0-004 / S0-010 |
+| `make lint-e2e` | type-check the Playwright tests | `docker compose --profile e2e run --rm --no-deps playwright npm run typecheck` | S0-010 |
 | `make lint-web` | ESLint, typecheck, Prettier check | `docker compose run --rm web npm run lint`<br>`docker compose run --rm web npm run typecheck`<br>`docker compose run --rm web npm run format:check` | S0-005 |
 | `make fmt` | format backend and frontend | `docker compose run --rm api ruff format .`<br>`docker compose run --rm api ruff check --fix .`<br>`docker compose run --rm web npm run format` | S0-004 / S0-005 |
 | `make test-web` | frontend unit tests | `docker compose run --rm web npm test` | S0-005 |
 | `make gen-api` | regenerate the TypeScript API client | `docker compose run --rm web npm run gen:api` | S0-005 |
 | `make check-api` | check the API client is current | `docker compose run --rm web npm run check:api` | S0-005 |
 | `make seed` | load demo data | `docker compose run --rm api python -m app.seed` | S0-009 |
-| `make e2e` | Playwright end-to-end tests (`ARGS=` adds Playwright arguments; needs `make up` and `make migrate` first) | `docker compose --profile e2e run --rm playwright` | S0-010 |
-| `make ci` | what CI runs, in order (CI runs them as separate jobs) | the `lint` commands, then `test`, `test-web` and `check-api` | S0-010 |
+| `make e2e` | Playwright end-to-end tests (`ARGS=` adds Playwright arguments; needs `make up` and `make migrate` first). Clears the local rate-limit counters first, so repeated runs don't hit the sign-up limit | `docker compose exec -T redis sh -c "redis-cli --scan --pattern 'rl:local:*' | xargs -r redis-cli DEL > /dev/null"`<br>`docker compose --profile e2e run --rm playwright` | S0-010 |
+| `make ci` | what CI runs, in order (CI runs them as separate jobs) | the `lint` commands, then `lint-e2e`, `test`, `test-web` and `check-api` | S0-010 |
 
 **Git Bash on Windows:** MSYS rewrites arguments that look like Unix paths (for example `-w /srv/backend` or `--entrypoint /bin/sh`). No row above passes a container path, so they all work as written. If you run your own `docker run -v ... -w ...` command, prefix it with `MSYS_NO_PATHCONV=1` and use `$(pwd -W)` instead of `${PWD}`, or use PowerShell.
 

@@ -8,6 +8,12 @@ inputs:
   targets:
     description: Comma-separated compose services to build, e.g. "api,web"
     required: true
+  cache-export:
+    description: >-
+      Comma-separated targets whose layers this job exports to the cache (cache-to). Exactly one
+      job per target exports it (see ci.yml), so a run uploads each image once; every job reads.
+    required: false
+    default: ""
 
 runs:
   using: composite
@@ -32,12 +38,15 @@ runs:
       shell: bash
       env:
         TARGETS: ${{ inputs.targets }}
+        EXPORT: ${{ inputs.cache-export }}
       run: |
         {
           echo "set<<SET_EOF"
           for target in ${TARGETS//,/ }; do
             echo "${target}.cache-from=type=gha,scope=${target}"
-            echo "${target}.cache-to=type=gha,scope=${target},mode=max"
+            case ",${EXPORT}," in
+              *",${target},"*) echo "${target}.cache-to=type=gha,scope=${target},mode=max" ;;
+            esac
           done
           echo "SET_EOF"
         } >> "$GITHUB_OUTPUT"

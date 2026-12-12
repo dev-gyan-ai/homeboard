@@ -14,6 +14,9 @@ services:
       context: ./frontend
       target: dev
     image: builders-web:local
+    networks:
+      default:
+        aliases: [web-e2e] # the name the Playwright browser uses (see the playwright service)
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-5173}:5173"
     environment:
@@ -239,7 +242,9 @@ services:
     init: true
     user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
     environment:
-      E2E_BASE_URL: http://web:5173
+      # "web-e2e" is a network alias of `web`: Chromium refuses plain-HTTP pages on the bare
+      # hostname "web" (net::ERR_SSL_PROTOCOL_ERROR); an alias works for every browser engine.
+      E2E_BASE_URL: http://web-e2e:5173
       MAILPIT_API_URL: http://mailpit:8025
       CI: ${CI:-}
     volumes:

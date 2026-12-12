@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-progress |
+| Status | in-review |
 | Sprint / Phase | S0 / Phase 0 Foundation |
 | MVP module | Groundwork (trust: tenant isolation) |
 | Size | M |
@@ -327,6 +327,24 @@ e2e/
 
 **backend-dev, step 5 docs part (2026-12-12).** Wrote `.github/CONTRIBUTING.md` (local checks, registry rule, endpoint rules, migration rule, branch-protection settings with the GitHub Pro/Team or public-repo note). AC7/AC10 throwaway-PR evidence and timings are still open.
 
+**frontend-dev, work-split step 4 (2026-12-12).** AC6 built in worktree `C:\Code\hb-wt\S0-010`; nothing committed.
+- `e2e/package.json` (`@playwright/test` pinned to 1.66.0, matching the image tag; `typescript`, `@types/node`), `e2e/package-lock.json` (generated in a `node:22-bookworm-slim` container), `e2e/tsconfig.json`, `e2e/playwright.config.ts` (projects `desktop-chromium` and `mobile-chromium` at 375x812; `retries` 1 in CI; trace on failure; reports to `playwright-report` and `test-results`), `e2e/tests/signup-create-org.spec.ts`.
+- Spec: unique `e2e+<ts>-<project>-<worker>@example.com`, signs up (Name, Email, Password with `exact: true` because the show-password button also matches "Password"), creates company "E2E Builders <stamp>" and expects the company name and "Owner" in the shell. Role and label selectors only. Password is 30 characters (the form hint says at least 10).
+- Deviation: Chromium refuses plain-HTTP pages on the hostname `web` (`net::ERR_SSL_PROTOCOL_ERROR`; `HttpsUpgrades` flags did not help; other hostnames work). The config therefore has the browser use the alias `web-e2e` and maps it to `web` with `--host-resolver-rules`. `frontend/vite.config.ts` has `server.allowedHosts: ["localhost", "web", "web-e2e"]`. A compose network alias would be an alternative if backend-dev prefers it.
+- The database must be migrated first (`alembic upgrade head`); otherwise sign-up returns 500.
+
+**backend-dev, review round 1 fixes (2026-12-12).** Findings from [S0-010-review-1](../reviews/S0-010-review-1.md); nothing committed.
+- **B1 (route discovery fails closed):** `harness.py` now walks every route (`_walk_routes`) and `check_route_registry` reports, through the new `unsupported_routes(app)`, every route that isn't a FastAPI `APIRoute`: a `Mount` (and every route inside it, recursively, with its full path), a raw Starlette `Route` (also inside included routers, at its served path), WebSocket routes, `Host` routes, unknown route types, and FastAPI's low-priority `frontend(...)` routes (which live outside `app.routes`). The only exemption is `FRAMEWORK_ROUTES` (`/openapi.json`, `/docs`, `/docs/oauth2-redirect`, `/redoc`), and only when the route is a plain Starlette `Route` whose endpoint comes from `fastapi.applications`, so an app route that reuses a docs path is still reported. New self-tests: a mounted FastAPI sub-app (with a tenant API route and a raw route inside), a mount that can't be inspected (plain ASGI callable), raw routes (app-level and inside an included router), WebSockets (app-level and router-level), frontend routes, the docs-route exemption plus an impostor `/docs`, and the shipped test-env app's docs routes not being reported.
+- **A1:** removed the duplicated classification tests from `tests/test_table_registry.py` (`test_every_table_is_classified`, `test_global_tables_have_no_organization_column`, `test_tenant_tables_have_a_non_null_organization_column`) and its `GLOBAL_TABLES`/`TENANT_TABLES` copies. Kept: audit_log nullable + `(organization_id, created_at)` index, append-only (no update/delete of `AuditLog`), audit FK `RESTRICT`, and the memberships `(organization_id, user_id)` unique constraint. No coverage lost: `check_table_registry` covers classification (models and live DB), no org column on global tables, a non-null org column unless a `nullable_reason` is given, and the FK to `organizations.id`. Classification now runs only in the `tenant-isolation` job (as CONTRIBUTING says).
+- **A3 (backend half):** `docker-compose.yml`: `web` has the network alias `web-e2e`; the `playwright` service has `E2E_BASE_URL=http://web-e2e:5173`. (frontend-dev removes the host-resolver rewrite in `e2e/playwright.config.ts`.)
+- **A4:** `make lint-api` (CI `lint` job) also runs `mypy --explicit-package-bases -p tests.tenancy`. New `make lint-e2e` (`docker compose --profile e2e run --rm --no-deps playwright npm run typecheck`, i.e. `tsc --noEmit` with `e2e/tsconfig.json`), run in the CI `e2e` job before the stack starts and included in `make ci`.
+- **A5:** `test_every_route_registered` builds `create_app` for every `APP_ENV` value the `Settings` literal allows (`local`, `test`, `preview`, `staging`, `production`; read from the type, so a new env is picked up), with `model_copy` (skips the deployed-env secret/URL validators) and logging/Sentry setup patched out, and checks the union (an entry is stale only if no env serves it; `check_route_registry` now accepts several apps). The local-only dev routes `POST /api/jobs/_smoke` and `GET /api/cron/_smoke` are registered in `GLOBAL_ROUTES`. `test_route_scan_covers_every_env` proves the scan isn't vacuous (dev routes in `local`, not in `production`).
+- **A7:** `setup-stack` takes a new `cache-export` input; only the listed targets get `cache-to`. Exactly one job exports each image: `test-api` → api, `test-web` → web, `e2e` → playwright, `secrets-scan` → tools. Every job still reads the cache.
+- **A8:** comment grammar in `registry.py` fixed.
+- **A9:** frontend-dev's step-4 notes moved from Review to Build notes and Test evidence; status set to `in-review`.
+- **Coordinator item (e2e rate limit):** repeated local e2e runs hit the sign-up limit (10 per IP per hour; each run signs up twice from the playwright container's IP), because the counters stay in Redis. `make e2e` now first deletes the local stack's rate-limit keys only (`docker compose exec -T redis sh -c "redis-cli --scan --pattern 'rl:local:*' | xargs -r redis-cli DEL > /dev/null"`; prefix `RATE_LIMIT_PREFIX` default `rl`, `APP_ENV=local`), then runs Playwright. App code and limits are unchanged; pytest uses its own per-test prefixes. CI's `e2e` job already runs `make e2e`. README command rows (`lint-api`, new `lint-e2e`, `e2e`, `ci`) and CONTRIBUTING (local checks table; non-API routes are reported) updated.
+- Deviation: `e2e/**` is owned by frontend-dev, so the reset lives in the Makefile, not in a Playwright global setup. Running the bare `docker compose --profile e2e run --rm playwright` does not reset; the README lists both commands for `make e2e`.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
@@ -340,15 +358,22 @@ e2e/
 - `docker compose --profile e2e config --quiet`: OK. `ci.yml` and `action.yml` parse as YAML (PyYAML in the tools image).
 - Not yet run: the GitHub Actions workflow itself (needs a PR), the playwright image build (needs step 4's `package.json`/lockfile), cold/warm timings, and the AC7/AC10 throwaway PR.
 
+**Test evidence (AC6, local, stack `hb-s0010`):** `docker compose --profile e2e run --rm playwright`: 2 passed (desktop and mobile). `tsc` in the e2e container clean. `make` is not installed on this Windows host, so `make e2e` was not run; it is the same compose command. Web: lint, typecheck clean; `npm test` 144 passed (one earlier run showed 11 timeouts while Playwright ran in parallel; the rerun was green). CI run of the `e2e` job not yet recorded.
+
+**backend-dev, review round 1 fixes, 2026-12-12, in Docker (stack `hb-s0010`):**
+- `ruff check .`: all checks passed. `ruff format --check .`: 106 files already formatted.
+- `mypy app`: no issues in 44 source files. `mypy --explicit-package-bases -p tests.tenancy`: no issues in 8 source files.
+- `pytest`: **425 passed** (tenancy suite 72 passed: 63 before plus 8 route-discovery self-tests and the every-env scan test; `tests/test_table_registry.py` 4, down from 7).
+- `docker compose --profile e2e run --rm --no-deps playwright npm run typecheck` (`make lint-e2e`): clean. `docker compose config --quiet`: OK; the `web` container has aliases `web`, `web-e2e`.
+- e2e three times in a row with the `make e2e` commands (Redis reset, then `docker compose --profile e2e run --rm playwright`) through `web-e2e`: 2 passed each time (desktop and mobile); the `signup_ip` counter is 2 after each run instead of growing.
+- **AC5/AC6 (CI):** PR #8 run https://github.com/dev-gyan-ai/homeboard/actions/runs/49007574206: all 7 jobs green (`lint`, `test-api`, `tenant-isolation`, `test-web`, `check-api`, `e2e` 3m47s, `secrets-scan`); first run ~3 min. These fixes are not yet pushed, so CI has not run them.
+
 ---
 
 ## Review
 *(code-reviewer)*
 
-**frontend-dev, work-split step 4 (2026-12-12).** AC6 built in worktree `C:\Code\hb-wt\S0-010`; nothing committed.
-- `e2e/package.json` (`@playwright/test` pinned to 1.66.0, matching the image tag; `typescript`, `@types/node`), `e2e/package-lock.json` (generated in a `node:22-bookworm-slim` container), `e2e/tsconfig.json`, `e2e/playwright.config.ts` (projects `desktop-chromium` and `mobile-chromium` at 375x812; `retries` 1 in CI; trace on failure; reports to `playwright-report` and `test-results`), `e2e/tests/signup-create-org.spec.ts`.
-- Spec: unique `e2e+<ts>-<project>-<worker>@example.com`, signs up (Name, Email, Password with `exact: true` because the show-password button also matches "Password"), creates company "E2E Builders <stamp>" and expects the company name and "Owner" in the shell. Role and label selectors only. Password is 30 characters (the form hint says at least 10).
-- Deviation: Chromium refuses plain-HTTP pages on the hostname `web` (`net::ERR_SSL_PROTOCOL_ERROR`; `HttpsUpgrades` flags did not help; other hostnames work). The config therefore has the browser use the alias `web-e2e` and maps it to `web` with `--host-resolver-rules`. `frontend/vite.config.ts` has `server.allowedHosts: ["localhost", "web", "web-e2e"]`. A compose network alias would be an alternative if backend-dev prefers it.
-- The database must be migrated first (`alembic upgrade head`); otherwise sign-up returns 500.
-
-**Test evidence (AC6, local, stack `hb-s0010`):** `docker compose --profile e2e run --rm playwright`: 2 passed (desktop and mobile). `tsc` in the e2e container clean. `make` is not installed on this Windows host, so `make e2e` was not run; it is the same compose command. Web: lint, typecheck clean; `npm test` 144 passed (one earlier run showed 11 timeouts while Playwright ran in parallel; the rerun was green). CI run of the `e2e` job not yet recorded.
+**code-reviewer, round 1 (2026-12-12): CHANGES REQUESTED.** Full review: [docs/reviews/S0-010-review-1.md](../reviews/S0-010-review-1.md). 1 blocking finding, 9 advisory.
+- **B1:** `harness.py:245-248`: route discovery silently skips everything that isn't an `APIRoute` (mounted sub-apps, `add_route` routes, WebSockets). A probe in the `api` container confirmed a mounted tenant route goes unseen, so AC2 fails open. Fix: report non-API routes unless they are on a framework allowlist, and add self-tests.
+- Verified sound: the isolation assertions (positive control, raw-SQL snapshot, 404-only, UUID leak scan), the AC4 self-test, table discovery against the migrated DB, and the CI basics (permissions, no secrets, SHA pins match their tags). Tenancy suite 63 passed; e2e 2 passed locally; PR #8 run 49007574206: all 7 jobs green.
+- Evidence still owed for round 2: AC7/AC10 throwaway PR (a red check, and `test-api` red with `tenant-isolation` green in the same run), AC8 cold and warm times, and the artifact list of a failed run. Details are in the review file.

@@ -18,7 +18,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from fastapi import APIRouter, Depends, FastAPI, Request, Response
+from fastapi import APIRouter, Depends, FastAPI, Request, Response, WebSocket
 from pydantic import BaseModel
 from sqlalchemy import (
     Column,
@@ -52,6 +52,7 @@ from tests.tenancy.harness import (
     populate,
     route_uses_tenant_context,
     snapshot_row,
+    unsupported_routes,
 )
 from tests.tenancy.registry import OPS, ApiOps, Op, ServiceOps, TenantResource
 
@@ -521,6 +522,142 @@ def test_route_uses_tenant_context_walks_nested_dependencies() -> None:
     assert route_uses_tenant_context(routes["GET /probe/nested"], deps)
     assert route_uses_tenant_context(routes["GET /probe/scoped/items"], deps)
     assert not route_uses_tenant_context(routes["GET /probe/ping"], deps)
+
+
+# --- AC2: routes the registry can't classify are reported (fail closed) -----------------------
+
+
+def _registry_problems(app: FastAPI) -> list[str]:
+    return check_route_registry(app, _API_RESOURCES, _PING, {get_tenant_context})
+
+
+def test_route_registry_flags_a_mounted_sub_app_and_every_route_inside_it() -> None:
+    sub = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+
+    @sub.get("/items/{item_id}")
+    async def sub_item(item_id: UUID, ctx: CurrentTenant) -> None:
+        return None
+
+    async def raw_inner(request: Request) -> Response:
+        return Response()
+
+    sub.add_route("/raw", raw_inner, methods=["POST"])
+    app = build_probe_app()
+    app.mount("/api/v2", sub)
+
+    problems = _registry_problems(app)
+    text = "\n".join(problems)
+    assert "MOUNT /api/v2: mounted app (FastAPI)" in text
+    assert "GET /api/v2/items/{item_id}: API route inside the mount at /api/v2" in text
+    assert "POST /api/v2/raw: raw Starlette route" in text
+    assert len(problems) == 3
+    assert all("unsupported route" in p for p in problems)
+
+
+def test_route_registry_flags_a_mount_it_cannot_look_inside() -> None:
+    async def asgi(scope: Any, receive: Any, send: Any) -> None:
+        return None
+
+    app = build_probe_app()
+    app.mount("/static", asgi)
+    problems = _registry_problems(app)
+    assert len(problems) == 1
+    assert problems[0].startswith("MOUNT /static: mounted app (function); its routes can't be")
+
+
+def test_route_registry_flags_a_raw_starlette_route() -> None:
+    async def webhook(request: Request) -> Response:
+        return Response()
+
+    app = build_probe_app()
+    app.add_route("/api/raw/{id}", webhook, methods=["POST"])
+    # A raw route inside an included APIRouter is found too, at its served path.
+    router = APIRouter()
+    router.add_route("/stripe", webhook, methods=["POST"])
+    app.include_router(router, prefix="/api/hooks")
+
+    problems = _registry_problems(app)
+    assert len(problems) == 2
+    assert problems[0].startswith("POST /api/raw/{id}: raw Starlette route (not a FastAPI")
+    assert problems[1].startswith("POST /api/hooks/stripe: raw Starlette route")
+
+
+def test_route_registry_flags_websocket_routes() -> None:
+    app = build_probe_app()
+
+    @app.websocket("/api/ws")
+    async def ws(websocket: WebSocket) -> None:
+        await websocket.close()
+
+    router = APIRouter(prefix="/api/v1")
+
+    @router.websocket("/live")
+    async def live(websocket: WebSocket) -> None:
+        await websocket.close()
+
+    app.include_router(router)
+    problems = _registry_problems(app)
+    assert len(problems) == 2
+    assert problems[0].startswith("WEBSOCKET /api/ws: WebSocket route")
+    assert problems[1].startswith("WEBSOCKET /api/v1/live: WebSocket route")
+
+
+def test_route_registry_flags_frontend_routes() -> None:
+    """`frontend(...)` routes sit outside `app.routes` (FastAPI's low-priority routes)."""
+    app = build_probe_app()
+    app.frontend("/", directory="dist", check_dir=False)
+    router = APIRouter()
+    router.frontend("/app", directory="dist", check_dir=False)
+    app.include_router(router, prefix="/web")
+    problems = _registry_problems(app)
+    assert len(problems) == 2
+    assert problems[0].startswith("LOW-PRIORITY /: _FrontendRouteGroup")
+    assert problems[1].startswith("LOW-PRIORITY /web/app: _FrontendRouteGroup")
+
+
+def test_framework_docs_routes_are_the_only_exemption() -> None:
+    """FastAPI's own docs routes pass; an app route that reuses a docs path does not."""
+    probe = build_probe_app()  # FastAPI() defaults: /openapi.json, /docs, /docs/oauth2-redirect
+    assert {getattr(r, "path", None) for r in probe.routes} >= {
+        "/openapi.json",
+        "/docs",
+        "/docs/oauth2-redirect",
+        "/redoc",
+    }
+    assert _registry_problems(probe) == []
+
+    async def fake_docs(request: Request) -> Response:
+        return Response()
+
+    impostor = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    impostor.add_route("/docs", fake_docs, methods=["GET"])
+    problems = check_route_registry(impostor, [], {}, set())
+    assert len(problems) == 1
+    assert problems[0].startswith("GET,HEAD /docs: raw Starlette route")
+
+
+def test_shipped_app_docs_routes_are_not_reported(isolation_app: FastAPI) -> None:
+    paths = {getattr(r, "path", None) for r in isolation_app.routes}
+    assert {"/openapi.json", "/docs", "/docs/oauth2-redirect"} <= paths  # APP_ENV=test serves docs
+    assert unsupported_routes(isolation_app) == []
+
+
+def test_route_registry_checks_the_union_of_several_apps() -> None:
+    """An entry served by only one of the apps (an env-only router) is not stale."""
+    with_extra = build_probe_app()
+
+    @with_extra.get("/probe/local-only")
+    async def local_only() -> None:
+        return None
+
+    globals_ = {**_PING, "GET /probe/local-only": "dev smoke route"}
+    apps = [build_probe_app(), with_extra]
+    assert check_route_registry(apps, _API_RESOURCES, globals_, {get_tenant_context}) == []
+    problems = check_route_registry(apps, _API_RESOURCES, _PING, {get_tenant_context})
+    assert problems == [
+        "GET /probe/local-only: unregistered route (does not use the tenant context); add it to "
+        "a TenantResource's ApiOps or to GLOBAL_ROUTES with a reason"
+    ]
 
 
 # --- AC2: table registry checks on a fake schema ----------------------------------------------
