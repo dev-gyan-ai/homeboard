@@ -32,6 +32,7 @@ import {
   type LeadContact,
 } from "./queries";
 import { CONTROL_CHARS_MESSAGE } from "./schemas";
+import { LeadEstimatesSlot } from "@/features/estimates/owner/LeadEstimatesSlot";
 import { LeadFollowUpSlot } from "./slots/LeadFollowUpSlot";
 import { LeadTimelineSlot } from "./slots/LeadTimelineSlot";
 
@@ -254,6 +255,7 @@ function LeadView({ lead }: { lead: Lead }) {
         />
       </div>
 
+      <LeadEstimatesSlot leadId={lead.id} />
       <LeadTimelineSlot leadId={lead.id} />
     </div>
   );

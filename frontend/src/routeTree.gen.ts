@@ -27,9 +27,15 @@ import { Route as FPublicKeyRouteImport } from './routes/f/$publicKey'
 import { Route as PortalIndexRouteImport } from './routes/portal/index'
 import { Route as SubIndexRouteImport } from './routes/sub/index'
 import { Route as AccountOnboardingCompanyRouteImport } from './routes/_account/onboarding/company'
+import { Route as BuilderCatalogIndexRouteImport } from './routes/_builder/catalog/index'
+import { Route as BuilderCatalogCostCodesRouteImport } from './routes/_builder/catalog/cost-codes'
+import { Route as BuilderCatalogItemsRouteImport } from './routes/_builder/catalog/items'
+import { Route as BuilderCatalogStarterSetsRouteImport } from './routes/_builder/catalog/starter-sets'
 import { Route as BuilderContactsIndexRouteImport } from './routes/_builder/contacts/index'
 import { Route as BuilderContactsContactIdRouteImport } from './routes/_builder/contacts/$contactId'
 import { Route as BuilderContactsNewRouteImport } from './routes/_builder/contacts/new'
+import { Route as BuilderEstimatesIndexRouteImport } from './routes/_builder/estimates/index'
+import { Route as BuilderEstimatesEstimateIdRouteImport } from './routes/_builder/estimates/$estimateId'
 import { Route as BuilderLeadsIndexRouteImport } from './routes/_builder/leads/index'
 import { Route as BuilderLeadsBoardRouteImport } from './routes/_builder/leads/board'
 import { Route as BuilderLeadsFollowUpsRouteImport } from './routes/_builder/leads/follow-ups'
@@ -39,9 +45,12 @@ import { Route as BuilderProjectsIndexRouteImport } from './routes/_builder/proj
 import { Route as BuilderProjectsProjectIdRouteImport } from './routes/_builder/projects/$projectId'
 import { Route as BuilderSettingsAccountRouteImport } from './routes/_builder/settings/account'
 import { Route as BuilderSettingsCompanyRouteImport } from './routes/_builder/settings/company'
+import { Route as BuilderEstimatesTemplatesIndexRouteImport } from './routes/_builder/estimates/templates/index'
+import { Route as BuilderEstimatesTemplatesTemplateIdRouteImport } from './routes/_builder/estimates/templates/$templateId'
 import { Route as BuilderLeadsLeadIdIndexRouteImport } from './routes/_builder/leads/$leadId/index'
 import { Route as BuilderLeadsLeadIdEditRouteImport } from './routes/_builder/leads/$leadId/edit'
 import { Route as BuilderProjectsProjectIdIndexRouteImport } from './routes/_builder/projects/$projectId/index'
+import { Route as BuilderProjectsProjectIdEstimateRouteImport } from './routes/_builder/projects/$projectId/estimate'
 import { Route as BuilderProjectsProjectIdFilesRouteImport } from './routes/_builder/projects/$projectId/files'
 
 const AccountRoute = AccountRouteImport.update({
@@ -133,6 +142,27 @@ const AccountOnboardingCompanyRoute =
     path: '/onboarding/company',
     getParentRoute: () => AccountRoute,
   } as any)
+const BuilderCatalogIndexRoute = BuilderCatalogIndexRouteImport.update({
+  id: '/catalog/',
+  path: '/catalog/',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderCatalogCostCodesRoute = BuilderCatalogCostCodesRouteImport.update({
+  id: '/catalog/cost-codes',
+  path: '/catalog/cost-codes',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderCatalogItemsRoute = BuilderCatalogItemsRouteImport.update({
+  id: '/catalog/items',
+  path: '/catalog/items',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderCatalogStarterSetsRoute =
+  BuilderCatalogStarterSetsRouteImport.update({
+    id: '/catalog/starter-sets',
+    path: '/catalog/starter-sets',
+    getParentRoute: () => BuilderRoute,
+  } as any)
 const BuilderContactsIndexRoute = BuilderContactsIndexRouteImport.update({
   id: '/contacts/',
   path: '/contacts/',
@@ -149,6 +179,17 @@ const BuilderContactsNewRoute = BuilderContactsNewRouteImport.update({
   path: '/contacts/new',
   getParentRoute: () => BuilderRoute,
 } as any)
+const BuilderEstimatesIndexRoute = BuilderEstimatesIndexRouteImport.update({
+  id: '/estimates/',
+  path: '/estimates/',
+  getParentRoute: () => BuilderRoute,
+} as any)
+const BuilderEstimatesEstimateIdRoute =
+  BuilderEstimatesEstimateIdRouteImport.update({
+    id: '/estimates/$estimateId',
+    path: '/estimates/$estimateId',
+    getParentRoute: () => BuilderRoute,
+  } as any)
 const BuilderLeadsIndexRoute = BuilderLeadsIndexRouteImport.update({
   id: '/leads/',
   path: '/leads/',
@@ -195,6 +236,18 @@ const BuilderSettingsCompanyRoute = BuilderSettingsCompanyRouteImport.update({
   path: '/settings/company',
   getParentRoute: () => BuilderRoute,
 } as any)
+const BuilderEstimatesTemplatesIndexRoute =
+  BuilderEstimatesTemplatesIndexRouteImport.update({
+    id: '/estimates/templates/',
+    path: '/estimates/templates/',
+    getParentRoute: () => BuilderRoute,
+  } as any)
+const BuilderEstimatesTemplatesTemplateIdRoute =
+  BuilderEstimatesTemplatesTemplateIdRouteImport.update({
+    id: '/estimates/templates/$templateId',
+    path: '/estimates/templates/$templateId',
+    getParentRoute: () => BuilderRoute,
+  } as any)
 const BuilderLeadsLeadIdIndexRoute = BuilderLeadsLeadIdIndexRouteImport.update({
   id: '/leads/$leadId/',
   path: '/leads/$leadId/',
@@ -209,6 +262,12 @@ const BuilderProjectsProjectIdIndexRoute =
   BuilderProjectsProjectIdIndexRouteImport.update({
     id: '/',
     path: '/',
+    getParentRoute: () => BuilderProjectsProjectIdRoute,
+  } as any)
+const BuilderProjectsProjectIdEstimateRoute =
+  BuilderProjectsProjectIdEstimateRouteImport.update({
+    id: '/estimate',
+    path: '/estimate',
     getParentRoute: () => BuilderProjectsProjectIdRoute,
   } as any)
 const BuilderProjectsProjectIdFilesRoute =
@@ -234,8 +293,12 @@ export interface FileRoutesByFullPath {
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/catalog/cost-codes': typeof BuilderCatalogCostCodesRoute
+  '/catalog/items': typeof BuilderCatalogItemsRoute
+  '/catalog/starter-sets': typeof BuilderCatalogStarterSetsRoute
   '/contacts/$contactId': typeof BuilderContactsContactIdRoute
   '/contacts/new': typeof BuilderContactsNewRoute
+  '/estimates/$estimateId': typeof BuilderEstimatesEstimateIdRoute
   '/leads/board': typeof BuilderLeadsBoardRoute
   '/leads/follow-ups': typeof BuilderLeadsFollowUpsRoute
   '/leads/new': typeof BuilderLeadsNewRoute
@@ -243,11 +306,16 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId': typeof BuilderProjectsProjectIdRouteWithChildren
   '/settings/account': typeof BuilderSettingsAccountRoute
   '/settings/company': typeof BuilderSettingsCompanyRoute
+  '/catalog/': typeof BuilderCatalogIndexRoute
   '/contacts/': typeof BuilderContactsIndexRoute
+  '/estimates/': typeof BuilderEstimatesIndexRoute
   '/leads/': typeof BuilderLeadsIndexRoute
   '/projects/': typeof BuilderProjectsIndexRoute
+  '/estimates/templates/$templateId': typeof BuilderEstimatesTemplatesTemplateIdRoute
   '/leads/$leadId/edit': typeof BuilderLeadsLeadIdEditRoute
+  '/projects/$projectId/estimate': typeof BuilderProjectsProjectIdEstimateRoute
   '/projects/$projectId/files': typeof BuilderProjectsProjectIdFilesRoute
+  '/estimates/templates/': typeof BuilderEstimatesTemplatesIndexRoute
   '/leads/$leadId/': typeof BuilderLeadsLeadIdIndexRoute
   '/projects/$projectId/': typeof BuilderProjectsProjectIdIndexRoute
 }
@@ -265,19 +333,28 @@ export interface FileRoutesByTo {
   '/portal': typeof PortalIndexRoute
   '/sub': typeof SubIndexRoute
   '/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/catalog/cost-codes': typeof BuilderCatalogCostCodesRoute
+  '/catalog/items': typeof BuilderCatalogItemsRoute
+  '/catalog/starter-sets': typeof BuilderCatalogStarterSetsRoute
   '/contacts/$contactId': typeof BuilderContactsContactIdRoute
   '/contacts/new': typeof BuilderContactsNewRoute
+  '/estimates/$estimateId': typeof BuilderEstimatesEstimateIdRoute
   '/leads/board': typeof BuilderLeadsBoardRoute
   '/leads/follow-ups': typeof BuilderLeadsFollowUpsRoute
   '/leads/new': typeof BuilderLeadsNewRoute
   '/leads/website-form': typeof BuilderLeadsWebsiteFormRoute
   '/settings/account': typeof BuilderSettingsAccountRoute
   '/settings/company': typeof BuilderSettingsCompanyRoute
+  '/catalog': typeof BuilderCatalogIndexRoute
   '/contacts': typeof BuilderContactsIndexRoute
+  '/estimates': typeof BuilderEstimatesIndexRoute
   '/leads': typeof BuilderLeadsIndexRoute
   '/projects': typeof BuilderProjectsIndexRoute
+  '/estimates/templates/$templateId': typeof BuilderEstimatesTemplatesTemplateIdRoute
   '/leads/$leadId/edit': typeof BuilderLeadsLeadIdEditRoute
+  '/projects/$projectId/estimate': typeof BuilderProjectsProjectIdEstimateRoute
   '/projects/$projectId/files': typeof BuilderProjectsProjectIdFilesRoute
+  '/estimates/templates': typeof BuilderEstimatesTemplatesIndexRoute
   '/leads/$leadId': typeof BuilderLeadsLeadIdIndexRoute
   '/projects/$projectId': typeof BuilderProjectsProjectIdIndexRoute
 }
@@ -301,8 +378,12 @@ export interface FileRoutesById {
   '/portal/': typeof PortalIndexRoute
   '/sub/': typeof SubIndexRoute
   '/_account/onboarding/company': typeof AccountOnboardingCompanyRoute
+  '/_builder/catalog/cost-codes': typeof BuilderCatalogCostCodesRoute
+  '/_builder/catalog/items': typeof BuilderCatalogItemsRoute
+  '/_builder/catalog/starter-sets': typeof BuilderCatalogStarterSetsRoute
   '/_builder/contacts/$contactId': typeof BuilderContactsContactIdRoute
   '/_builder/contacts/new': typeof BuilderContactsNewRoute
+  '/_builder/estimates/$estimateId': typeof BuilderEstimatesEstimateIdRoute
   '/_builder/leads/board': typeof BuilderLeadsBoardRoute
   '/_builder/leads/follow-ups': typeof BuilderLeadsFollowUpsRoute
   '/_builder/leads/new': typeof BuilderLeadsNewRoute
@@ -310,11 +391,16 @@ export interface FileRoutesById {
   '/_builder/projects/$projectId': typeof BuilderProjectsProjectIdRouteWithChildren
   '/_builder/settings/account': typeof BuilderSettingsAccountRoute
   '/_builder/settings/company': typeof BuilderSettingsCompanyRoute
+  '/_builder/catalog/': typeof BuilderCatalogIndexRoute
   '/_builder/contacts/': typeof BuilderContactsIndexRoute
+  '/_builder/estimates/': typeof BuilderEstimatesIndexRoute
   '/_builder/leads/': typeof BuilderLeadsIndexRoute
   '/_builder/projects/': typeof BuilderProjectsIndexRoute
+  '/_builder/estimates/templates/$templateId': typeof BuilderEstimatesTemplatesTemplateIdRoute
   '/_builder/leads/$leadId/edit': typeof BuilderLeadsLeadIdEditRoute
+  '/_builder/projects/$projectId/estimate': typeof BuilderProjectsProjectIdEstimateRoute
   '/_builder/projects/$projectId/files': typeof BuilderProjectsProjectIdFilesRoute
+  '/_builder/estimates/templates/': typeof BuilderEstimatesTemplatesIndexRoute
   '/_builder/leads/$leadId/': typeof BuilderLeadsLeadIdIndexRoute
   '/_builder/projects/$projectId/': typeof BuilderProjectsProjectIdIndexRoute
 }
@@ -336,8 +422,12 @@ export interface FileRouteTypes {
     | '/portal/'
     | '/sub/'
     | '/onboarding/company'
+    | '/catalog/cost-codes'
+    | '/catalog/items'
+    | '/catalog/starter-sets'
     | '/contacts/$contactId'
     | '/contacts/new'
+    | '/estimates/$estimateId'
     | '/leads/board'
     | '/leads/follow-ups'
     | '/leads/new'
@@ -345,11 +435,16 @@ export interface FileRouteTypes {
     | '/projects/$projectId'
     | '/settings/account'
     | '/settings/company'
+    | '/catalog/'
     | '/contacts/'
+    | '/estimates/'
     | '/leads/'
     | '/projects/'
+    | '/estimates/templates/$templateId'
     | '/leads/$leadId/edit'
+    | '/projects/$projectId/estimate'
     | '/projects/$projectId/files'
+    | '/estimates/templates/'
     | '/leads/$leadId/'
     | '/projects/$projectId/'
   fileRoutesByTo: FileRoutesByTo
@@ -367,19 +462,28 @@ export interface FileRouteTypes {
     | '/portal'
     | '/sub'
     | '/onboarding/company'
+    | '/catalog/cost-codes'
+    | '/catalog/items'
+    | '/catalog/starter-sets'
     | '/contacts/$contactId'
     | '/contacts/new'
+    | '/estimates/$estimateId'
     | '/leads/board'
     | '/leads/follow-ups'
     | '/leads/new'
     | '/leads/website-form'
     | '/settings/account'
     | '/settings/company'
+    | '/catalog'
     | '/contacts'
+    | '/estimates'
     | '/leads'
     | '/projects'
+    | '/estimates/templates/$templateId'
     | '/leads/$leadId/edit'
+    | '/projects/$projectId/estimate'
     | '/projects/$projectId/files'
+    | '/estimates/templates'
     | '/leads/$leadId'
     | '/projects/$projectId'
   id:
@@ -402,8 +506,12 @@ export interface FileRouteTypes {
     | '/portal/'
     | '/sub/'
     | '/_account/onboarding/company'
+    | '/_builder/catalog/cost-codes'
+    | '/_builder/catalog/items'
+    | '/_builder/catalog/starter-sets'
     | '/_builder/contacts/$contactId'
     | '/_builder/contacts/new'
+    | '/_builder/estimates/$estimateId'
     | '/_builder/leads/board'
     | '/_builder/leads/follow-ups'
     | '/_builder/leads/new'
@@ -411,11 +519,16 @@ export interface FileRouteTypes {
     | '/_builder/projects/$projectId'
     | '/_builder/settings/account'
     | '/_builder/settings/company'
+    | '/_builder/catalog/'
     | '/_builder/contacts/'
+    | '/_builder/estimates/'
     | '/_builder/leads/'
     | '/_builder/projects/'
+    | '/_builder/estimates/templates/$templateId'
     | '/_builder/leads/$leadId/edit'
+    | '/_builder/projects/$projectId/estimate'
     | '/_builder/projects/$projectId/files'
+    | '/_builder/estimates/templates/'
     | '/_builder/leads/$leadId/'
     | '/_builder/projects/$projectId/'
   fileRoutesById: FileRoutesById
@@ -558,6 +671,34 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AccountOnboardingCompanyRouteImport
       parentRoute: typeof AccountRoute
     }
+    '/_builder/catalog/': {
+      id: '/_builder/catalog/'
+      path: '/catalog'
+      fullPath: '/catalog/'
+      preLoaderRoute: typeof BuilderCatalogIndexRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/catalog/cost-codes': {
+      id: '/_builder/catalog/cost-codes'
+      path: '/catalog/cost-codes'
+      fullPath: '/catalog/cost-codes'
+      preLoaderRoute: typeof BuilderCatalogCostCodesRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/catalog/items': {
+      id: '/_builder/catalog/items'
+      path: '/catalog/items'
+      fullPath: '/catalog/items'
+      preLoaderRoute: typeof BuilderCatalogItemsRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/catalog/starter-sets': {
+      id: '/_builder/catalog/starter-sets'
+      path: '/catalog/starter-sets'
+      fullPath: '/catalog/starter-sets'
+      preLoaderRoute: typeof BuilderCatalogStarterSetsRouteImport
+      parentRoute: typeof BuilderRoute
+    }
     '/_builder/contacts/': {
       id: '/_builder/contacts/'
       path: '/contacts'
@@ -577,6 +718,20 @@ declare module '@tanstack/react-router' {
       path: '/contacts/new'
       fullPath: '/contacts/new'
       preLoaderRoute: typeof BuilderContactsNewRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/estimates/': {
+      id: '/_builder/estimates/'
+      path: '/estimates'
+      fullPath: '/estimates/'
+      preLoaderRoute: typeof BuilderEstimatesIndexRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/estimates/$estimateId': {
+      id: '/_builder/estimates/$estimateId'
+      path: '/estimates/$estimateId'
+      fullPath: '/estimates/$estimateId'
+      preLoaderRoute: typeof BuilderEstimatesEstimateIdRouteImport
       parentRoute: typeof BuilderRoute
     }
     '/_builder/leads/': {
@@ -642,6 +797,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof BuilderSettingsCompanyRouteImport
       parentRoute: typeof BuilderRoute
     }
+    '/_builder/estimates/templates/': {
+      id: '/_builder/estimates/templates/'
+      path: '/estimates/templates'
+      fullPath: '/estimates/templates/'
+      preLoaderRoute: typeof BuilderEstimatesTemplatesIndexRouteImport
+      parentRoute: typeof BuilderRoute
+    }
+    '/_builder/estimates/templates/$templateId': {
+      id: '/_builder/estimates/templates/$templateId'
+      path: '/estimates/templates/$templateId'
+      fullPath: '/estimates/templates/$templateId'
+      preLoaderRoute: typeof BuilderEstimatesTemplatesTemplateIdRouteImport
+      parentRoute: typeof BuilderRoute
+    }
     '/_builder/leads/$leadId/': {
       id: '/_builder/leads/$leadId/'
       path: '/leads/$leadId'
@@ -661,6 +830,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/projects/$projectId/'
       preLoaderRoute: typeof BuilderProjectsProjectIdIndexRouteImport
+      parentRoute: typeof BuilderProjectsProjectIdRoute
+    }
+    '/_builder/projects/$projectId/estimate': {
+      id: '/_builder/projects/$projectId/estimate'
+      path: '/estimate'
+      fullPath: '/projects/$projectId/estimate'
+      preLoaderRoute: typeof BuilderProjectsProjectIdEstimateRouteImport
       parentRoute: typeof BuilderProjectsProjectIdRoute
     }
     '/_builder/projects/$projectId/files': {
@@ -707,12 +883,15 @@ const AuthRouteChildren: AuthRouteChildren = {
 const AuthRouteWithChildren = AuthRoute._addFileChildren(AuthRouteChildren)
 
 interface BuilderProjectsProjectIdRouteChildren {
+  BuilderProjectsProjectIdEstimateRoute: typeof BuilderProjectsProjectIdEstimateRoute
   BuilderProjectsProjectIdFilesRoute: typeof BuilderProjectsProjectIdFilesRoute
   BuilderProjectsProjectIdIndexRoute: typeof BuilderProjectsProjectIdIndexRoute
 }
 
 const BuilderProjectsProjectIdRouteChildren: BuilderProjectsProjectIdRouteChildren =
   {
+    BuilderProjectsProjectIdEstimateRoute:
+      BuilderProjectsProjectIdEstimateRoute,
     BuilderProjectsProjectIdFilesRoute: BuilderProjectsProjectIdFilesRoute,
     BuilderProjectsProjectIdIndexRoute: BuilderProjectsProjectIdIndexRoute,
   }
@@ -724,8 +903,12 @@ const BuilderProjectsProjectIdRouteWithChildren =
 
 interface BuilderRouteChildren {
   BuilderIndexRoute: typeof BuilderIndexRoute
+  BuilderCatalogCostCodesRoute: typeof BuilderCatalogCostCodesRoute
+  BuilderCatalogItemsRoute: typeof BuilderCatalogItemsRoute
+  BuilderCatalogStarterSetsRoute: typeof BuilderCatalogStarterSetsRoute
   BuilderContactsContactIdRoute: typeof BuilderContactsContactIdRoute
   BuilderContactsNewRoute: typeof BuilderContactsNewRoute
+  BuilderEstimatesEstimateIdRoute: typeof BuilderEstimatesEstimateIdRoute
   BuilderLeadsBoardRoute: typeof BuilderLeadsBoardRoute
   BuilderLeadsFollowUpsRoute: typeof BuilderLeadsFollowUpsRoute
   BuilderLeadsNewRoute: typeof BuilderLeadsNewRoute
@@ -733,17 +916,25 @@ interface BuilderRouteChildren {
   BuilderProjectsProjectIdRoute: typeof BuilderProjectsProjectIdRouteWithChildren
   BuilderSettingsAccountRoute: typeof BuilderSettingsAccountRoute
   BuilderSettingsCompanyRoute: typeof BuilderSettingsCompanyRoute
+  BuilderCatalogIndexRoute: typeof BuilderCatalogIndexRoute
   BuilderContactsIndexRoute: typeof BuilderContactsIndexRoute
+  BuilderEstimatesIndexRoute: typeof BuilderEstimatesIndexRoute
   BuilderLeadsIndexRoute: typeof BuilderLeadsIndexRoute
   BuilderProjectsIndexRoute: typeof BuilderProjectsIndexRoute
+  BuilderEstimatesTemplatesTemplateIdRoute: typeof BuilderEstimatesTemplatesTemplateIdRoute
   BuilderLeadsLeadIdEditRoute: typeof BuilderLeadsLeadIdEditRoute
+  BuilderEstimatesTemplatesIndexRoute: typeof BuilderEstimatesTemplatesIndexRoute
   BuilderLeadsLeadIdIndexRoute: typeof BuilderLeadsLeadIdIndexRoute
 }
 
 const BuilderRouteChildren: BuilderRouteChildren = {
   BuilderIndexRoute: BuilderIndexRoute,
+  BuilderCatalogCostCodesRoute: BuilderCatalogCostCodesRoute,
+  BuilderCatalogItemsRoute: BuilderCatalogItemsRoute,
+  BuilderCatalogStarterSetsRoute: BuilderCatalogStarterSetsRoute,
   BuilderContactsContactIdRoute: BuilderContactsContactIdRoute,
   BuilderContactsNewRoute: BuilderContactsNewRoute,
+  BuilderEstimatesEstimateIdRoute: BuilderEstimatesEstimateIdRoute,
   BuilderLeadsBoardRoute: BuilderLeadsBoardRoute,
   BuilderLeadsFollowUpsRoute: BuilderLeadsFollowUpsRoute,
   BuilderLeadsNewRoute: BuilderLeadsNewRoute,
@@ -751,10 +942,15 @@ const BuilderRouteChildren: BuilderRouteChildren = {
   BuilderProjectsProjectIdRoute: BuilderProjectsProjectIdRouteWithChildren,
   BuilderSettingsAccountRoute: BuilderSettingsAccountRoute,
   BuilderSettingsCompanyRoute: BuilderSettingsCompanyRoute,
+  BuilderCatalogIndexRoute: BuilderCatalogIndexRoute,
   BuilderContactsIndexRoute: BuilderContactsIndexRoute,
+  BuilderEstimatesIndexRoute: BuilderEstimatesIndexRoute,
   BuilderLeadsIndexRoute: BuilderLeadsIndexRoute,
   BuilderProjectsIndexRoute: BuilderProjectsIndexRoute,
+  BuilderEstimatesTemplatesTemplateIdRoute:
+    BuilderEstimatesTemplatesTemplateIdRoute,
   BuilderLeadsLeadIdEditRoute: BuilderLeadsLeadIdEditRoute,
+  BuilderEstimatesTemplatesIndexRoute: BuilderEstimatesTemplatesIndexRoute,
   BuilderLeadsLeadIdIndexRoute: BuilderLeadsLeadIdIndexRoute,
 }
 

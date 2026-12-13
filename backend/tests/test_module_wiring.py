@@ -19,6 +19,7 @@ from tests.tenancy.harness import app_routes, route_uses_tenant_context
 from tests.tenancy.registry import TENANT_DEPENDENCIES
 
 MODULES = ("contacts", "leads", "projects", "files", "dashboard")
+S2_MODULES = ("catalog", "estimates", "seeding")
 
 
 @pytest.fixture
@@ -30,12 +31,12 @@ def no_global_setup(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_openapi_lists_every_module_tag(app: FastAPI) -> None:
     tags = {tag["name"] for tag in app.openapi().get("tags", [])}
-    assert {*MODULES, "public"} <= tags
+    assert {*MODULES, *S2_MODULES, "public"} <= tags
 
 
 def test_module_routers_are_included(app: FastAPI) -> None:
-    assert len(registry.V1_MODULE_ROUTERS) == len(MODULES)
-    for router, module in zip(registry.V1_MODULE_ROUTERS, MODULES, strict=True):
+    assert len(registry.V1_MODULE_ROUTERS) == len(MODULES) + len(S2_MODULES)
+    for router, module in zip(registry.V1_MODULE_ROUTERS, (*MODULES, *S2_MODULES), strict=True):
         assert router.tags == [module]
         assert router.prefix == ""  # modules declare their own full paths
 
@@ -62,7 +63,7 @@ def test_module_package_layout(module: str) -> None:
 def test_models_registry_imports_every_module() -> None:
     import app.models_registry as models_registry
 
-    for module in (*MODULES, "orgs", "auth", "audit"):
+    for module in (*MODULES, *S2_MODULES, "orgs", "auth", "audit"):
         assert getattr(models_registry, f"{module}_models").__name__ == (
             f"app.modules.{module}.models"
         )
@@ -148,3 +149,56 @@ def test_job_registry_merges_auth_and_modules() -> None:
     assert set(AUTH_JOBS) <= set(JOBS)
     assert set(registry.MODULE_JOBS) <= set(JOBS)
     assert all("." in name for name in JOBS)  # `<module>.<verb>`
+
+
+def test_sprint2_module_packages_are_wired() -> None:
+    """S2-001 AC5: catalog, estimates and seeding packages exist, with empty job maps and stub
+    sub-routers named for the ticket that fills them."""
+    for module in ("catalog", "estimates", "seeding"):
+        for part in ("models", "router", "jobs"):
+            importlib.import_module(f"app.modules.{module}.{part}")
+        assert importlib.import_module(f"app.modules.{module}.jobs").JOBS == {}
+    for sub in (
+        "catalog.cost_codes",
+        "catalog.items",
+        "estimates.header",
+        "estimates.lines",
+        "estimates.catalog_lines",
+        "estimates.versions",
+        "estimates.templates",
+        "estimates.listing",
+    ):
+        router = importlib.import_module(f"app.modules.{sub}.router").router
+        assert router.tags == [sub.split(".")[0]]
+    for sub in ("catalog.cost_codes", "catalog.items", "estimates.header", "estimates.lines"):
+        importlib.import_module(f"app.modules.{sub}.models")
+        importlib.import_module(f"app.modules.{sub}.service")
+    importlib.import_module("app.modules.estimates.lines.fields")
+    importlib.import_module("app.modules.catalog.cost_codes.sorting")
+
+
+async def test_refresh_totals_stub_is_a_noop(db_session: object) -> None:
+    from uuid import uuid4
+
+    from app.modules.estimates.totals import refresh_totals
+
+    assert (
+        await refresh_totals(db_session, organization_id=uuid4(), estimate_id=uuid4())  # type: ignore[arg-type]
+        is None
+    )
+
+
+def test_sprint2_enums_are_frozen() -> None:
+    from app.modules.catalog.enums import CostType
+    from app.modules.estimates.enums import EstimateStatus, LineType, OwnerType
+
+    assert [e.value for e in CostType] == [
+        "labor",
+        "material",
+        "subcontractor",
+        "equipment",
+        "other",
+    ]
+    assert [e.value for e in EstimateStatus] == ["draft", "sent", "accepted", "superseded"]
+    assert [e.value for e in LineType] == ["standard", "allowance", "optional", "alternate"]
+    assert [e.value for e in OwnerType] == ["lead", "project"]

@@ -16,7 +16,7 @@ beforeEach(() => {
   );
 });
 
-const MAIN = ["Dashboard", "Leads", "Contacts", "Projects"];
+const MAIN = ["Dashboard", "Leads", "Contacts", "Projects", "Estimates", "Catalog"];
 
 /** The main-area entries (the first list) of a navigation landmark, in order. */
 function mainEntries(nav: HTMLElement): string[] {
@@ -31,7 +31,7 @@ describe("NavLinks by role (S1-001 AC1)", () => {
   it.each([
     ["owner", MAIN],
     ["project_manager", MAIN],
-    ["office", ["Dashboard", "Contacts", "Projects"]],
+    ["office", ["Dashboard", "Contacts", "Projects", "Estimates", "Catalog"]],
     ["field", ["Dashboard", "Projects"]],
   ] satisfies [BuilderRole, string[]][])("%s sees %j", async (role, expected) => {
     renderRoute("/", signedInAs(role));
@@ -39,12 +39,14 @@ describe("NavLinks by role (S1-001 AC1)", () => {
     expect(mainEntries(nav)).toEqual(expected);
   });
 
-  it("lists the four areas in order with their addresses", () => {
+  it("lists the six areas in order with their addresses", () => {
     expect(NAV_ITEMS.map((item) => [item.label, item.to])).toEqual([
       ["Dashboard", "/"],
       ["Leads", "/leads"],
       ["Contacts", "/contacts"],
       ["Projects", "/projects"],
+      ["Estimates", "/estimates"],
+      ["Catalog", "/catalog"],
     ]);
   });
 
@@ -90,7 +92,7 @@ describe("NavLinks on mobile (S1-001 AC8)", () => {
     await user.click(await screen.findByRole("button", { name: "Open menu" }));
     const dialog = await screen.findByRole("dialog");
     const nav = within(dialog).getByRole("navigation", { name: "Mobile navigation" });
-    expect(mainEntries(nav)).toEqual(["Dashboard", "Contacts", "Projects"]);
+    expect(mainEntries(nav)).toEqual(["Dashboard", "Contacts", "Projects", "Estimates", "Catalog"]);
     for (const link of within(nav).getAllByRole("link")) {
       expect(link).toHaveClass("min-h-11");
     }

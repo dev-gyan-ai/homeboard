@@ -30,7 +30,11 @@ async function bodyOf(request: Request) {
   return (await request.clone().json()) as Record<string, unknown>;
 }
 
-async function openDetail(lead: Lead = makeLead(), routes: Record<string, Handler> = {}) {
+async function openDetail(
+  lead: Lead = makeLead(),
+  routes: Record<string, Handler> = {},
+  options: ReturnType<typeof signedInAs> = signedInAs("owner"),
+) {
   let current = lead;
   const api = stubApi({
     [GET_LEAD]: () => jsonResponse(current),
@@ -55,7 +59,7 @@ async function openDetail(lead: Lead = makeLead(), routes: Record<string, Handle
     },
     ...routes,
   });
-  const result = renderRoute(`/leads/${LEAD_ID}`, signedInAs("owner"));
+  const result = renderRoute(`/leads/${LEAD_ID}`, options);
   await screen.findByRole("heading", { level: 1, name: lead.title });
   return { ...result, api };
 }
@@ -266,6 +270,30 @@ describe("Lead detail (S1-003 AC5 to AC7)", () => {
     await openDetail();
     // setup.ts fails the test on any console.error/warn; the slots render nothing yet.
     expect(screen.getByRole("heading", { name: "Contacts" })).toBeInTheDocument();
+  });
+});
+
+describe("Estimates section (S2-001 AC4)", () => {
+  it.each(["owner", "project_manager"] as const)("is shown to %s", async (role) => {
+    await openDetail(makeLead(), {}, signedInAs(role));
+    expect(screen.getByRole("heading", { level: 2, name: "Estimates" })).toBeInTheDocument();
+    expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
+  });
+
+  it("is absent when the role holds neither estimates.manage nor financials.view", async () => {
+    const base = signedInAs("owner");
+    await openDetail(
+      makeLead(),
+      {},
+      {
+        ...base,
+        currentOrgs: base.currentOrgs.map((org) => ({
+          ...org,
+          permissions: ["app.access", "leads.manage", "contacts.manage"],
+        })),
+      },
+    );
+    expect(screen.queryByRole("heading", { name: "Estimates" })).not.toBeInTheDocument();
   });
 });
 

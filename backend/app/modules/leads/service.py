@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID
 
 import structlog
+from pydantic import BaseModel
 from sqlalchemy import (
     ColumnElement,
     Date,
@@ -43,6 +44,7 @@ from app.core.pagination import (
 )
 from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
+from app.core.text import has_forbidden_characters
 from app.modules.audit import service as audit
 from app.modules.contacts import service as contacts
 from app.modules.contacts.schemas import ContactSummary
@@ -881,3 +883,98 @@ async def system_create_inbound_lead(
     if commit:
         await db.commit()
     return lead.id
+
+
+# --- Cross-module read helpers for estimates (S2-001) -------------------------------------------
+
+
+def _optional_perms(*values: str) -> tuple[Perm, ...]:
+    """The `Perm` members whose value exists, so a permission a later sprint adds (for example
+    `proposals.view`) is picked up with no change here."""
+    return tuple(perm for perm in Perm if perm.value in values)
+
+
+_REF_READ_PERMS: tuple[Perm, ...] = (
+    Perm.LEADS_MANAGE,
+    Perm.FINANCIALS_VIEW,
+    *_optional_perms("proposals.view"),
+)
+
+
+class LeadRef(BaseModel):
+    """A lead's name and state for another module's list (estimates). Archived leads are
+    named too, with `archived` set."""
+
+    id: UUID
+    title: str
+    status: LeadStatus
+    archived: bool
+
+
+def _ref(lead: Lead) -> LeadRef:
+    return LeadRef(
+        id=lead.id,
+        title=lead.title,
+        status=LeadStatus(lead.status),
+        archived=lead.deleted_at is not None,
+    )
+
+
+async def get_lead_refs(
+    db: AsyncSession, ctx: TenantContext, lead_ids: Collection[UUID]
+) -> dict[UUID, LeadRef]:
+    """Refs for the leads among `lead_ids` in ctx's organization, archived ones included and
+    flagged; other organizations' ids are simply absent. Needs `leads.manage`, `financials.view`
+    (or `proposals.view` once it exists), so Office can name leads without managing them."""
+    ctx.require_any(*_REF_READ_PERMS)
+    wanted = set(lead_ids)
+    if not wanted:
+        return {}
+    stmt = select(Lead).where(Lead.id.in_(wanted), Lead.organization_id == ctx.organization_id)
+    return {lead.id: _ref(lead) for lead in (await db.execute(stmt)).scalars()}
+
+
+async def require_active_lead(db: AsyncSession, ctx: TenantContext, lead_id: UUID) -> LeadRef:
+    """The lead's ref; `NotFoundError` when it is missing, archived or in another organization."""
+    ctx.require_any(*_REF_READ_PERMS)
+    return _ref(await _load(db, ctx, lead_id))
+
+
+async def search_lead_ids(
+    db: AsyncSession, ctx: TenantContext, q: str, *, limit: int = 500
+) -> list[UUID]:
+    """Ids of the leads (archived included) whose searchable text contains `q`."""
+    ctx.require_any(*_REF_READ_PERMS)
+    cleaned = q.strip()
+    if not cleaned:
+        return []
+    if len(cleaned) > SEARCH_MAX or has_forbidden_characters(cleaned, bidi=True):
+        raise BusinessRuleError(
+            "Search text is not valid.",
+            details=[
+                ErrorDetail(
+                    field="query.q",
+                    code="search_invalid",
+                    message=f"Use at most {SEARCH_MAX} characters, without control characters.",
+                )
+            ],
+        )
+    stmt = (
+        select(Lead.id)
+        .where(
+            Lead.organization_id == ctx.organization_id,
+            Lead.search_text.ilike(f"%{_escape_like(cleaned)}%", escape="\\"),
+        )
+        .order_by(Lead.created_at.desc(), Lead.id.desc())
+        .limit(max(1, min(limit, 500)))
+    )
+    return list((await db.scalars(stmt)).all())
+
+
+async def system_lead_in_org(db: AsyncSession, *, organization_id: UUID, lead_id: UUID) -> bool:
+    """Whether `lead_id` belongs to `organization_id` (archived leads count). No user context
+    (system use); returns only a boolean."""
+    found = await db.scalar(
+        select(Lead.id).where(Lead.id == lead_id, Lead.organization_id == organization_id)
+    )
+    return found is not None

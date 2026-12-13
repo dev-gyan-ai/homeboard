@@ -10,7 +10,7 @@ Anything else (missing, archived, another organization's, not assigned) is a 404
 Write permission (`projects.manage`) is checked before the lookup, so a write without it is a 403.
 """
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -18,6 +18,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     ColumnElement,
+    Select,
     and_,
     delete,
     exists,
@@ -63,6 +64,7 @@ from app.modules.projects.schemas import (
     ProjectPage,
     ProjectPeopleSummary,
     ProjectRef,
+    ProjectRefOut,
     ProjectUpdate,
 )
 
@@ -76,9 +78,7 @@ ENTITY = "project"
 # --- Visibility ---------------------------------------------------------------------------------
 
 
-def visible_projects_clause(ctx: TenantContext) -> ColumnElement[bool]:
-    """SQL predicate on `Project`: in the caller's organization, not archived, and visible to the
-    caller (`view_all`, or `view_assigned` plus a team row). Neither permission: `false()`."""
+def _visibility_clause(ctx: TenantContext, *, include_archived: bool) -> ColumnElement[bool]:
     if ctx.has(Perm.PROJECTS_VIEW_ALL):
         access: ColumnElement[bool] = true()
     elif ctx.has(Perm.PROJECTS_VIEW_ASSIGNED):
@@ -89,9 +89,26 @@ def visible_projects_clause(ctx: TenantContext) -> ColumnElement[bool]:
         )
     else:
         return false()
-    return and_(
-        Project.organization_id == ctx.organization_id, Project.deleted_at.is_(None), access
-    )
+    conditions = [Project.organization_id == ctx.organization_id, access]
+    if not include_archived:
+        conditions.append(Project.deleted_at.is_(None))
+    return and_(*conditions)
+
+
+def visible_projects_clause(ctx: TenantContext) -> ColumnElement[bool]:
+    """SQL predicate on `Project`: in the caller's organization, not archived, and visible to the
+    caller (`view_all`, or `view_assigned` plus a team row). Neither permission: `false()`."""
+    return _visibility_clause(ctx, include_archived=False)
+
+
+def visible_project_ids_select(
+    ctx: TenantContext, *, include_archived: bool = False
+) -> Select[tuple[UUID]]:
+    """`SELECT projects.id` for the projects visible to `ctx` (same rule as
+    `visible_projects_clause`; archived ones only with `include_archived`). Other modules embed it
+    as `project_id IN (...)`."""
+    stmt: Select[tuple[UUID]] = select(Project.id)
+    return stmt.where(_visibility_clause(ctx, include_archived=include_archived))
 
 
 async def require_visible_project(
@@ -725,3 +742,76 @@ async def list_team_user_ids(
     if lock:
         stmt = stmt.with_for_update()
     return list((await db.execute(stmt)).scalars())
+
+
+# --- Cross-module read helpers for estimates (S2-001) -------------------------------------------
+
+
+def _optional_perms(*values: str) -> tuple[Perm, ...]:
+    """The `Perm` members whose value exists, so a permission a later sprint adds (for example
+    `proposals.view`) is picked up with no change here."""
+    return tuple(perm for perm in Perm if perm.value in values)
+
+
+_REF_READ_PERMS: tuple[Perm, ...] = (
+    Perm.LEADS_MANAGE,
+    Perm.FINANCIALS_VIEW,
+    *_optional_perms("proposals.view"),
+)
+
+
+async def get_project_refs(
+    db: AsyncSession, ctx: TenantContext, project_ids: Collection[UUID]
+) -> dict[UUID, ProjectRefOut]:
+    """Names for the projects among `project_ids` that `ctx` may see (archived ones included and
+    flagged); others, including other organizations' projects, are simply absent."""
+    ctx.require_any(*_REF_READ_PERMS)
+    wanted = set(project_ids)
+    if not wanted:
+        return {}
+    rows = await db.execute(
+        select(Project.id, Project.name, Project.number, Project.deleted_at).where(
+            Project.id.in_(wanted), _visibility_clause(ctx, include_archived=True)
+        )
+    )
+    return {
+        row.id: ProjectRefOut(
+            id=row.id, name=row.name, number=row.number, archived=row.deleted_at is not None
+        )
+        for row in rows
+    }
+
+
+async def search_project_ids(
+    db: AsyncSession, ctx: TenantContext, q: str, *, limit: int = 500
+) -> list[UUID]:
+    """Ids of the visible projects (archived included) whose searchable text contains `q`."""
+    ctx.require_any(*_REF_READ_PERMS)
+    cleaned = _clean_query(q)
+    if cleaned is None:
+        return []
+    stmt = (
+        select(Project.id)
+        .where(
+            _visibility_clause(ctx, include_archived=True),
+            Project.search_text.ilike(_like_pattern(cleaned), escape="\\"),
+        )
+        .order_by(Project.created_at.desc(), Project.id.desc())
+        .limit(max(1, min(limit, 500)))
+    )
+    return list((await db.scalars(stmt)).all())
+
+
+async def system_project_in_org(
+    db: AsyncSession, *, organization_id: UUID, project_id: UUID
+) -> bool:
+    """Whether `project_id` is a non-archived project of `organization_id`. No user context
+    (system use); returns only a boolean."""
+    found = await db.scalar(
+        select(Project.id).where(
+            Project.id == project_id,
+            Project.organization_id == organization_id,
+            Project.deleted_at.is_(None),
+        )
+    )
+    return found is not None
