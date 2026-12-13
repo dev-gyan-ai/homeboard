@@ -14,6 +14,11 @@ export function UnseenBadge({ lead }: { lead: Pick<LeadListItem, "is_unseen" | "
   return lead.is_unseen && lead.status === "new" ? <Badge>New</Badge> : null;
 }
 
+/** Shown on a lead the public form kept as possible spam (honeypot tripped; Owners and PMs only). */
+export function SpamBadge({ lead }: { lead: Pick<LeadListItem, "possible_spam"> }) {
+  return lead.possible_spam ? <Badge variant="destructive">Possible spam</Badge> : null;
+}
+
 /** A lead in the phone layout of the list (S1-003 AC11). */
 export function LeadCard({ lead }: { lead: LeadListItem }) {
   const facts = [
@@ -32,6 +37,7 @@ export function LeadCard({ lead }: { lead: LeadListItem }) {
         </Link>
         <div className="flex flex-wrap items-center gap-1">
           <UnseenBadge lead={lead} />
+          <SpamBadge lead={lead} />
           <Badge variant="secondary">{LEAD_STATUS_LABELS[lead.status]}</Badge>
           <LeadCardBadgeSlot leadId={lead.id} />
         </div>

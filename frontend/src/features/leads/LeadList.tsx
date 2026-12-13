@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/table";
 import { formatMoney } from "@/lib/money";
 import { formatCalendarDate } from "./format";
-import { LeadCard, UnseenBadge, leadTitleLinkClass } from "./LeadCard";
+import { LeadCard, SpamBadge, UnseenBadge, leadTitleLinkClass } from "./LeadCard";
 import { LEAD_STATUS_LABELS } from "./options";
 import type { LeadListItem, LeadPage } from "./queries";
 import { LeadCardBadgeSlot } from "./slots/LeadCardBadgeSlot";
@@ -60,6 +60,7 @@ export function LeadList({
                       {lead.title}
                     </Link>
                     <UnseenBadge lead={lead} />
+                    <SpamBadge lead={lead} />
                     <LeadCardBadgeSlot leadId={lead.id} />
                   </div>
                 </TableCell>

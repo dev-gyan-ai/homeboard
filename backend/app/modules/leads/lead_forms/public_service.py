@@ -3,7 +3,9 @@
 The organization comes only from the form's public key (`core.system_resolve_public_form`); the
 request body can't select one. Unknown, malformed and disabled keys all give the same neutral 404.
 Abuse controls: a per-IP submit limit counted before the form lookup (so key guessing is
-throttled too), a per-form cap, a per-IP view limit, a honeypot field and an idempotency ledger.
+throttled too), a per-form cap, a per-IP view limit, a honeypot field (a tripped trap is saved as
+a lead flagged possible spam, so no real visitor is lost to browser autofill) and an idempotency
+ledger.
 Rate limits fail open when Redis is down (S0-006 rule, confirmed by the human). The request body
 is never logged (PII); logs carry the organization and form ids only.
 """
@@ -37,6 +39,7 @@ SUBMIT_IP_LIMIT = 5
 SUBMIT_IP_WINDOW_S = 600
 SUBMIT_FORM_LIMIT = 100
 SUBMIT_FORM_WINDOW_S = 3600
+SPAM_FORM_LIMIT = 20  # flagged submissions kept per form and hour; the rest are dropped
 VIEW_IP_LIMIT = 120
 VIEW_IP_WINDOW_S = 600
 
@@ -62,7 +65,7 @@ def _thanks(form: LeadForm) -> LeadFormSubmitResult:
     return LeadFormSubmitResult(message=f"Thanks, {form.company_name} will be in touch.")
 
 
-def compose_notes(data: SubmissionIn) -> str:
+def compose_notes(data: SubmissionIn, *, possible_spam: bool = False) -> str:
     """The lead's notes: what the visitor typed, kept even when an existing contact is reused.
     At most about 2,850 characters, well within the 5,000 of `leads.notes`."""
     lines = [
@@ -70,6 +73,8 @@ def compose_notes(data: SubmissionIn) -> str:
         f"Name: {data.name}",
         f"Email: {data.email}",
     ]
+    if possible_spam:
+        lines.insert(1, "Possible spam: a hidden field on the form was filled in.")
     if data.phone:
         lines.append(f"Phone: {data.phone}")
     if data.address:
@@ -108,18 +113,29 @@ async def submit_public_form(
     ip: str | None,
 ) -> LeadFormSubmitResult:
     """Create one contact (or reuse the oldest active one with this email) and one New lead in
-    the form's organization, in one transaction. A repeated `submission_id` and a filled honeypot
-    return the same success result and write nothing."""
+    the form's organization, in one transaction. A repeated `submission_id` returns the same success
+    result and writes nothing. A filled honeypot also returns that result, but saves a lead flagged
+    as possible spam (no contact record; only Owners and PMs can list it)."""
     # 1. per-IP limit, before the lookup, so guessing keys is throttled too
     await _limit(rl, "lead_form_submit_ip", ip or _UNKNOWN_IP, SUBMIT_IP_LIMIT, SUBMIT_IP_WINDOW_S)
     # 2. resolve: the only source of the organization
     form = await _resolve(db, public_key)
-    # 3. honeypot: look like a success, write nothing
-    if data.website:
+    # 3. honeypot: the visitor still sees a success; the submission is saved as possible spam (a
+    # real person whose browser filled the hidden field is not lost), under its own per-form cap
+    # so a bot can't use up the budget real visitors share. Over that cap: success, nothing saved.
+    possible_spam = bool(data.hp_k3x9)
+    if possible_spam:
         _log.info("lead_form_honeypot", lead_form_id=str(form.id))
-        return _thanks(form)
-    # 4. per-form cap: one organization's pipeline can't be flooded from many addresses
-    await _limit(rl, "lead_form_submit_form", str(form.id), SUBMIT_FORM_LIMIT, SUBMIT_FORM_WINDOW_S)
+        if (
+            await rl.hit("lead_form_spam_form", str(form.id), SUBMIT_FORM_WINDOW_S)
+            > SPAM_FORM_LIMIT
+        ):
+            return _thanks(form)
+    else:
+        # 4. per-form cap: one organization's pipeline can't be flooded from many addresses
+        await _limit(
+            rl, "lead_form_submit_form", str(form.id), SUBMIT_FORM_LIMIT, SUBMIT_FORM_WINDOW_S
+        )
     organization_id: UUID = form.organization_id
     result = _thanks(form)
     lead_form_id = form.id
@@ -145,25 +161,29 @@ async def submit_public_form(
             await db.commit()  # nothing was written; ends the transaction
             _log.info("lead_form_duplicate", lead_form_id=str(lead_form_id))
             return result
-        try:
-            contact, _created = await contacts.system_get_or_create_by_email(
-                db,
-                organization_id=organization_id,
-                email=data.email,
-                name=data.name,
-                phone=data.phone,
-                commit=False,
-            )
-        except BusinessRuleError as exc:
-            raise _remap(exc) from None
+        contact_id: UUID | None = None  # no contact record is created for possible spam
+        if not possible_spam:
+            try:
+                contact, _created = await contacts.system_get_or_create_by_email(
+                    db,
+                    organization_id=organization_id,
+                    email=data.email,
+                    name=data.name,
+                    phone=data.phone,
+                    commit=False,
+                )
+            except BusinessRuleError as exc:
+                raise _remap(exc) from None
+            contact_id = contact.id
         lead_id = await leads.system_create_inbound_lead(
             db,
             organization_id=organization_id,
-            contact_id=contact.id,
+            contact_id=contact_id,
             title=data.name,
             address=data.address,
             project_type=data.project_type,
-            notes=compose_notes(data),
+            notes=compose_notes(data, possible_spam=possible_spam),
+            possible_spam=possible_spam,
             commit=False,
         )
         ledger = await db.get(LeadFormSubmission, ledger_id)

@@ -20,6 +20,8 @@ export type LeadListFilters = {
   q: string;
   sort: LeadSort;
   order: "asc" | "desc";
+  /** Only possible spam (a tripped honeypot on the public form); off = the normal pipeline. */
+  possibleSpam: boolean;
 };
 
 export const DEFAULT_LEAD_FILTERS: LeadListFilters = {
@@ -30,6 +32,7 @@ export const DEFAULT_LEAD_FILTERS: LeadListFilters = {
   q: "",
   sort: "created_at",
   order: "desc",
+  possibleSpam: false,
 };
 
 /** The `/leads` URL search params: filters plus `view=list` from the List tab. */
@@ -41,6 +44,7 @@ export type LeadsSearch = {
   q?: string;
   sort?: LeadSort;
   order?: "asc" | "desc";
+  spam?: true;
   view?: "list";
 };
 
@@ -73,6 +77,7 @@ const searchSchema = z.object({
     .catch(undefined),
   sort: z.enum(LEAD_SORTS).optional().catch(undefined),
   order: z.enum(["asc", "desc"]).optional().catch(undefined),
+  spam: z.literal(true).optional().catch(undefined),
   view: z.literal("list").optional().catch(undefined),
 });
 
@@ -88,6 +93,7 @@ export function parseLeadsSearch(raw: unknown): { filters: LeadListFilters; view
     q: d.q ?? "",
     sort: d.sort ?? DEFAULT_LEAD_FILTERS.sort,
     order: d.order ?? DEFAULT_LEAD_FILTERS.order,
+    possibleSpam: d.spam === true,
   };
   return d.view ? { filters, view: d.view } : { filters };
 }
@@ -102,6 +108,7 @@ export function toLeadsSearch(filters: LeadListFilters): LeadsSearch {
   if (filters.q) search.q = filters.q;
   if (filters.sort !== DEFAULT_LEAD_FILTERS.sort) search.sort = filters.sort;
   if (filters.order !== DEFAULT_LEAD_FILTERS.order) search.order = filters.order;
+  if (filters.possibleSpam) search.spam = true;
   return search;
 }
 
@@ -112,6 +119,7 @@ export function hasActiveFilters(filters: LeadListFilters): boolean {
     filters.source !== "" ||
     filters.salespersonId !== "" ||
     filters.projectType !== "" ||
+    filters.possibleSpam ||
     filters.q !== ""
   );
 }

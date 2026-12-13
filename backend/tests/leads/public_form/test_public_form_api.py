@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -17,6 +17,7 @@ from app.modules.contacts.models import Contact
 from app.modules.leads import service as leads
 from app.modules.leads.lead_forms import public_service
 from app.modules.leads.lead_forms.models import LeadForm
+from app.modules.leads.models import Lead
 from app.modules.leads.options import LeadStatus, ProjectType
 from app.modules.leads.schemas import LeadFilters
 from tests.leads.leadkit import LEADS, Org, client_for, new_org
@@ -256,20 +257,103 @@ async def test_client_organization_id_is_ignored_extra_field(
 # --- AC5 ----------------------------------------------------------------------------------------
 
 
-async def test_honeypot_success_no_write(
+async def test_honeypot_saves_possible_spam_lead_without_contact(
     visitor: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
 ) -> None:
     org, form = await _org_with_form(db_session, settings)
     real = await visitor.post(submit_url(form.public_key), json=body(), headers=from_ip("10.1.0.1"))
     trapped = await visitor.post(
         submit_url(form.public_key),
-        json=body(website="http://spam.example"),
+        json=body(hp_k3x9="http://spam.example", email="bot@example.com"),
         headers=from_ip("10.1.0.2"),
     )
+    # The visitor sees the same success; the lead is kept, flagged, with no contact record.
     assert trapped.status_code == real.status_code == 200
     assert trapped.json() == real.json()
+    c = await counts(db_session, org.id)
+    assert (c["leads"], c["lead_contacts"], c["contacts"], c["submissions"]) == (2, 1, 1, 2)
+    spam = (await db_session.execute(select(Lead).where(Lead.possible_spam.is_(True)))).scalar_one()
+    assert spam.organization_id == org.id
+    assert spam.origin == "public_form"
+    assert spam.notes is not None
+    assert "Possible spam" in spam.notes
+    assert "bot@example.com" in spam.notes  # what was typed is kept for the Owner to review
+    assert "http://spam.example" not in spam.notes  # the trap's own value is never stored
+    # Visible and counted only when asked for.
+    normal = await leads.list_leads(db_session, org.ctx, LeadFilters())
+    assert spam.id not in [i.id for i in normal.items]
+    assert normal.total_count == 1
+    only = await leads.list_leads(db_session, org.ctx, LeadFilters(possible_spam=True))
+    assert [i.id for i in only.items] == [spam.id]
+    assert only.items[0].possible_spam is True
+    assert only.items[0].primary_contact is None
+
+
+async def test_honeypot_spam_has_its_own_form_cap(
+    visitor: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
+) -> None:
+    org, form = await _org_with_form(db_session, settings)
+    for n in range(public_service.SPAM_FORM_LIMIT + 3):
+        response = await visitor.post(
+            submit_url(form.public_key),
+            json=body(hp_k3x9="x"),
+            headers=from_ip(f"10.9.{n // 200}.{n % 200 + 1}"),
+        )
+        assert response.status_code == 200  # always the same thank-you, even over the cap
+    spam_saved = (
+        await db_session.scalar(
+            select(func.count()).select_from(Lead).where(Lead.possible_spam.is_(True))
+        )
+        or 0
+    )
+    assert spam_saved == public_service.SPAM_FORM_LIMIT
+    # Real visitors keep their own budget.
+    real = await visitor.post(submit_url(form.public_key), json=body(), headers=from_ip("10.8.0.1"))
+    assert real.status_code == 200
+    assert (await counts(db_session, org.id))["contacts"] == 1
+
+
+async def test_honeypot_still_rate_limited_per_ip(
+    visitor: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
+) -> None:
+    _, form = await _org_with_form(db_session, settings)
+    for _ in range(5):
+        ok = await visitor.post(
+            submit_url(form.public_key), json=body(hp_k3x9="x"), headers=from_ip("10.7.0.1")
+        )
+        assert ok.status_code == 200
+    limited = await visitor.post(
+        submit_url(form.public_key), json=body(hp_k3x9="x"), headers=from_ip("10.7.0.1")
+    )
+    assert limited.status_code == 429
+
+
+async def test_honeypot_duplicate_submission_id_saves_one(
+    visitor: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
+) -> None:
+    org, form = await _org_with_form(db_session, settings)
+    data = body(hp_k3x9="x")
+    for n in (1, 2):
+        r = await visitor.post(
+            submit_url(form.public_key), json=data, headers=from_ip(f"10.6.0.{n}")
+        )
+        assert r.status_code == 200
     assert (await counts(db_session, org.id))["leads"] == 1
-    assert (await counts(db_session, org.id))["submissions"] == 1
+
+
+async def test_old_website_field_is_ignored(
+    visitor: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
+) -> None:
+    """The former honeypot name is now just an unknown field: a normal lead, never spam."""
+    _, form = await _org_with_form(db_session, settings)
+    r = await visitor.post(
+        submit_url(form.public_key), json=body(website="http://x"), headers=from_ip("10.5.0.1")
+    )
+    assert r.status_code == 200
+    spam = await db_session.scalar(
+        select(func.count()).select_from(Lead).where(Lead.possible_spam.is_(True))
+    )
+    assert spam == 0
 
 
 async def test_ip_rate_limit(
@@ -471,7 +555,7 @@ async def test_responses_reveal_no_ids(
         await visitor.get(form_url(form.public_key)),
         await visitor.post(submit_url(form.public_key), json=data),
         await visitor.post(submit_url(form.public_key), json=data),  # duplicate
-        await visitor.post(submit_url(form.public_key), json=body(website="x")),  # honeypot
+        await visitor.post(submit_url(form.public_key), json=body(hp_k3x9="x")),  # honeypot
         await visitor.get(form_url("Z" * 22)),
     ]
     for response in responses:

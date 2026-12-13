@@ -54,6 +54,7 @@ export function makeLeadItem(overrides: Partial<LeadListItem> = {}): LeadListIte
     salesperson: me,
     primary_contact: makeLeadContact(),
     is_unseen: false,
+    possible_spam: false,
     created_at: "2026-12-01T15:00:00Z",
     ...overrides,
   };
@@ -75,6 +76,7 @@ export function makeLead(overrides: Partial<Lead> = {}): Lead {
     lost_reason: null,
     origin: "user",
     is_unseen: false,
+    possible_spam: false,
     contacts: [makeLeadContact()],
     created_at: "2026-12-01T15:00:00Z",
     created_by: me,

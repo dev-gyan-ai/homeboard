@@ -50,6 +50,7 @@ async def list_leads(
     q: Annotated[str | None, Query(max_length=SEARCH_MAX, pattern=_SEARCH_PATTERN)] = None,
     sort: SortField = "created_at",
     order: SortOrder = "desc",
+    possible_spam: bool = False,
     cursor: CursorParam = None,
     limit: LimitParam = DEFAULT_LIMIT,
 ) -> LeadPage:
@@ -58,7 +59,10 @@ async def list_leads(
 
     Known limit: the contact side of `q` considers at most the first 500 matching contacts (by
     name); leads linked only to further matches are left out. Title and address matches are
-    always complete."""
+    always complete.
+
+    Possible spam (a tripped honeypot on the public form) is left out of the list and its totals
+    unless `possible_spam=true`, which returns only those leads."""
     filters = LeadFilters(
         statuses=tuple(status or ()),
         source=source,
@@ -67,6 +71,7 @@ async def list_leads(
         q=q,
         sort=sort,
         order=order,
+        possible_spam=possible_spam,
     )
     return await service.list_leads(db, ctx, filters, cursor=cursor, limit=limit)
 

@@ -30,7 +30,7 @@ const controlClass = "h-11 text-base md:text-base";
 const selectClass =
   "h-11 w-full min-w-0 rounded-md border border-input bg-background px-3 text-base shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 aria-invalid:border-destructive";
 
-type FieldName = Exclude<keyof PublicLeadFormValues, "website">;
+type FieldName = Exclude<keyof PublicLeadFormValues, "hp_k3x9">;
 
 const FIELD_LABELS: Record<FieldName, string> = {
   name: "Name",
@@ -266,15 +266,21 @@ export function PublicLeadForm({
       </Field>
 
       {/* Honeypot: off-screen (not display:none, which some bots skip), out of the tab order and
-          hidden from assistive technology. People never fill it in; bots often do. */}
+          hidden from assistive technology. Its name and id mean nothing to browser autofill and
+          password managers (no "website", "url" or "company"). People never fill it in; bots often
+          do, and the server then keeps the submission as "possible spam" for the owner to review,
+          so a real visitor is never lost. */}
       <div aria-hidden="true" className="absolute -left-[9999px] top-0 h-px w-px overflow-hidden">
-        <label htmlFor="lead-form-website">Leave this field empty</label>
+        <label htmlFor="hp_k3x9">Leave this field empty</label>
         <input
-          id="lead-form-website"
+          id="hp_k3x9"
           type="text"
           tabIndex={-1}
           autoComplete="off"
-          {...register("website")}
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-form-type="other"
+          {...register("hp_k3x9")}
         />
       </div>
 

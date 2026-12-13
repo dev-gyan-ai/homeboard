@@ -67,6 +67,7 @@ describe("list filters in the URL (S1-003 AC4)", () => {
       q: "oak",
       sort: "projected_sale_date" as const,
       order: "asc" as const,
+      possibleSpam: false,
     };
     expect(parseLeadsSearch(toLeadsSearch(filters)).filters).toEqual(filters);
     expect(toLeadsSearch(DEFAULT_LEAD_FILTERS)).toEqual({});
@@ -295,5 +296,16 @@ describe("server errors become plain wording (S1-003 AC2, AC3)", () => {
     expect(leadServerErrors(new ApiError({ status: 500, message: "x", body: undefined }))).toEqual(
       [],
     );
+  });
+});
+
+describe("possible spam filter (S1-007)", () => {
+  it("round-trips through the URL and counts as an active filter", () => {
+    const { filters } = parseLeadsSearch({ spam: true });
+    expect(filters).toEqual({ ...DEFAULT_LEAD_FILTERS, possibleSpam: true });
+    expect(toLeadsSearch(filters)).toEqual({ spam: true });
+    expect(hasActiveFilters(filters)).toBe(true);
+    expect(parseLeadsSearch({ spam: "yes" }).filters).toEqual(DEFAULT_LEAD_FILTERS);
+    expect(toLeadsSearch(DEFAULT_LEAD_FILTERS)).toEqual({});
   });
 });

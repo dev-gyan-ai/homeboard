@@ -78,7 +78,7 @@ describe("public lead form (S1-006)", () => {
   it("AC5: the honeypot is hidden from people and assistive technology", async () => {
     stubForm();
     const { container } = await openForm();
-    const honeypot = container.querySelector<HTMLInputElement>("#lead-form-website");
+    const honeypot = container.querySelector<HTMLInputElement>("#hp_k3x9");
     expect(honeypot).not.toBeNull();
     expect(honeypot).toHaveAttribute("tabindex", "-1");
     expect(honeypot).toHaveAttribute("autocomplete", "off");

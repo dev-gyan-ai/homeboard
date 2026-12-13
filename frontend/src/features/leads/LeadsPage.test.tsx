@@ -252,6 +252,30 @@ describe("Lead list empty states (S1-003 AC12)", () => {
   });
 });
 
+describe("Possible spam (S1-007, carried from the S1-006 review)", () => {
+  it("leaves spam out by default and shows only spam with the Owner/PM checkbox and a badge", async () => {
+    const flagged = makeLeadItem({
+      id: "0198f0a0-0000-7000-8000-00000000d003",
+      title: "Bot inquiry",
+      possible_spam: true,
+      primary_contact: null,
+    });
+    const api = stubList((params) =>
+      jsonResponse(leadPage(params.get("possible_spam") === "true" ? [flagged] : [dana])),
+    );
+    const { router } = await openList();
+    expect(await screen.findAllByRole("link", { name: "Dana kitchen" })).not.toHaveLength(0);
+    expect(lastListCall(api).get("possible_spam")).toBeNull();
+    expect(screen.queryByText("Possible spam")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("checkbox", { name: "Show possible spam only" }));
+    expect(await screen.findAllByRole("link", { name: "Bot inquiry" })).not.toHaveLength(0);
+    expect(lastListCall(api).get("possible_spam")).toBe("true");
+    expect(router.state.location.search).toEqual({ spam: true });
+    expect((await screen.findAllByText("Possible spam")).length).toBeGreaterThan(0);
+  });
+});
+
 describe("Leads view preference (S1-004 AC6 groundwork)", () => {
   const key = leadsPrefsKey(testMe.user.id, orgA.id);
 
@@ -310,7 +334,6 @@ describe("Leads view preference (S1-004 AC6 groundwork)", () => {
 describe("Leads area tabs and placeholders (S1-003 slots)", () => {
   it.each([
     ["/leads/board", "Lead board"],
-    ["/leads/website-form", "Website form"],
   ])("%s shows its placeholder under the Leads tabs", async (path, heading) => {
     stubApi({});
     renderRoute(path, signedInAs("project_manager"));

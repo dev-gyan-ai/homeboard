@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM |
 | Size | S |
@@ -134,8 +134,44 @@ async def rotate_lead_form_key(db, ctx, lead_form_id: UUID, *, ip, user_agent) -
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Builder settings (AC1-AC9).** `lead_forms/{schemas,service,router}.py` as designed: `GET /lead-forms` (calls `ensure_lead_form`, always one item), `GET/PATCH /lead-forms/{id}`, `POST /lead-forms/{id}/rotate-key`; all `leads.manage`. The service builds `public_url` and `embed_snippet` on the server (company name through `html.escape(quote=True)`); it takes an optional `base_url` keyword (the router passes `settings.app_base_url`, the default is `get_settings()`), so the registry harness can call it without a request. Toggle and rotation lock the row (`FOR UPDATE`), write `lead_form.enabled` / `lead_form.disabled` / `lead_form.key_rotated` to `audit_log` in the same transaction (IP, user agent; empty metadata, keys never logged); an unchanged value writes nothing. Rotation retries once on a unique collision. Registry section `tests/tenancy/sections/leads_form_settings.py` (resource `lead_form_settings` on `lead_forms`, with the `rotate-key` `ApiAction`). Frontend: `features/leads/form-settings/{queries.ts,useCopy.ts,LeadFormSettings.tsx,LeadFormSettingsPage.tsx}`; the route file is untouched.
+
+**Carried from S1-006 review (A2).**
+1. Honeypot hardening: the field is now `hp_k3x9` end to end (API field, input `name` and `id`), with no meaning to autofill ("website" is gone), plus `autocomplete="off"`, `tabindex="-1"`, `aria-hidden` on the wrapper, off-screen positioning (not `display:none`), and the `data-lpignore` / `data-1p-ignore` / `data-form-type` hints for password managers. An old client still sending `website` has it ignored (`extra="ignore"`), so it is never read as spam.
+2. A tripped honeypot is saved as a lead with `leads.possible_spam = true` (new add-only column, `server_default false`; migration `e5f1a2b3c4d6` revises `9399e3bd9b27`). The sender sees the same thank-you. **No contact record is created** for a flagged submission (it would show in Contacts to roles that cannot see spam leads, and could attach to an existing contact by email); the typed name, email, phone, address and message are kept in the lead's `notes`, with a "Possible spam" line; the trap's own value is never stored. Per-IP limit still applies (counted before the lookup). The per-form hourly cap of 100 is kept for real submissions only; flagged ones have their own cap, `SPAM_FORM_LIMIT = 20` per form and hour (`lead_form_spam_form`): over it the visitor still sees the thank-you and nothing is saved, so a bot can neither fill the pipeline review queue nor use up the budget real visitors share.
+3. `GET /leads` excludes possible spam by default (list, `total_count`, both value totals, every filter and the search); `?possible_spam=true` returns only those. Both need `leads.manage` (Owner and PM), like the rest of the leads API. `LeadOut` and `LeadListItem` carry `possible_spam`; fetching one by id still works for review. Frontend: "Show possible spam only" checkbox in the filters (URL `?spam=1`, counts as an active filter) and a "Possible spam" badge on cards, rows and the detail page.
+4. Playwright: `browser autofill ... does not trip the honeypot` (see deviations) and `a filled honeypot is kept as possible spam that only the review filter shows`.
+5. The local-only `GET /api/dev/lead-form` (S1-006 deviation) is deleted with its test and its `ScopedRoute`; `public-lead-form.spec.ts` now reads the key from the Website form screen.
+
+**Deviations / notes.**
+- *Autofill e2e check is emulated.* Playwright's Chromium has no Autofill DevTools domain (`Autofill.enable` is "not found"), so a real browser autofill cannot be driven. The check instead runs a stand-in autofiller that fills every text input whose name, id, label or autocomplete hint looks like name/email/phone/company/website/address (and, like Chrome, ignores `autocomplete="off"`), then asserts the trap stays empty and the request sent has no `hp_k3x9`. The submit is answered by a Playwright route, because the public form allows five sends per address and ten minutes and the file already uses four. A real-browser autofill spot check (Chrome with a saved address) is still worth doing once by hand.
+- *Spam e2e runs on the desktop project only* for the same five-send budget (it does a real submit).
+- *Clipboard e2e:* the e2e app runs on plain http where browsers hide `navigator.clipboard`, so the test installs a recording stand-in; the manual-copy fallback is covered by unit tests.
+- *No "Not spam" action.* An Owner can review, open and archive a flagged lead, but there is no button to move it into the pipeline. Suggest a small follow-up (`possible_spam: false` on PATCH).
+- *Spam leads have no contact* (above), so the lead detail shows no contacts for them; the details are in the notes.
+- Manual 375 px check (AC9): covered by the e2e at the mobile project (no sideways scroll, 44 px buttons); not eyeballed on a device.
+- Generated files: `frontend/src/api/schema.d.ts` regenerated (no `routeTree.gen.ts` change; no new route).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Runs in the `hb-s1007` worktree (Docker): ruff check and format, mypy app, mypy tenancy: clean. Backend `pytest`: **1686 passed**. Web `npm test`: **664 passed** (63 files); lint, typecheck, `format:check`, `gen:api` then `check:api`: clean. e2e typecheck: clean. Playwright full suite `--workers=1` (rate limits cleared first): **25 passed, 1 skipped** (the spam spec is desktop-only).
+
+| AC | Tests |
+|---|---|
+| AC1 | `tests/leads/form_settings/test_form_settings_api.py::test_list_returns_one_with_url_and_snippet` (escaping of `A&B <Co> "Quoted"`); FE `LeadFormSettings.test.tsx` "AC1/AC8"; e2e `lead-form-settings.spec.ts` |
+| AC2 | FE `useCopy.test.ts` (success, rejected `writeText` selects the text, no clipboard API, selection of a non-input); `LeadFormSettings.test.tsx` "AC2" x2; e2e (recording clipboard stand-in) |
+| AC3 | `::test_disable_then_public_404_then_enable`, `::test_toggle_audited` (no-op writes nothing), `::test_patch_validates_body`; FE "AC3" x2; e2e |
+| AC4 | `::test_rotate_old_key_404_new_key_works`, `::test_rotate_audited_without_key_in_metadata`, `::test_rotate_keeps_disabled_state`; FE "AC4"; e2e |
+| AC5 | FE "AC5" x2 (new tab and `noopener noreferrer`; "Preview unavailable while the form is off."); e2e |
+| AC6 | `test_form_settings_permissions.py` (Owner and PM reach 4 routes; Office, Field, Client, Sub 403 on all four routes and in every service function); FE "AC6" x2 (route guard) |
+| AC7 | registry resource `lead_form_settings` (list/get/update/`rotate-key`, run by the S0-010 harness); `::test_foreign_form_404` (get, patch, rotate; B unchanged, B's key still works, nothing audited for B) |
+| AC8 | `::test_first_open_creates_enabled_form`, `::test_list_is_idempotent` |
+| AC9 | FE "AC9" (own `overflow-x-auto max-w-full min-w-0` box, `whitespace-pre`); e2e at 375 px (no page scroll, buttons at least 44 px) |
+| A2 (1) hardening | FE `PublicLeadForm.test.tsx` "AC5: the honeypot is hidden..." (id `hp_k3x9`, `tabindex=-1`, `autocomplete=off`, `aria-hidden`); `test_old_website_field_is_ignored` |
+| A2 (2) spam kept | `tests/leads/public_form/test_public_form_api.py::test_honeypot_saves_possible_spam_lead_without_contact`, `::test_honeypot_spam_has_its_own_form_cap`, `::test_honeypot_still_rate_limited_per_ip`, `::test_honeypot_duplicate_submission_id_saves_one`; `tests/leads/test_leads_possible_spam.py` (excluded from list, counts and totals by default for Owner and PM; `possible_spam=true` shows only spam; other org's spam invisible; Office 403); FE `LeadsPage.test.tsx` "Possible spam", `helpers.test.ts` (URL param); e2e "a filled honeypot is kept as possible spam..." |
+| A2 (3) autofill | e2e "browser autofill of name, email and phone does not trip the honeypot" (emulated autofiller; see deviations) |
+| Dev route removed | `test_dev_lead_form_key.py` deleted; its `ScopedRoute` removed from `leads_public_form.py`; `public-lead-form.spec.ts` reads the key from the settings screen |
 
 ---
 

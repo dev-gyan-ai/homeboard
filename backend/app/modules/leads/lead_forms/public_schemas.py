@@ -121,11 +121,13 @@ class LeadFormSubmission(BaseModel):
     address: Address = None
     project_type: ProjectType | None = None
     message: Message = None
-    website: Honeypot = None  # the honeypot: hidden from people, filled in by bots
+    # The honeypot: hidden from people, filled in by bots. The name is deliberately meaningless to
+    # browser autofill (no "website", "url", "company"); a tripped trap is saved as possible spam.
+    hp_k3x9: Honeypot = None
 
 
 class LeadFormSubmitResult(BaseModel):
-    """Identical for a real, a duplicate and a honeypot submission."""
+    """Identical for a real, a duplicate and a possible-spam submission."""
 
     message: str
 

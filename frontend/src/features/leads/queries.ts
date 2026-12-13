@@ -46,6 +46,7 @@ export function leadsInfiniteQuery(orgId: string, filters: LeadListFilters, limi
               salesperson_id: filters.salespersonId || null,
               project_type: filters.projectType || null,
               q: filters.q || null,
+              possible_spam: filters.possibleSpam ? true : undefined,
               sort: filters.sort,
               order: filters.order,
               cursor: pageParam ?? null,

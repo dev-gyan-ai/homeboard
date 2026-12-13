@@ -232,6 +232,7 @@ class LeadFilters:
     q: str | None = None
     sort: SortField = "created_at"
     order: SortOrder = "desc"
+    possible_spam: bool = False  # False: normal pipeline (spam left out); True: only possible spam
 
 
 # --- Responses --------------------------------------------------------------------------------
@@ -267,6 +268,7 @@ class LeadOut(BaseModel):
     lost_reason: str | None
     origin: LeadOrigin
     is_unseen: bool
+    possible_spam: bool
     contacts: list[LeadContactOut]
     created_at: datetime
     created_by: PersonRef | None
@@ -287,6 +289,7 @@ class LeadListItem(BaseModel):
     salesperson: PersonRef | None
     primary_contact: LeadContactOut | None
     is_unseen: bool
+    possible_spam: bool
     created_at: datetime
 
 

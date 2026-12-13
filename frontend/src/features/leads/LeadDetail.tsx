@@ -12,7 +12,7 @@ import { PERM } from "@/features/orgs/perms";
 import { formatMoney } from "@/lib/money";
 import { ArchiveLeadButton } from "./ArchiveLeadButton";
 import { formatCalendarDate, formatTimestamp } from "./format";
-import { UnseenBadge } from "./LeadCard";
+import { SpamBadge, UnseenBadge } from "./LeadCard";
 import { selectClass } from "./LeadFilters";
 import { LeadLoadError } from "./LeadLoadError";
 import { LostReasonDialog } from "./LostReasonDialog";
@@ -184,6 +184,7 @@ function LeadView({ lead }: { lead: Lead }) {
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h1 className="min-w-0 text-2xl font-semibold [overflow-wrap:anywhere]">{lead.title}</h1>
           <UnseenBadge lead={lead} />
+          <SpamBadge lead={lead} />
         </div>
         <StatusControl lead={lead} />
         <LeadFollowUpSlot lead={lead} />
