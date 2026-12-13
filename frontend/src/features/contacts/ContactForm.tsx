@@ -68,7 +68,10 @@ export function ContactForm({
   onSaved,
   onCancel,
   submitLabel,
+  clientOnly = false,
 }: {
+  /** Create-only: the contact is always a Client, so the type choice is not shown (S1-015). */
+  clientOnly?: boolean;
   contact?: Contact;
   onSubmit: (values: ContactFormValues, confirmDuplicate: boolean) => Promise<Contact>;
   onSaved: (contact: Contact) => void;
@@ -82,7 +85,11 @@ export function ContactForm({
 
   const form = useForm<ContactFormValues>({
     resolver: zodResolver(contactFormSchema),
-    defaultValues: contact ? contactToFormValues(contact) : emptyContactValues,
+    defaultValues: contact
+      ? contactToFormValues(contact)
+      : clientOnly
+        ? { ...emptyContactValues, type: "client" }
+        : emptyContactValues,
   });
   const {
     register,
@@ -96,7 +103,10 @@ export function ContactForm({
     setFormError(null);
     setPending(true);
     try {
-      const saved = await onSubmit(values, confirmDuplicate);
+      const saved = await onSubmit(
+        clientOnly ? { ...values, type: "client" } : values,
+        confirmDuplicate,
+      );
       setDuplicates(null);
       onSaved(saved);
     } catch (err) {
@@ -149,7 +159,7 @@ export function ContactForm({
           </Alert>
         ) : null}
 
-        <fieldset className="flex flex-col gap-2">
+        <fieldset className="flex flex-col gap-2" hidden={clientOnly}>
           <legend className="mb-2 text-sm font-medium">Type</legend>
           <div className="grid grid-cols-3 gap-2">
             {CONTACT_TYPES.map((option) => (

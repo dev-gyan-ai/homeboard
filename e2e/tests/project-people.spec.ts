@@ -55,6 +55,7 @@ test("add a client inline, keep the last manager, and remove the client", async 
   }
   await sheet.getByRole("button", { name: "Create new client" }).click();
   const newClient = page.getByRole("dialog", { name: "New client" });
+  await expect(newClient.getByRole("radio")).toHaveCount(0); // S1-015: clients only, no type choice
   await newClient.getByLabel("Name").fill(clientName);
   await newClient.getByLabel("Phone").fill("555-0100");
   await newClient.getByRole("button", { name: "Save and add client" }).click();

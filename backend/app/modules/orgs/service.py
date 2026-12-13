@@ -7,17 +7,17 @@ caller is choosing one): `create_organization`, `resolve_membership`, `list_memb
 `system_organization_is_active`.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import ColumnElement, and_, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import BusinessRuleError, ErrorDetail, NotFoundError
+from app.core.errors import BusinessRuleError, ConflictError, ErrorDetail, NotFoundError
 from app.core.localtime import DEFAULT_ORG_TIMEZONE, is_valid_timezone, local_date, zone
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, Perm, Role
 from app.core.tenancy import ORG_NOT_FOUND_MESSAGE, Principal, TenantContext
@@ -41,6 +41,36 @@ TEAM_ROLES: frozenset[Role] = frozenset({Role.OWNER, Role.PROJECT_MANAGER, Role.
 class LastOwnerError(BusinessRuleError):
     code = "last_owner"
     default_message = "An organization must keep at least one owner."
+
+
+MANAGER_ROLES: frozenset[Role] = frozenset({Role.OWNER, Role.PROJECT_MANAGER})
+
+
+class _ProjectLike(Protocol):
+    @property
+    def id(self) -> UUID: ...
+    @property
+    def name(self) -> str: ...
+
+
+class SoleProjectManagerError(ConflictError):
+    """409 `sole_project_manager`: the member is the only current Owner or Project Manager on
+    the team of the listed projects. `details` has one entry per project: `field` is the project
+    id, `message` its name, `code` is `sole_project_manager`."""
+
+    code = "sole_project_manager"
+    default_message = (
+        "This person is the only Owner or Project Manager on some projects. "
+        "Assign another manager to those projects first."
+    )
+
+    def __init__(self, project_refs: Sequence[_ProjectLike]) -> None:
+        super().__init__(
+            details=[
+                ErrorDetail(field=str(ref.id), message=ref.name, code=self.code)
+                for ref in project_refs
+            ]
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -335,6 +365,33 @@ async def get_team_member(
     return found[0] if found else None
 
 
+async def lock_team_members(
+    db: AsyncSession, ctx: TenantContext, user_ids: Collection[UUID]
+) -> set[UUID]:
+    """Take `FOR SHARE` on the membership rows of those users that are current teammates of
+    `ctx`'s organization (owners first, then by id: the same owner-rows-then-member order as
+    `remove_member` and `change_member_role`, so they can't deadlock) and return their user
+    ids. A concurrent `remove_member` (which takes `FOR UPDATE` on the row) waits for the
+    caller's transaction, and a caller that arrives after a removal has started waits for it
+    and no longer sees the row. Callers that also lock projects must call this first (S1-015
+    lock order: owner rows, membership, projects), and keep the transaction open until their
+    insert commits."""
+    ctx.require(Perm.APP_ACCESS)
+    if not user_ids:
+        return set()
+    stmt = (
+        select(Membership.user_id)
+        .where(
+            Membership.organization_id == ctx.organization_id,
+            Membership.role.in_([role.value for role in TEAM_ROLES]),
+            Membership.user_id.in_(list(user_ids)),
+        )
+        .order_by(Membership.role != Role.OWNER.value, Membership.id)
+        .with_for_update(read=True)
+    )
+    return set((await db.execute(stmt)).scalars())
+
+
 async def _team(
     db: AsyncSession, organization_id: UUID, *, user_id: UUID | None = None
 ) -> list[TeamMemberOut]:
@@ -429,6 +486,19 @@ async def _load_member_for_update(
     return member
 
 
+async def _refuse_if_sole_project_manager(
+    db: AsyncSession, ctx: TenantContext, user_id: UUID
+) -> None:
+    """S1-015 AC1-AC3: `SoleProjectManagerError` (409) when `user_id` is the only current Owner
+    or Project Manager on a project's team. Locks those projects, so call it inside the open
+    transaction, after the owner-row lock."""
+    from app.modules.projects import service_people  # lazy: it imports this module
+
+    sole = await service_people.sole_manager_projects(db, ctx, user_id)
+    if sole:
+        raise SoleProjectManagerError(sole)
+
+
 async def change_member_role(
     db: AsyncSession, ctx: TenantContext, *, membership_id: UUID, role: Role
 ) -> None:
@@ -443,6 +513,8 @@ async def change_member_role(
             return
         if previous == Role.OWNER and owners == [member.id]:
             raise LastOwnerError
+        if previous in MANAGER_ROLES and role not in MANAGER_ROLES:
+            await _refuse_if_sole_project_manager(db, ctx, member.user_id)
         member.role = role.value
         await audit.record(
             db,
@@ -467,6 +539,13 @@ async def remove_member(db: AsyncSession, ctx: TenantContext, *, membership_id: 
         member = await _load_member_for_update(db, ctx, membership_id)
         if member.role == Role.OWNER.value and owners == [member.id]:
             raise LastOwnerError
+        if Role(member.role) in MANAGER_ROLES:
+            await _refuse_if_sole_project_manager(db, ctx, member.user_id)
+        # S1-015 AC4: they leave every project team in the same transaction, so a member invited
+        # back starts with no project memberships.
+        from app.modules.projects import service_people  # lazy: it imports this module
+
+        teams_left = await service_people.remove_member_from_all_teams(db, ctx, member.user_id)
         await audit.record(
             db,
             action="membership.removed",
@@ -474,7 +553,11 @@ async def remove_member(db: AsyncSession, ctx: TenantContext, *, membership_id: 
             organization_id=ctx.organization_id,
             entity_type="membership",
             entity_id=member.id,
-            metadata={"user_id": str(member.user_id), "role": member.role},
+            metadata={
+                "user_id": str(member.user_id),
+                "role": member.role,
+                "project_teams_left": teams_left,
+            },
         )
         await db.execute(
             delete(Membership).where(
@@ -494,7 +577,12 @@ async def system_add_member(
     db: AsyncSession, *, organization_id: UUID, user_id: UUID, role: Role
 ) -> UUID:
     """SYSTEM FUNCTION for seed scripts and tests only: adds a membership with no permission
-    check and no audit row. Never call it from a request path. Flushes; the caller commits."""
+    check and no audit row. Never call it from a request path. Flushes; the caller commits.
+    Also deletes any project-team rows left for this (organization, user), so a membership
+    that is created again never inherits an old project team (S1-015 AC4 safeguard)."""
+    from app.modules.projects import service as projects  # lazy: it imports this module
+
+    await projects.system_delete_team_rows(db, organization_id, user_id)
     membership = Membership(organization_id=organization_id, user_id=user_id, role=role.value)
     db.add(membership)
     await db.flush()
