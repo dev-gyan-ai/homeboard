@@ -108,29 +108,6 @@ export type HeaderChanges = {
   global_markup_pct?: string;
 };
 
-/** Always sends `base_version` from the cached `lock_version` (optimistic concurrency). */
-export function useUpdateEstimateHeader(estimateId: string) {
-  const { orgId, invalidate, queryClient } = useEstimatesCache();
-  const onStale = useStaleToast();
-  return useMutation({
-    mutationFn: async (changes: HeaderChanges): Promise<Estimate> => {
-      const cached = queryClient.getQueryData<Estimate>(estimateKeys.detail(orgId, estimateId));
-      return unwrapJson(
-        await api.PATCH("/api/v1/estimates/{estimate_id}", {
-          params: { path: { estimate_id: estimateId } },
-          body: { ...changes, base_version: cached?.lock_version ?? null },
-          headers: orgHeaders(orgId),
-        }),
-      );
-    },
-    onSuccess: async (estimate) => {
-      queryClient.setQueryData(estimateKeys.detail(orgId, estimateId), estimate);
-      await invalidate();
-    },
-    onError: onStale,
-  });
-}
-
 export function useArchiveEstimate(estimateId: string) {
   const { orgId, queryClient } = useEstimatesCache();
   const onStale = useStaleToast();

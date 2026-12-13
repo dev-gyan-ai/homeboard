@@ -7,17 +7,23 @@ import { signedInAs } from "@/test/orgs";
 import { jsonResponse, renderRoute } from "@/test/render";
 import { ESTIMATE_ID, OWNER_LEAD_ID, makeEstimate } from "../header/testData";
 import type { Estimate } from "../header/queries";
+import { makeSheet } from "../sheet/testData";
 
 const GET = `GET /api/v1/estimates/${ESTIMATE_ID}`;
 const PATCH = `PATCH /api/v1/estimates/${ESTIMATE_ID}`;
 const DELETE = `DELETE /api/v1/estimates/${ESTIMATE_ID}`;
+const GET_SHEET = `GET /api/v1/estimates/${ESTIMATE_ID}/sheet`;
 
 beforeEach(() => {
   document.cookie = "csrf_token=tok; path=/";
 });
 
 function open(estimate: Estimate, role: "owner" | "office" | "project_manager", extra = {}) {
-  const api = stubApi({ [GET]: () => jsonResponse(estimate), ...extra });
+  const api = stubApi({
+    [GET]: () => jsonResponse(estimate),
+    [GET_SHEET]: () => jsonResponse({ ...makeSheet(), estimate }),
+    ...extra,
+  });
   const result = renderRoute(`/estimates/${ESTIMATE_ID}`, signedInAs(role));
   return { api, ...result };
 }
@@ -68,6 +74,7 @@ describe("estimate editor header (S2-005 AC6, AC7, AC8)", () => {
     let current = makeEstimate();
     const { api } = open(makeEstimate(), "owner", {
       [GET]: () => jsonResponse(current),
+      [GET_SHEET]: () => jsonResponse({ ...makeSheet(), estimate: current }),
       [PATCH]: async (request: Request) => {
         body = (await request.clone().json()) as Record<string, unknown>;
         current = makeEstimate({ name: "Kitchen 2", lock_version: 4 });

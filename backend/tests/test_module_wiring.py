@@ -6,6 +6,7 @@ import importlib
 import pytest
 from fastapi import APIRouter, FastAPI
 from pydantic import BaseModel
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import main
 from app.core.config import Settings
@@ -177,15 +178,15 @@ def test_sprint2_module_packages_are_wired() -> None:
     importlib.import_module("app.modules.catalog.cost_codes.sorting")
 
 
-async def test_refresh_totals_stub_is_a_noop(db_session: object) -> None:
+async def test_refresh_totals_unknown_estimate_is_not_found(db_session: AsyncSession) -> None:
+    """S2-006 replaced the S2-001 no-op: an estimate that does not exist is a 404."""
     from uuid import uuid4
 
+    from app.core.errors import NotFoundError
     from app.modules.estimates.totals import refresh_totals
 
-    assert (
-        await refresh_totals(db_session, organization_id=uuid4(), estimate_id=uuid4())  # type: ignore[arg-type]
-        is None
-    )
+    with pytest.raises(NotFoundError):
+        await refresh_totals(db_session, organization_id=uuid4(), estimate_id=uuid4())
 
 
 def test_sprint2_enums_are_frozen() -> None:

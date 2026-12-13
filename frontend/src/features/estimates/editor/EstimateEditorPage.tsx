@@ -10,12 +10,9 @@ import { ArchiveEstimateButton } from "../header/ArchiveEstimateButton";
 import { EstimateHeaderForm } from "../header/EstimateHeaderForm";
 import { EstimateStatusChip } from "../header/EstimateStatusChip";
 import { estimateQuery, type Estimate } from "../header/queries";
-import { CatalogPickerSlot } from "./slots/CatalogPickerSlot";
+import { EstimateEditorBody } from "./EstimateEditorBody";
 import { TemplateActionsSlot } from "./slots/TemplateActionsSlot";
 import { VersionBarSlot } from "./slots/VersionBarSlot";
-import { LineOptionsSlot } from "../sheet/slots/LineOptionsSlot";
-import { TaxSettingsSlot } from "../sheet/slots/TaxSettingsSlot";
-import { TotalsExtrasSlot } from "../sheet/slots/TotalsExtrasSlot";
 
 const linkClass =
   "flex min-h-11 w-fit items-center text-sm font-medium text-muted-foreground hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none";
@@ -34,8 +31,8 @@ function OwnerLink({ estimate }: { estimate: Estimate }) {
 }
 
 /**
- * The estimate editor frame (S2-001 AC7) with the header area filled by S2-005: back link,
- * heading, owner link, status, the header form and Archive. S2-006 takes over the body; the slot
+ * The estimate editor (S2-001 frame, S2-005 header, S2-006 body): back link,
+ * heading, owner link, status, the header form and Archive, then the slots and the sheet. The slot
  * owners replace their own slot files only.
  */
 export function EstimateEditorPage({ estimateId }: { estimateId: string }) {
@@ -96,6 +93,9 @@ export function EstimateEditorPage({ estimateId }: { estimateId: string }) {
             onArchived={() => void ownerHome()}
           />
         ) : null}
+        <VersionBarSlot estimate={estimate} />
+        <TemplateActionsSlot estimate={estimate} />
+        <EstimateEditorBody estimate={estimate} />
       </>
     );
   }
@@ -106,22 +106,6 @@ export function EstimateEditorPage({ estimateId }: { estimateId: string }) {
         Back to estimates
       </Link>
       {header}
-      <VersionBarSlot estimateId={estimateId} />
-      <TemplateActionsSlot estimateId={estimateId} />
-      <div className="min-w-0" data-testid="estimate-body">
-        <EmptyState title="Coming soon in this sprint">
-          We&apos;re building this now. Check back soon.
-        </EmptyState>
-        <CatalogPickerSlot estimateId={estimateId} />
-        <LineOptionsSlot estimateId={estimateId} />
-      </div>
-      <aside
-        aria-label="Estimate totals"
-        className="sticky bottom-0 min-w-0 border-t bg-background py-3 md:static md:border-t-0"
-      >
-        <TaxSettingsSlot estimateId={estimateId} />
-        <TotalsExtrasSlot estimateId={estimateId} />
-      </aside>
     </div>
   );
 }

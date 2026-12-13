@@ -9,7 +9,8 @@ import { TextField } from "@/features/auth/TextField";
 import { applyServerErrors } from "@/features/auth/serverErrors";
 import { formatPercent } from "@/lib/numbers";
 import { estimateHeaderSchema, type EstimateHeaderValues } from "./schema";
-import { estimateErrorMessage, useUpdateEstimateHeader, type Estimate } from "./queries";
+import { useUpdateEstimateHeader } from "../sheet/useEstimateSheetActions";
+import { estimateErrorMessage, type Estimate } from "./queries";
 
 /**
  * Name and global markup of an estimate (S2-005 AC6). Editable only while `estimate.editable`

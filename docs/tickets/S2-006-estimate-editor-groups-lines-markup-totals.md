@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -224,10 +224,91 @@ async def refresh_totals(db, *, organization_id: UUID, estimate_id: UUID) -> Non
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (S2-006), built as designed.** Files: `backend/app/modules/estimates/lines/{models,fields,schemas,service,router}.py`, `backend/app/modules/estimates/totals.py` (`refresh_totals` implemented, plus the pure helpers `load_groups_and_lines`, `price_rows`, `pricing_line`, `ordered_lines`), migration `backend/migrations/versions/20261216_e1c508a9d9f3_estimate_lines.py` (down_revision `8a2efd825f33`; creates `estimate_groups` and `estimate_lines` with every Sprint 2 line column: `line_type`, `is_included`, `is_taxable`, `alternate_to`, `cost_type`, `catalog_item_id`), tenancy section `backend/tests/tenancy/sections/estimates_lines.py`, tests in `backend/tests/estimates/lines/`, regenerated `frontend/src/api/schema.d.ts`.
+
+- Every edit: `begin_sheet_edit` (403 without `estimates.manage` + `financials.view`, `lock_estimate_for_update` with Draft and `base_version` checks) -> change rows -> `finish_sheet_edit` (`lock_version += 1`, `refresh_totals`, one `estimate.sheet_changed` audit row with `op`, ids, `changes`, `grand_total [old, new]`, one commit, returns the full sheet). A failure (including `total_too_large`) rolls the request back. A PATCH or rename that changes nothing commits without a version bump or audit row.
+- Helpers for S2-007/S2-009/S2-010: `begin_sheet_edit`, `finish_sheet_edit`, `insert_lines` (also validates active cost codes and the 1,000-line limit), `ensure_group`, `validate_line_values`, `copy_estimate_contents` (also refreshes the target's totals; flushes, caller commits), `build_sheet_body`. `SheetEdit` is the handle (`estimate`, `old_grand_total`).
+- Interfaces: `get_estimate_sheet`, `get_estimate_for_proposal` (client-safe allow-list schema `ProposalEstimateSnapshot`; permission `financials.view`, or `proposals.view` once that `Perm` exists), `get_budget_source_lines`, `system_get_budget_source_lines`.
+- Money: all arithmetic is `pricing.price_estimate`; no rounding or float in this module. Request money/percent/quantity use the strict `MoneyInput`/`PercentInput`/`QuantityInput` (JSON strings only).
+- Limits: 100 groups, 1,000 lines per estimate (422 `too_many_groups` / `too_many_lines`). New 422 codes: `invalid_group_order`, `invalid_selection`; 409 `estimate_locked` / `estimate_stale` come from S2-005.
+
+**Deviations (smallest reasonable choices):**
+1. Path parameter names are descriptive (`{estimate_id}`, `{group_id}`, `{line_id}`) instead of `{id}`, matching the S2-005 routes; the tenancy registry keys use the same names. The `GET .../sheet` route is registered as the `get` op of resource `estimate_sheet` (not an `ApiAction`), so it runs the standard get isolation test. The move route is a `ScopedRoute` (its body needs a group of the same estimate), proved by `test_move_to_foreign_group_404`; the service-level move is also an isolation action on `estimate_line`.
+2. `cost_type` and `catalog_item_id` are not in the public `LineCreate`/`LineUpdate` bodies (hand-typed lines have none); S2-007 sets them through `insert_lines`. The flag fields (`line_type`, `is_included`, `is_taxable`, `alternate_to`) are accepted in create and PATCH as designed.
+3. `MoveLineIn.position` is required (design: `int >= 0`); it is clamped to the end of the target group.
+4. Group and line routes have no service-level `list`; the sheet is the list (tested through the `get` op of `estimate_sheet`, and the `get` ops of group and line, which read through the sheet).
+5. `ProposalEstimateSnapshot.lines[].is_included` is the stored flag; `selected` says whether the line is counted in this snapshot.
+6. `backend/tests/test_module_wiring.py::test_refresh_totals_stub_is_a_noop` (S2-001) asserted the stub's no-op; it is replaced by `test_refresh_totals_unknown_estimate_is_not_found` because `refresh_totals` is now real.
+7. For the frontend developer: `frontend/src/api/schema.d.ts` is regenerated (new components `EstimateSheetOut`, `SheetLineOut`, `SheetGroupOut`, `LineCreate`, `LineUpdate`, `GroupCreate`, `GroupUpdate`, `ReorderGroupsIn`, `MoveLineIn`, `BaseVersionIn`; operation ids `sheet_get`, `sheet_add_group`, `sheet_reorder_groups`, `sheet_update_group`, `sheet_delete_group`, `sheet_add_line`, `sheet_update_line`, `sheet_delete_line`, `sheet_duplicate_line`, `sheet_move_line`). The diff also carries the S2-002/S2-005 routes that the worktree base had not yet generated. Quantities, money and percents are strings; DELETE routes take `?base_version=`. The frontend slot prop types are left to the frontend developer as agreed.
+
+**Frontend (S2-006), built as designed with these choices.** Files: `frontend/src/features/estimates/sheet/*` (`types.ts`, `actions.ts` with `SheetActions`, `queries.ts` with `useEstimateSheet`, `useEstimateSheetActions.ts`, `sections.ts`, `errors.ts`, `lineFields.ts`, `SheetEditor.tsx`, `GroupSection.tsx` (`GroupHeader`), `LineItem.tsx`, `AddLineDialog.tsx`, `AddGroupDialog.tsx`, `TotalsPanel.tsx`, `testData.ts`), `editor/EstimateEditorBody.tsx` and `editor/readOnlyBanner.ts` (the page keeps the S2-005 header form; slots `VersionBarSlot` and `TemplateActionsSlot` now sit inside the loaded branch), and the finalised slot prop types.
+
+- **Money:** every amount is the server's string, only formatted (`formatMoney`, `formatPercent`, `formatQuantity`); a test spies that `parseFloat` is never called. Fields validate with the S2-001 `moneyInputError`, `percentInputError` and `quantityInputError`.
+- **Mutations:** all go through one per-estimate promise queue (`enqueueSheetMutation`). Each sends `base_version` from the cached sheet's `lock_version`, writes the returned sheet into `["org", orgId, "estimates", id, "sheet"]` and the estimate into the detail key, then invalidates `["org", orgId, "estimates"]` for everything else (not the two keys just written). No retries. 409 `estimate_stale` shows the toast with Reload; 409 `estimate_locked` refetches so the page turns read-only; other errors show plain wording (`errors.ts`), field-level messages from 422 details are mapped by code.
+- **Finalised slot props:** `LineOptionsSlot {line, editable, onChange(patch)}`, `TaxSettingsSlot {taxRatePct, editable, onChange(value)}`, `TotalsExtrasSlot {totals, taxRatePct}` (rendered before the Grand total row), `CatalogPickerSlot {estimateId, groups, editable}` (in the sheet toolbar), `LineCatalogInfoSlot {estimateId, line, editable}` (via `renderLineExtra`), `VersionBarSlot {estimate}`, `TemplateActionsSlot {estimate}`, `StartFromTemplateSlot {owner}` (passed from `OwnerEstimatesList`, which serves both the lead and project lists).
+- **Slot owner API:** `useEnqueueSheetMutation(estimateId)` returns `enqueue(run)`; `run(baseVersion)` must return the full `EstimateSheetOut`. S2-007 and S2-010 use it so their changes share the queue.
+
+**Deviations:**
+1. `enqueueSheetMutation` takes `(queryClient, orgId, estimateId, run)` and the hook `useEnqueueSheetMutation(estimateId)` binds them (the design's two-argument form has no way to reach the cache).
+2. One `LineItem` component replaces `LineRow` and `LineCard`: a card below `md`, fields side by side in a 6-column grid from `md` (CSS only, no `matchMedia`). The totals panel is a single DOM node (sticky bar plus expand below `md`, side panel from `md`).
+3. The global markup stays in the S2-005 header form; `TotalsPanel` shows it read-only (no second input with the same label). `setGlobalMarkup` and `setTaxRate` PATCH the header, then refetch the sheet inside the queue.
+4. `LoadStarterSetSlot` is not in this ticket's file list, so its props are unchanged (S2-012 finalises them).
+5. The S2-001 test `s2Placeholders.test.tsx` asserted the editor's "Coming soon" body; it now stubs the sheet and asserts the real body.
+6. Not checked in a browser (no browser in this session): the 375 px layout is by construction (single column cards, `min-w-0`, 44 px inputs, `[overflow-wrap:anywhere]`) and needs a manual pass.
+
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Backend, all in Docker from `C:\Code\hb-wt\S2-006`:
+- `docker compose run --rm api ruff check . --fix` and `ruff format .`: clean; `ruff check --extend-select RUF100 .`: clean.
+- `docker compose run --rm api mypy app`: no issues in 179 source files.
+- `docker compose run --rm api pytest` (full suite): 2388 passed, 1 failed (the obsolete S2-001 stub test, replaced afterwards; its replacement and `test_migrations.py`, `test_registry_coverage.py`, `test_registry_sections.py`, `test_module_wiring.py` re-run: 58 passed). The new tests in `backend/tests/estimates/lines/` are 92, plus the tenancy cases for `estimate_sheet`, `estimate_group` and `estimate_line` in `tests/tenancy/test_isolation.py`.
+- `alembic upgrade head`, `alembic downgrade -1` (drops `estimate_lines` and `estimate_groups`), `alembic upgrade head`: all succeed; `test_single_head` and `test_upgrade_downgrade_upgrade` pass.
+- `docker compose run --rm web npm run gen:api`: `frontend/src/api/schema.d.ts` regenerated.
+
+AC to test mapping (backend):
+| AC | Tests (`backend/tests/estimates/lines/`) |
+|---|---|
+| AC1 | `test_sheet_api.py::test_add_group_and_line_amounts` |
+| AC2 | `test_sheet_api.py::test_input_rules` (28 cases), `::test_input_rules_on_update_and_edges`, `::test_edit_delete_duplicate_reorder_move`, `::test_delete_group_removes_lines`, `::test_rename_and_reorder_groups`, `::test_line_flags_are_normalised`, `::test_no_op_patch_does_not_bump_version` |
+| AC3 | `::test_custom_markup_survives_global_change`, `::test_clear_markup_inherits` |
+| AC4 | `::test_totals_match_engine`, `test_totals.py` (rounding, tax, group totals, `refresh_totals` recompute) |
+| AC5 | `test_worked_example.py::test_worked_example` (also checks the stored header totals) |
+| AC6 | `test_sheet_api.py::test_archived_code_rejected_on_create`, `::test_archived_code_still_displays`, `::test_group_by_cost_code_default_name` |
+| AC7 | `test_concurrency.py::test_two_sessions_serialised`, `::test_stale_base_version_409_nothing_changed`, `::test_edit_and_delete_race_leaves_one_outcome` |
+| AC8 | `test_sheet_permissions.py::test_non_draft_409_on_every_mutation` (sent, accepted, superseded; nine routes) |
+| AC9 | `test_sheet_permissions.py` (Owner/PM write; Office reads, writes 403; Field/Client/Sub 403 on all ten routes; 401 anonymous) |
+| AC10 | `tests/tenancy/sections/estimates_lines.py` (resources `estimate_sheet`, `estimate_group`, `estimate_line`; scoped routes), `test_sheet_api.py::test_foreign_estimate_group_and_cost_code_404`, `::test_move_to_foreign_group_404` |
+| AC11 | `test_sheet_audit.py::test_each_op_writes_one_row`, `::test_failed_edit_writes_no_audit_row` |
+| AC13 | `test_sheet_api.py::test_add_line_without_group_creates_general`, `::test_qty_zero`, `::test_total_too_large_422_nothing_saved`, `::test_delete_last_line_zero_totals`, `::test_300_lines_sheet_under_500ms`, `::test_limits` |
+| Contracts | `test_fields.py`, `test_interface.py` (proposal key allow-list, stored flags, `include_line_ids`, 422 `invalid_selection`, budget source, system budget source, `copy_estimate_contents`, `insert_lines` validation) |
+
+Frontend, in Docker from `C:\Code\hb-wt\S2-006`: `npm run lint` clean, `npm run typecheck` clean, `npm test` 92 files and 934 tests passed (new: `sheet/EstimateSheet.test.tsx` 24 tests, `sheet/sections.test.ts` 1; `s2Placeholders.test.tsx` updated).
+
+| AC | Frontend tests (`frontend/src/features/estimates/sheet/EstimateSheet.test.tsx`) |
+|---|---|
+| AC1 | "an empty estimate offers Add your first group and a one-tap Add line" (POST body, group null), "validates a new line before sending it" |
+| AC2 | "saves a quantity on blur with base_version...", "saves on Enter once", "rejects bad input with a field message and sends nothing", "duplicates, moves and deletes lines through the menu", "asks before deleting a group with lines...", "renames and reorders groups" |
+| AC3 | "marks a custom markup...", "Use global sends markup_pct null" |
+| AC4, AC5 | "shows the worked example exactly as the server sent it", "does no number parsing for money" |
+| AC6 | "adds a group by cost code" |
+| AC7 | "serialises edits: the second waits and uses the newer lock_version", "a stale save shows the reload toast and Reload refetches" |
+| AC8, AC9 | "a Sent estimate shows a banner and no edit controls", "Office sees the read-only view", "a locked estimate refetches so the page turns read-only" |
+| AC12 | "the phone totals bar expands and collapses", "lines use numeric keypads and 44 px fields"; 375 px visual check not done (no browser available) |
+| AC13 | empty-state test; "lists optional items and alternates in their own sections"; error state "shows an error with Try again..."; plain-wording test for `total_too_large` |
+
+AC12 visual check at 375 px is still to be done by hand.
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1, backend (2026-12-13): APPROVE.** 0 blocking, 7 advisory. Review: [`docs/reviews/S2-006-review-1.md`](../reviews/S2-006-review-1.md). Money goes through `price_estimate` only. The write protocol is lock, bump, one audit row, one commit, with rollback on failure. Tenancy, permissions, the client-safe snapshot allow-list and `include_line_ids` validation, the budget source, the copy contract and the add-only migration were all verified. 107 targeted tests pass. Advisories: model-level 422s point at `body` and not the field (A1); the helpers trust their callers' values (A2); duplicating a line can copy an archived cost code (A3); `group_ids` has no length cap (A4); no composite FK from group to estimate (A5); timing asserts may be flaky (A6); regenerate `schema.d.ts` after rebase (A7). The frontend is reviewed separately.
+
+**Round 1, frontend and backend advisory fixes (2026-12-13): APPROVE.** 0 blocking, 4 advisory. Review: [`docs/reviews/S2-006-review-1-frontend.md`](../reviews/S2-006-review-1-frontend.md). Checked: no float money; `base_version` on every mutation through the per-estimate queue; cache written only from successful responses; stale and locked handling; plain error wording; Office and non-Draft read-only; slot prop types as designed; deviations 1–6 acceptable. Backend A1–A4 are fixed and tested (`test_advisories.py`). Reran: vitest `src/features/estimates` 56 passed, pytest `tests/estimates/lines` 96 passed. Advisories:
+- A-F1: the header-form PATCH runs outside the sheet queue, so one user can get a false stale 409.
+- A-F2: the add-line dialog can show server message text.
+- A-F3: after a stale save the toast and an inline error both show, and the unsaved draft stays in the field.
+- A-F4: the manual 375 px check still needs to be recorded in VERIFY.
