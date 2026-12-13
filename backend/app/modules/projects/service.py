@@ -309,6 +309,10 @@ async def create_project(
     if data.contract_value is not None:
         ctx.require(Perm.FINANCIALS_VIEW)
     try:
+        # The creator's membership is locked before anything else (S1-015 lock order), so a
+        # concurrent removal can't leave their team row behind.
+        if ctx.user_id not in await orgs.lock_team_members(db, ctx, [ctx.user_id]):
+            raise NotFoundError(PROJECT_NOT_FOUND)
         project = await _insert_project(db, ctx, data)
         db.add(
             ProjectTeamMember(
@@ -663,6 +667,23 @@ async def add_team_member_rows(
     if commit:
         await db.commit()
     return added
+
+
+async def system_delete_team_rows(db: AsyncSession, organization_id: UUID, user_id: UUID) -> int:
+    """SYSTEM FUNCTION (no TenantContext): delete every project-team row of `user_id` in the
+    organization and return how many. Called when a membership is (re)created, so leftovers
+    from a removal never come back to life. Does not commit."""
+    deleted = (
+        await db.execute(
+            delete(ProjectTeamMember)
+            .where(
+                ProjectTeamMember.organization_id == organization_id,
+                ProjectTeamMember.user_id == user_id,
+            )
+            .returning(ProjectTeamMember.id)
+        )
+    ).all()
+    return len(deleted)
 
 
 async def remove_team_member_row(

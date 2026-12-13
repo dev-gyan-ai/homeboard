@@ -9,6 +9,14 @@
 | Dependencies | S1-001, S1-009 |
 | Branch | `ticket/S1-015-manager-and-membership-guards` |
 
+
+Review round 1 fixes:
+
+| Finding | Test |
+|---|---|
+| B1 | `test_manager_guards_concurrency.py::test_add_to_team_racing_member_removal_leaves_no_team_row` (two real sessions; fails with the `FOR SHARE` removed: leftover row, passes with it; this file plus `test_people_concurrency.py` run 3 times in a row: 5 passed each); `test_manager_guards.py::test_creating_a_membership_deletes_stale_team_rows` (safeguard) |
+| A4 | `ContactForm.test.tsx` "ContactForm clientOnly": submits `type: "client"` while editing a sub |
+
 ---
 
 ## Why
@@ -44,6 +52,15 @@ S1-009's review (A1–A3) found three gaps. The human decided them on 2026-12-12
 - `tests/projects/test_people.py::test_former_member_does_not_count` now inserts the leftover team row directly (pre-S1-015 data), since removal no longer leaves one.
 - AC5: `ContactForm` gets a `clientOnly` prop (type choice hidden, contact stays `client`); `ClientPickerSheet` passes it. The server guard (`contact_not_client` 422) and its test are from S1-009.
 
+
+### Review round 1 fixes
+
+- B1: `orgs.service.lock_team_members(db, ctx, user_ids)` takes `FOR SHARE` on the picked users' current-teammate membership rows (id order) and returns who is still a member. `add_team_members` calls it before `_lock_visible_project` (lock order is now owner rows, membership, projects, team rows, the same as `remove_member`), and validates against its result; `create_project` locks the creator's membership first. A concurrent removal waits for the add's commit and then deletes the new row, or finishes first and the add gets 422 `not_a_team_member`. No deadlock: add and create hold no project lock while waiting for a membership row, S1-009's `remove_team_member` takes no membership lock. Safeguard: `orgs.system_add_member` calls the new `projects.service.system_delete_team_rows(db, organization_id, user_id)`, so a re-created membership never inherits old team rows. Docstring of `remove_member_from_all_teams` rewritten.
+- A2: `SoleProjectManagerError` takes `Sequence[_ProjectLike]` (a read-only-property `Protocol`), no `Any`.
+- A4: `ContactForm` with `clientOnly` starts from type `client` and forces `type: "client"` in the submitted values (also in edit mode).
+- A5: `PROJECT_TEAM_HASH` lives in `features/orgs/soleManager.ts`; `SoleManagerNotice` and `ProjectPeopleSection` both use it.
+- A1: left to the orchestrator. A3: a real HTTP test of the 409 body belongs to S6-013 (the member endpoints), which must also render `SoleManagerNotice` and check that the router scrolls to the hash once the people block has loaded.
+
 ## Test evidence
 
 | AC | Test |
@@ -60,3 +77,5 @@ S1-009's review (A1–A3) found three gaps. The human decided them on 2026-12-12
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-12): CHANGES REQUESTED.** 1 blocking, 5 advisory. See [`docs/reviews/S1-015-review-1.md`](../reviews/S1-015-review-1.md). Verified in Docker: pytest 1622 passed (full suite), ruff/format/mypy clean, web 637 passed + lint/typecheck clean, Playwright `contacts.spec.ts` + `project-people.spec.ts` 4 passed alone (the contacts timeout isn't caused by this ticket). Sole-manager guard, lock order, tenant scoping and the two-session race tests check out (a lock-removal mutation makes them fail). **B1:** `remove_member_from_all_teams` isn't race-safe against a concurrent S1-009 "add to team" on a project the person isn't on yet. A two-session probe left 1 team row after removal, and the re-added Field user could see that project again (AC4). Fix: take the membership lock (`FOR SHARE`) before the project lock in the add paths, and/or clear stale team rows when a membership is created; add a two-session test. AC6 deviation accepted.

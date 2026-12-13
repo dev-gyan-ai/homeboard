@@ -2,6 +2,9 @@ import { ApiError, errorDetails } from "@/api/errors";
 
 export type SoleManagerProject = { id: string; name: string };
 
+/** The `id` of the heading of a project's "Team" block; links from the member screens use it as the URL hash. */
+export const PROJECT_TEAM_HASH = "project-team-heading";
+
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**

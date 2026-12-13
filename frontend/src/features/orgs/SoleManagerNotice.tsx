@@ -1,9 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { soleManagerMessage, soleManagerProjects } from "./soleManager";
-
-/** Where a project's team section lives (the project page's "Team" block). */
-export const PROJECT_TEAM_HASH = "project-team-heading";
+import { PROJECT_TEAM_HASH, soleManagerMessage, soleManagerProjects } from "./soleManager";
 
 /**
  * Shown by the member screens when a role change or removal gets a 409 `sole_project_manager`

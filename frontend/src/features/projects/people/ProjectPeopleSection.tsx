@@ -8,6 +8,7 @@ import { meQuery } from "@/features/auth/meQuery";
 import { EmailLink, PhoneLink } from "@/features/contacts/ContactLinks";
 import { usePermission } from "@/features/orgs/hooks";
 import { roleLabel } from "@/features/orgs/permissions";
+import { PROJECT_TEAM_HASH } from "@/features/orgs/soleManager";
 import {
   peopleErrorMessage,
   useProjectPeople,
@@ -217,7 +218,7 @@ export function ProjectPeopleSection({ projectId }: ProjectPeopleSectionProps) {
     <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
       <Block
         title="Team"
-        headingId="project-team-heading"
+        headingId={PROJECT_TEAM_HASH}
         action={team.length > 0 && !onlyMe ? addTeam : null}
       >
         {team.length === 0 || onlyMe ? (

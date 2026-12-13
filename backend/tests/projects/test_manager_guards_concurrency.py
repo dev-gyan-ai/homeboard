@@ -4,14 +4,17 @@ Manager. Exactly one of each racing pair succeeds."""
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any
 from uuid import UUID
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import Settings
+from app.core.errors import NotFoundError
 from app.core.permissions import Role
+from app.core.tenancy import TenantContext
 from app.modules.audit.models import AuditLog
 from app.modules.auth.models import User
 from app.modules.orgs import service as orgs
@@ -153,3 +156,85 @@ async def test_demotion_racing_a_team_removal_leaves_one_manager(
     results = await asyncio.gather(org_side(), team_side())
     assert sorted(results) == ["blocked", "ok"]
     assert await _managers_on_team(test_engine, org_id, project_id) >= 1
+
+
+async def test_add_to_team_racing_member_removal_leaves_no_team_row(
+    test_engine: AsyncEngine, test_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two sessions: an S1-009 "add to team" of a Field user who is not yet on the project
+    pauses after its insert (before commit) while the org removes that user. The removal must
+    wait for the add (membership `FOR SHARE`) and then delete the committed row, so nothing is
+    left and a re-invited Field user sees no project. Without the lock the removal finishes
+    first and the row survives."""
+    async with AsyncSession(test_engine, expire_on_commit=False) as db:
+        owner = await make_user(db, test_settings)
+        field = await make_user(db, test_settings)
+        org = await make_org(db, owner)
+        field_membership = await add_member(db, org.id, field, Role.FIELD)
+        octx = await tenant_context(db, owner.id, org.id)
+        project = await service.create_project(db, octx, ProjectCreate(name="Q"))
+    inserted = asyncio.Event()
+    gate = asyncio.Event()
+    real_people = service_people._people
+
+    async def paused_people(db: AsyncSession, ctx: TenantContext, project_id: UUID) -> Any:
+        inserted.set()  # runs after the insert and flush, before the commit
+        await gate.wait()
+        return await real_people(db, ctx, project_id)
+
+    monkeypatch.setattr(service_people, "_people", paused_people)
+
+    async def adder() -> str:
+        async with AsyncSession(test_engine, expire_on_commit=False) as db:
+            ctx = await tenant_context(db, owner.id, org.id)
+            await db.commit()
+            await service_people.add_team_members(db, ctx, project.id, [field.id])
+        return "added"
+
+    async def remover() -> str:
+        await inserted.wait()
+        async with AsyncSession(test_engine, expire_on_commit=False) as db:
+            ctx = await tenant_context(db, owner.id, org.id)
+            await db.commit()
+            await asyncio.wait_for(
+                orgs.remove_member(db, ctx, membership_id=field_membership), timeout=15
+            )
+        return "removed"
+
+    async def releaser() -> str:
+        await inserted.wait()
+        await asyncio.sleep(1)  # the removal either waits for the add or has already finished
+        gate.set()
+        return "released"
+
+    try:
+        results = await asyncio.gather(adder(), remover(), releaser())
+        assert results == ["added", "removed", "released"]
+        async with AsyncSession(test_engine) as db:
+            left = await db.scalar(
+                select(func.count()).where(
+                    ProjectTeamMember.organization_id == org.id,
+                    ProjectTeamMember.user_id == field.id,
+                )
+            )
+            await add_member(db, org.id, field, Role.FIELD)  # invited back
+            await db.commit()
+            fctx = await tenant_context(db, field.id, org.id)
+            with pytest.raises(NotFoundError):
+                await service.require_visible_project(db, fctx, project.id)
+        assert left == 0
+    finally:
+        async with AsyncSession(test_engine) as db:
+            await db.execute(delete(AuditLog).where(AuditLog.organization_id == org.id))
+            await db.execute(
+                delete(ProjectTeamMember).where(ProjectTeamMember.organization_id == org.id)
+            )
+            await db.execute(delete(Project).where(Project.organization_id == org.id))
+            await db.execute(
+                delete(ProjectNumberSequence).where(ProjectNumberSequence.organization_id == org.id)
+            )
+            await db.execute(delete(RolePermission).where(RolePermission.organization_id == org.id))
+            await db.execute(delete(Membership).where(Membership.organization_id == org.id))
+            await db.execute(delete(Organization).where(Organization.id == org.id))
+            await db.execute(delete(User).where(User.id.in_([owner.id, field.id])))
+            await db.commit()

@@ -122,4 +122,4 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 *(code-reviewer)*
 
 
-- **Note (S1-015):** the sole-manager demotion/removal is blocked by S1-015, so the dashboard needs no Owner fallback.
+- **Note (S1-015, orchestrator):** S1-015 blocks demoting or removing a project's only Owner/PM, so the normal case always has a manager. Edge cases can still leave none (archived projects, custom permissions, races), so when the team has no current Owner/PM the dashboard shows "No manager assigned" rather than failing or guessing.

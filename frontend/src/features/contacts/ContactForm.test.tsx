@@ -1,8 +1,9 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { errorResponse, stubApi } from "@/test/api";
 import { signedInAs } from "@/test/orgs";
 import { jsonResponse, renderRoute } from "@/test/render";
+import { ContactForm } from "./ContactForm";
 import { makeContact, page } from "./testData";
 
 const LIST = "GET /api/v1/contacts";
@@ -212,5 +213,28 @@ describe("Duplicate warning (S1-002 AC5)", () => {
     });
     expect(screen.getByLabelText("Email")).toHaveValue("dana@example.com");
     expect(api.count(CREATE)).toBe(1);
+  });
+});
+
+describe("ContactForm clientOnly (S1-015 review A4)", () => {
+  it("submits type client even when the contact being edited is not a client", async () => {
+    const onSubmit = vi.fn((values: { type: string }) =>
+      Promise.resolve(makeContact({ type: values.type as "client" })),
+    );
+    render(
+      <ContactForm
+        clientOnly
+        contact={makeContact({ type: "sub", name: "Pat Plumber" })}
+        onSubmit={onSubmit}
+        onSaved={() => undefined}
+        onCancel={() => undefined}
+        submitLabel="Save"
+      />,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalled();
+    });
+    expect(onSubmit.mock.calls[0]?.[0]).toMatchObject({ type: "client" });
   });
 });

@@ -119,8 +119,12 @@ async def sole_manager_projects(
 async def remove_member_from_all_teams(db: AsyncSession, ctx: TenantContext, user_id: UUID) -> int:
     """Delete `user_id`'s team rows on every project of `ctx`'s organization (archived ones
     too) and return how many were deleted (AC4). Takes the project row locks first, so a
-    concurrent "add to team" can't leave a row behind. Does not commit; `orgs.remove_member`
-    calls it in the same transaction as the membership delete."""
+    concurrent S1-009 team change on those projects waits. A concurrent "add to team" for a
+    project the person is not yet on is kept out differently: `add_team_members` and
+    `create_project` hold `FOR SHARE` on the membership row (`orgs.lock_team_members`) until
+    they commit, and `orgs.remove_member` holds `FOR UPDATE` on that row before calling this, so
+    the two serialize. Does not commit; `orgs.remove_member` calls it in the same transaction
+    as the membership delete."""
     await _lock_projects_with_member(db, ctx, user_id, live_only=False)
     deleted = (
         await db.execute(
@@ -324,10 +328,15 @@ async def add_team_members(
     `not_a_team_member` and nothing is saved. One audit row per person actually added."""
     ctx.require(Perm.PROJECTS_MANAGE)
     try:
-        await _lock_visible_project(db, ctx, project_id)
         wanted = list(dict.fromkeys(user_ids))
+        # Membership rows first (FOR SHARE), then the project row: the order
+        # `orgs.remove_member` uses (owner rows, membership, projects). A concurrent removal
+        # of a picked person then either finishes first (422 here) or waits for this commit
+        # and deletes the row added here.
+        current = await orgs.lock_team_members(db, ctx, wanted)
+        await _lock_visible_project(db, ctx, project_id)
         for index, user_id in enumerate(wanted):
-            if await orgs.get_team_member(db, ctx, user_id) is None:
+            if user_id not in current:
                 raise NotATeamMemberError(
                     details=[
                         ErrorDetail(

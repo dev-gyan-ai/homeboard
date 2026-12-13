@@ -10,7 +10,7 @@ caller is choosing one): `create_organization`, `resolve_membership`, `list_memb
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import Any, Protocol
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
@@ -46,6 +46,13 @@ class LastOwnerError(BusinessRuleError):
 MANAGER_ROLES: frozenset[Role] = frozenset({Role.OWNER, Role.PROJECT_MANAGER})
 
 
+class _ProjectLike(Protocol):
+    @property
+    def id(self) -> UUID: ...
+    @property
+    def name(self) -> str: ...
+
+
 class SoleProjectManagerError(ConflictError):
     """409 `sole_project_manager`: the member is the only current Owner or Project Manager on
     the team of the listed projects. `details` has one entry per project: `field` is the project
@@ -57,7 +64,7 @@ class SoleProjectManagerError(ConflictError):
         "Assign another manager to those projects first."
     )
 
-    def __init__(self, project_refs: Sequence[Any]) -> None:
+    def __init__(self, project_refs: Sequence[_ProjectLike]) -> None:
         super().__init__(
             details=[
                 ErrorDetail(field=str(ref.id), message=ref.name, code=self.code)
@@ -358,6 +365,31 @@ async def get_team_member(
     return found[0] if found else None
 
 
+async def lock_team_members(
+    db: AsyncSession, ctx: TenantContext, user_ids: Collection[UUID]
+) -> set[UUID]:
+    """Take `FOR SHARE` on the membership rows of those users that are current teammates of
+    `ctx`'s organization (in id order) and return their user ids. A concurrent `remove_member`
+    (which takes `FOR UPDATE` on the row) waits for the caller's transaction, and a caller that
+    arrives after a removal has started waits for it and no longer sees the row. Callers that
+    also lock projects must call this first (S1-015 lock order: owner rows, membership,
+    projects), and keep the transaction open until their insert commits."""
+    ctx.require(Perm.APP_ACCESS)
+    if not user_ids:
+        return set()
+    stmt = (
+        select(Membership.user_id)
+        .where(
+            Membership.organization_id == ctx.organization_id,
+            Membership.role.in_([role.value for role in TEAM_ROLES]),
+            Membership.user_id.in_(list(user_ids)),
+        )
+        .order_by(Membership.id)
+        .with_for_update(read=True)
+    )
+    return set((await db.execute(stmt)).scalars())
+
+
 async def _team(
     db: AsyncSession, organization_id: UUID, *, user_id: UUID | None = None
 ) -> list[TeamMemberOut]:
@@ -543,7 +575,12 @@ async def system_add_member(
     db: AsyncSession, *, organization_id: UUID, user_id: UUID, role: Role
 ) -> UUID:
     """SYSTEM FUNCTION for seed scripts and tests only: adds a membership with no permission
-    check and no audit row. Never call it from a request path. Flushes; the caller commits."""
+    check and no audit row. Never call it from a request path. Flushes; the caller commits.
+    Also deletes any project-team rows left for this (organization, user), so a membership
+    that is created again never inherits an old project team (S1-015 AC4 safeguard)."""
+    from app.modules.projects import service as projects  # lazy: it imports this module
+
+    await projects.system_delete_team_rows(db, organization_id, user_id)
     membership = Membership(organization_id=organization_id, user_id=user_id, role=role.value)
     db.add(membership)
     await db.flush()

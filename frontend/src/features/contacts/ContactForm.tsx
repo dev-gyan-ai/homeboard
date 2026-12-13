@@ -85,7 +85,11 @@ export function ContactForm({
 
   const form = useForm<ContactFormValues>({
     resolver: zodResolver(contactFormSchema),
-    defaultValues: contact ? contactToFormValues(contact) : emptyContactValues,
+    defaultValues: contact
+      ? contactToFormValues(contact)
+      : clientOnly
+        ? { ...emptyContactValues, type: "client" }
+        : emptyContactValues,
   });
   const {
     register,
@@ -99,7 +103,10 @@ export function ContactForm({
     setFormError(null);
     setPending(true);
     try {
-      const saved = await onSubmit(values, confirmDuplicate);
+      const saved = await onSubmit(
+        clientOnly ? { ...values, type: "client" } : values,
+        confirmDuplicate,
+      );
       setDuplicates(null);
       onSaved(saved);
     } catch (err) {

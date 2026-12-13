@@ -244,6 +244,25 @@ async def test_reinvited_field_user_starts_with_no_projects(crew: Crew) -> None:
         assert listing.json()["items"] == []
 
 
+async def test_creating_a_membership_deletes_stale_team_rows(crew: Crew) -> None:
+    """Safeguard: a team row left for a removed person (a removal made before S1-015, or a lost
+    race) is deleted when their membership is created again."""
+    project = await crew.create("owner")
+    ctx = await crew.ctx("owner")
+    await orgs.remove_member(crew.db, ctx, membership_id=await membership_of(crew, crew.field))
+    crew.db.add(
+        ProjectTeamMember(organization_id=crew.org_id, project_id=project.id, user_id=crew.field.id)
+    )
+    await crew.db.commit()
+    assert await teams_of(crew, crew.field) == 1
+
+    await add_member(crew.db, crew.org_id, crew.field, Role.FIELD)
+
+    assert await teams_of(crew, crew.field) == 0
+    async with await crew.client("field") as c:
+        assert (await c.get(f"{PROJECTS}/{project.id}")).status_code == 404
+
+
 # --- AC7: tenancy ------------------------------------------------------------------------------
 
 
