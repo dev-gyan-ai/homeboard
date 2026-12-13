@@ -5,7 +5,7 @@ import { vi } from "vitest";
 import { makeContact, page } from "@/features/contacts/testData";
 import { errorResponse, stubApi, type Handler } from "@/test/api";
 import { signedInAs, type BuilderRole } from "@/test/orgs";
-import { makeProject, projectId } from "@/test/projects";
+import { makeOverview, makeProject, projectId } from "@/test/projects";
 import { jsonResponse, renderRoute, testMe } from "@/test/render";
 import type { ProjectPeople } from "./api";
 
@@ -96,6 +96,7 @@ function open(role: BuilderRole, people: ProjectPeople, extra: Record<string, Ha
     [GET]: () => jsonResponse(makeProject()),
     [LIST]: () => jsonResponse({ items: [], next_cursor: null }),
     [PEOPLE]: () => jsonResponse(current),
+    [`${GET}/overview`]: () => jsonResponse(makeOverview(makeProject())),
     [MEMBERS]: () => jsonResponse(members),
     ...extra,
   });

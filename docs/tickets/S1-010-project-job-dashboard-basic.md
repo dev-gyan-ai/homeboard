@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M3 Projects (job dashboard) |
 | Size | M |
@@ -113,8 +113,28 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+- Backend: `schemas_overview.py` (`TimelineState`, `ProjectTimelineOut`, `ProjectOverviewOut`), `service_overview.py` (pure `compute_timeline`, `get_overview` built from `projects.get_project`, `service_people.get_people`, `orgs.org_today`), route `GET /api/v1/projects/{project_id}/overview` in `router_overview.py` (already included by `router.py`). No tables, no migration.
+- Addition to the designed schema: `ProjectOverviewOut.manager` (the first current Project Manager, else Owner, on the team; with none it falls back to an organization Owner). This resolves the carried S1-009 review note A1 without touching `service_people.py`. `get_overview` takes an optional `now` so tests can fix "today".
+- Frontend: `features/projects/overview/` (`api.ts`, `ProjectOverview`, `OverviewHeader`, `TimelineBadge`, `timelineText`, `ContractCard`, `FilesCard`, `PlaceholderCards`, `cards/*` one file per slot). The status control gets the detail query's project so a status change shows at once; the overview refetches after it. The `h2` "Overview" is kept (frame tests rely on it).
+- Existing tests that render `/projects/<id>` (`ProjectOverview.test`, `ProjectPeopleSection.test`, `projectFrame.test`) now stub the overview route.
+- AC9 (375 px): one column below `md`; status, timeline badge and address are the first items; the maps link and Files link are `min-h-11`; the status select is `h-11`. The e2e spec runs on the phone project too.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+| AC | Tests |
+|---|---|
+| AC1 | `tests/projects/test_overview.py::test_overview_shape`; `Dashboard.test.tsx` "shows the clients and manager"; `ProjectOverview.test.tsx` "overview facts" |
+| AC2 | `test_office_sees_contract_value`, `test_field_overview_has_no_contract_value_key` (raw text); `Dashboard.test.tsx` "contract card (AC2)" |
+| AC3 | `tests/projects/test_timeline.py` (15 cases: month/year ends, leap day, end today, closed); `test_org_today_used`; `test_overdue_and_closed`; `Dashboard.test.tsx` "timelineText (AC3)" |
+| AC4 | `ProjectOverview.test.tsx` "status (AC6)" (PM changes, Office/Field read-only; uses the S1-008 endpoint); e2e |
+| AC5 | `Dashboard.test.tsx` "placeholders and files (AC5, AC6)"; e2e |
+| AC6 | `Dashboard.test.tsx` Files card link; e2e |
+| AC7 | `test_field_not_on_team_404`, `test_client_sub_403`, `test_archived_project_404` |
+| AC8 | tenancy registry `project_overview-get-api`/service (`tests/tenancy/sections/projects_overview.py`) |
+| AC9 | layout classes plus e2e on the phone project (no manual device check) |
+| AC10 | `test_no_dates_no_clients`, `compute_timeline` no-dates case; `Dashboard.test.tsx` "header (AC1, AC10)" |
+| A1 | `test_manager_falls_back_to_owner_when_manager_demoted` |
 
 ---
 

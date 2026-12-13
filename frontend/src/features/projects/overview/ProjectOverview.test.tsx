@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { vi } from "vitest";
 import { errorResponse, noContent, stubApi, type Handler } from "@/test/api";
 import { signedInAs, type BuilderRole } from "@/test/orgs";
-import { makeProject, projectId, withoutMoney } from "@/test/projects";
+import { makeOverview, makeProject, projectId, withoutMoney } from "@/test/projects";
 import { jsonResponse, renderRoute } from "@/test/render";
 import type { Project } from "../options";
 
@@ -14,6 +14,7 @@ const PATCH = `PATCH /api/v1/projects/${projectId}`;
 const DELETE = `DELETE /api/v1/projects/${projectId}`;
 const LIST = "GET /api/v1/projects";
 const PEOPLE = `GET /api/v1/projects/${projectId}/people`;
+const OVERVIEW = `GET /api/v1/projects/${projectId}/overview`;
 
 vi.mock("sonner", async (importOriginal) => {
   const actual = await importOriginal<typeof import("sonner")>();
@@ -33,6 +34,7 @@ function openOverview(
   let current = project;
   const stub = stubApi({
     [GET]: () => jsonResponse(current),
+    [OVERVIEW]: () => jsonResponse(makeOverview(current)),
     [LIST]: () => jsonResponse({ items: [], next_cursor: null }),
     [PEOPLE]: () => jsonResponse({ team: [], clients: [] }),
     ...extra,
@@ -48,10 +50,7 @@ function openOverview(
 }
 
 async function overview() {
-  const heading = await screen.findByRole("heading", { level: 2, name: "Overview" });
-  const section = heading.closest("section");
-  if (!section) throw new Error("no overview section");
-  return section;
+  return screen.findByRole("region", { name: "Job dashboard" });
 }
 
 describe("overview facts", () => {

@@ -2,7 +2,7 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { errorResponse, stubApi } from "@/test/api";
 import { signedInAs } from "@/test/orgs";
-import { makeProject, projectId, withoutMoney } from "@/test/projects";
+import { makeOverview, makeProject, projectId, withoutMoney } from "@/test/projects";
 import { jsonResponse, renderRoute } from "@/test/render";
 import { PROJECT_TABS } from "./projectTabs";
 
@@ -11,6 +11,7 @@ const GET = `GET /api/v1/projects/${projectId}`;
 function stubProject(project = makeProject()) {
   return stubApi({
     [GET]: () => jsonResponse(project),
+    [`${GET}/overview`]: () => jsonResponse(makeOverview(project)),
     // S1-011: the Files tab lists the project's files.
     [`${GET}/files`]: () => jsonResponse({ items: [], next_cursor: null }),
   });

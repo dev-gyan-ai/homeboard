@@ -882,6 +882,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{project_id}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Overview
+         * @description The job dashboard: project facts, people, the project manager and the date counts (in the
+         *     organization's time zone). `project.contract_value` is present only with `financials.view`.
+         */
+        get: operations["projects_get_project_overview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -2012,6 +2033,14 @@ export interface components {
             created_at: string;
             people: components["schemas"]["ProjectPeopleSummary"];
         };
+        /** ProjectOverviewOut */
+        ProjectOverviewOut: {
+            project: components["schemas"]["ProjectOut"];
+            people: components["schemas"]["ProjectPeopleOut"];
+            /** @description The project's current Owner or Project Manager; falls back to an organization Owner when the team has none. */
+            manager: components["schemas"]["TeamMemberOnProject"] | null;
+            timeline: components["schemas"]["ProjectTimelineOut"];
+        };
         /** ProjectPage */
         ProjectPage: {
             /** Items */
@@ -2041,6 +2070,31 @@ export interface components {
         /** ProjectStatusChange */
         ProjectStatusChange: {
             status: components["schemas"]["ProjectStatus"];
+        };
+        /** ProjectTimelineOut */
+        ProjectTimelineOut: {
+            /**
+             * Org Today
+             * Format: date
+             * @description Today's date in the organization's time zone.
+             */
+            org_today: string;
+            state: components["schemas"]["TimelineState"];
+            /**
+             * Days Until Start
+             * @description Set only before the start date.
+             */
+            days_until_start: number | null;
+            /**
+             * Days Remaining
+             * @description Days to projected completion (0 on the day); null if none or overdue.
+             */
+            days_remaining: number | null;
+            /**
+             * Overdue Days
+             * @description Days past projected completion; else null.
+             */
+            overdue_days: number | null;
         };
         /**
          * ProjectType
@@ -2221,6 +2275,11 @@ export interface components {
             /** Can Edit */
             can_edit: boolean;
         };
+        /**
+         * TimelineState
+         * @enum {string}
+         */
+        TimelineState: "no_dates" | "not_started" | "in_progress" | "overdue" | "closed";
         /** UpdateTimezoneRequest */
         UpdateTimezoneRequest: {
             /**
@@ -6370,6 +6429,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectPeopleOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    projects_get_project_overview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectOverviewOut"];
                 };
             };
             /** @description Authentication required */

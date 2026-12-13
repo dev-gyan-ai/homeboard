@@ -1,4 +1,5 @@
 import { vi } from "vitest";
+import type { ProjectOverviewData } from "@/features/projects/overview/api";
 import type { Project } from "@/features/projects/options";
 import { DESKTOP_QUERY } from "@/lib/useMediaQuery";
 
@@ -48,4 +49,29 @@ export function setViewport(kind: "desktop" | "phone") {
       dispatchEvent: vi.fn(() => false),
     })),
   );
+}
+
+/** The job dashboard payload (S1-010) for a project, with an in-progress timeline by default. */
+export function makeOverview(
+  project: Project,
+  overrides: Partial<ProjectOverviewData> = {},
+): ProjectOverviewData {
+  return {
+    project,
+    people: { team: [], clients: [] },
+    manager: {
+      user_id: "0198f0a0-0000-7000-8000-000000000001",
+      name: "Ada Builder",
+      role: "owner",
+      is_former_member: false,
+    },
+    timeline: {
+      org_today: "2027-02-01",
+      state: "not_started",
+      days_until_start: 28,
+      days_remaining: 149,
+      overdue_days: null,
+    },
+    ...overrides,
+  };
 }
