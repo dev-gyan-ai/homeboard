@@ -11,7 +11,6 @@ beforeEach(() => {
 });
 
 const PAGES: [path: string, heading: string, subnav: string, tabs: string[]][] = [
-  ["/catalog/items", "Items", "Catalog sections", ["Cost codes", "Items", "Starter sets"]],
   [
     "/catalog/starter-sets",
     "Starter sets",

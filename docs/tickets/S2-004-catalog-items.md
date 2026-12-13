@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -138,10 +138,33 @@ async def import_items(db, ctx, rows: Sequence[ItemSeedRow], *, cost_code_ids_by
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (done).** Files: `backend/app/modules/catalog/items/{models,schemas,service,router}.py`, migration `backend/migrations/versions/20261216_bcf141f8ace9_catalog_items.py` (down_revision `8a2efd825f33`, add-only, downgrade tested), `backend/tests/tenancy/sections/catalog_items.py`, `backend/tests/catalog/items/{conftest,test_items_api,test_items_list,test_items_permissions,test_items_interface}.py`, regenerated `frontend/src/api/schema.d.ts`.
+- Endpoints exactly as designed (`/api/v1/catalog/items`, tag `catalog`, functions `items_*`); list returns `CatalogItemPage{items,next_cursor,total_count}`.
+- List search matches `search_text` (lower name) or the cost code's code/name; sorts use the cost code `sort_key` (COLLATE "C") joined from `cost_codes`; cursors arity 2 (name) or 3 (cost_code), parsed with `decode_cursor`/`cursor_uuid`; crafted cursors, NUL and overlong `q` give 422.
+- Updates lock the row (`SELECT ... FOR UPDATE`); no-op edits write no audit row. Duplicate name: pre-check plus `IntegrityError` on `uq_catalog_items_active_name` mapped to 422 `duplicate_item` (field `body.name`); restore re-checks.
+- Deviation 1: the design says `ItemImportResult.skipped` uses S2-002's `SkippedSeedRow`, but that class is fixed to `kind="cost_code"` and cost-code reasons. Items define their own `SkippedItemRow{kind="catalog_item", key, reason in exists|archived|cost_code_unavailable|name_taken}` in `items/schemas.py`. S2-012 must handle both row kinds.
+- Deviation 2: `import_items` also skips (`cost_code_unavailable`) a cost code id that is archived or not in the organization, and takes a per-organization advisory lock so concurrent imports can't race.
+- Deviation 3 (note for the orchestrator): the S2-002 migration `8a2efd825f33` has `down_revision = "a2b4c6d8e0f1"`, which does not exist on this branch (it comes from S2-005). To run tests locally I used a temporary no-op stub revision `a2b4c6d8e0f1` (child of `e5f1a2b3c4d6`) and deleted it before handoff. On this branch alone the Alembic chain is therefore broken (same as S2-002's own base); it resolves once S2-005 and S2-002 are merged in the right order. The Alembic head must be re-checked at merge (this migration's parent is `8a2efd825f33`).
+- Money/percent: `MoneyInput`/`PercentInput` (strings only, no rounding), `NUMERIC(14,2)` / `NUMERIC(5,2)`; responses serialize with 2 decimals. Prices are never exposed outside builder-permission endpoints.
+
+**Frontend (done).** Files in `frontend/src/features/catalog/items/`: `ItemsPage.tsx`, `ItemFormDialog.tsx`, `ItemRowActions.tsx`, `queries.ts`, `messages.ts`, `costTypes.ts` (`COST_TYPE_LABELS`, reusable by S2-007), `testData.ts`, tests. Also removed the `/catalog/items` row from `features/estimates/s2Placeholders.test.tsx` (the placeholder it checked is gone, as S2-002 did for cost codes).
+- Filters live in the URL (`q`, `type`, `code`, `archived`, `sort`), parsed with Zod (bad values ignored); search debounced 250 ms; the cost code filter uses `CostCodePicker` with `allowEmpty` (a division includes its sub-codes through the API default). Below `md`: cards and a "Filters" button (`aria-expanded`) that collapses type, cost code, sort and "Include archived"; search stays visible. From `md`: table.
+- Form is a Sheet (full width below `md`), `MoneyInput` and `PercentInput` keep strings; empty markup sends `null`; edit sends only changed fields. Server errors map to fields with plain wording (`duplicate_item` on name, `cost_code_archived` and 404 on cost code); a restore conflict shows a toast.
+- Deviation: the table uses the shadcn `Table` components, not TanStack Table (sorting is server-side, no column state needed). Empty state renders `<LoadStarterSetSlot />` without props. 375 px not checked in a browser (jsdom only).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Backend, in Docker (project `hb-s2004`), with the temporary migration stub described above:
+- `ruff check --extend-select RUF100 .`: clean. `ruff format --check .`: clean. `mypy app`: no issues (171 files).
+- `pytest` (full suite): 2243 passed. Items + tenancy subset: 315 passed.
+- `alembic upgrade head`, `downgrade -1`, `upgrade head`, `alembic check`: no drift (run on a scratch copy of the migrations with the stub).
+- AC to test map: AC1 `test_items_api.py::test_create_item`, `::test_required_fields_and_lengths`; AC2 `::test_unit_cost_rules`, `::test_unit_cost_accepted_forms`, `::test_markup_rules`, `::test_markup_accepted_and_clearable`; AC3 `test_items_list.py` (filters, division, search, sorts, `test_cursor_pages_complete`, archived toggle, crafted cursors, bad query); AC4 `::test_price_change_audited`, `::test_edit_persists`, `::test_edit_does_not_touch_lines` (S2-006 not merged: asserts only the item's own row changes); AC5 `::test_archive_restore_soft` plus `test_items_interface.py::test_snapshots_and_refs`; AC6 `::test_duplicate_active_name_same_code_422`, `::test_same_name_other_code_ok`, `::test_restore_duplicate_422`; AC7 `::test_archived_cost_code_rejected`, `::test_archiving_code_keeps_items`; AC8 `test_items_permissions.py`; AC9 tenancy section `catalog_items.py` (resource `catalog_item`, scoped route proof `test_foreign_cost_code_404_nothing_saved`) and `::test_other_org_item_404`; AC10 `test_items_interface.py`.
+- Frontend, in Docker: `npm run lint` clean, `npm run typecheck` clean, `npm test` 925 passed (92 files). AC11: `ItemsPage.test.tsx` (cards below md and collapsible filters, table with formatted money), `ItemFormDialog.test.tsx` (`inputmode="decimal"`). AC12: `ItemsPage.test.tsx` (empty state with Add item, "No items match" with Clear filters, PM sees no write actions), `ItemFormDialog.test.tsx` (fixed cost type list, string values, duplicate and archived-code field errors, changed-fields-only edit); also type filter, search, archived toggle with restore, archive confirm, error retry, load more.
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-13): APPROVE.** No blocking findings, 5 advisory. The items tests (77) pass on main's real Alembic chain (no stub needed). Advisory: A1 `import_items` rolls back the caller's transaction on a unique-violation race (use a savepoint or ON CONFLICT and skip as `name_taken`); A2 validate `ItemSeedRow` money and percent; A3 S2-007 should add the real "lines unchanged" assertion; A4 check that the `code` URL param is a UUID; A5 record the search-join deviation. See [S2-004-review-1.md](../reviews/S2-004-review-1.md).
