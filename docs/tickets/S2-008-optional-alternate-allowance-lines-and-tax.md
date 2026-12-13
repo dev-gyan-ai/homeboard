@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -89,10 +89,20 @@ Ownership: `frontend/src/features/estimates/sheet/slots/LineOptionsSlot.tsx`, `T
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Frontend (frontend-dev):** review A4 fixed (test for clearing "Alternate to"). Filled the three S2-006 slots and added `sheet/lineTypes.ts` (labels). `LineOptionsSlot`: native 44 px type select, Taxable switch, "Include in total" switch (optional only), "Alternate to" input (200 max, saves on blur/Enter), read-only text when not editable. `TaxSettingsSlot`: `PercentInput`, saves on blur/Enter when valid and changed. `TotalsExtrasSlot`: allowance, tax ("Tax at 8.25% (on $1,100.00)"), optional and alternates rows hidden on `"0.00"` (string compare). Deviation: no extra type badge in the slot, since S2-006 `LineItem` already shows one. 375 px manual browser check not done (classes: min-h-11, existing sticky totals bar expands to extras).
+
+**Backend (backend-dev):** tests only, as designed; no production code, no migration, no endpoint or OpenAPI change (no client regeneration needed). New files: `backend/tests/estimates/line_types/{conftest,kit,test_line_types_and_tax,test_worked_example_tax}.py`. `kit.seed_lines` builds lines with a cost type through `lines.service.insert_lines` (S2-007 path). No defects found in S2-006 PATCH normalisation. Deviation: none. Review round 1 advisories A1-A3 applied: half-up case (0.25 at 10% -> 0.03), `grand_total` asserted on the tax-rate audit row, `estimate_locked` asserted on the tax-rate 409. A2 strengthened: `test_tax_rate_change_audited_with_moving_grand_total` asserts the audit row goes 110.00 -> 115.00 on a 10% -> 15% change.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+**Frontend (Vitest):** `LineOptionsSlot.test.tsx` AC1, AC3 (switch only on optional), AC4, AC5 (taxable), AC8 (read-only), AC10 (min-h-11 select and switch); `TaxSettingsSlot.test.tsx` AC5, AC8; `TotalsExtrasSlot.test.tsx` AC2, AC3, AC4, AC5/AC6 (tax label), AC7, AC11 (hidden at 0.00).
+
+**Backend:** AC1 `test_change_type_recomputes`; AC2 `test_allowance_counted_and_reported`; AC3 `test_optional_default_excluded_and_include_switch`; AC4 `test_alternate_never_counted_with_note`; AC5 `test_tax_defaults_by_cost_type`, `test_tax_rate_via_header_patch`, `test_tax_once_at_total`; AC6 `test_worked_example_tax`; AC7 `test_margin_counted_only`; AC8 `test_flags_and_tax_409_on_non_draft`, `test_office_403_on_flags` (office/field/client/sub), `test_flag_change_audited_with_grand_totals`; AC9 `test_flag_patch_on_foreign_line_404_unchanged`; AC11 `test_only_optional_or_alternate_grand_zero`, `test_zero_tax_rate_no_tax`, `test_zero_priced_taxable_line_adds_no_tax`, `test_all_money_two_decimals`. 22 new tests pass; ruff (+RUF100), ruff format, mypy app, mypy tenancy clean. Full backend suite: 2549 passed (40 min under three parallel builds).
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-13): APPROVE.** 0 blocking, 5 advisory. See [S2-008-review-1.md](../reviews/S2-008-review-1.md). I confirmed that S2-006 already handles flag normalisation, default taxable by cost type, Draft-only 409 `estimate_locked`, permissions, tenancy and grand-total audit, and that S2-003 computes the totals (Decimal, half-up, tax rounded once). The frontend only formats server strings, uses the generated types and is strict-TS clean. Re-ran in Docker: backend 22 passed, frontend sheet 42 passed, lint and typecheck clean. Advisories: A1 add a half-up-distinguishing tax case; A2 assert `grand_total` on the tax-rate audit row; A3 assert `estimate_locked` code on the tax-rate 409; A4 add a FE test for clearing "Alternate to"; A5 do the 375 px manual check (AC10).
