@@ -36,8 +36,8 @@ class ProjectOverviewOut(BaseModel):
     people: ProjectPeopleOut
     manager: TeamMemberOnProject | None = Field(
         description=(
-            "The project's current Owner or Project Manager; falls back to an organization "
-            "Owner when the team has none."
+            "The first current Project Manager (else Owner) on the project team; null when the "
+            "team has neither."
         )
     )
     timeline: ProjectTimelineOut

@@ -4,15 +4,13 @@ Isolation (AC8) is in the registry section `tests/tenancy/sections/projects_over
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import delete
 
-from app.core.permissions import Role
 from app.modules.contacts import service as contacts
 from app.modules.contacts.schemas import ContactCreate
 from app.modules.orgs import service as orgs
-from app.modules.orgs.models import Membership
 from app.modules.projects import service, service_overview, service_people
-from app.modules.projects.models import ProjectStatus
+from app.modules.projects.models import ProjectStatus, ProjectTeamMember
 from tests.projects.conftest import PROJECTS, Crew
 
 
@@ -147,20 +145,19 @@ async def test_overdue_and_closed(crew: Crew) -> None:
     assert done.timeline.overdue_days is None
 
 
-async def test_manager_falls_back_to_owner_when_manager_demoted(crew: Crew) -> None:
-    """S1-009 review carry-over A1: the only PM on the team is demoted to Field."""
-    project = await crew.create("project_manager")
-    membership_id = await crew.db.scalar(
-        select(Membership.id).where(
-            Membership.organization_id == crew.org_id, Membership.user_id == crew.pm.id
-        )
+async def test_no_manager_when_team_has_no_owner_or_pm(crew: Crew) -> None:
+    """No org-Owner fallback (human decision): a team of a Field user only has no manager."""
+    project = await crew.create()
+    # The creator (Owner) starts on the team; remove that row (as a pre-S1-015 removal left
+    # things) so only a Field user remains.
+    await crew.db.execute(
+        delete(ProjectTeamMember).where(ProjectTeamMember.project_id == project.id)
     )
-    assert membership_id is not None
-    await orgs.change_member_role(
-        crew.db, await crew.ctx("owner"), membership_id=membership_id, role=Role.FIELD
+    crew.db.add(
+        ProjectTeamMember(organization_id=crew.org_id, project_id=project.id, user_id=crew.field.id)
     )
+    await crew.db.commit()
     async with await crew.client("owner") as c:
         body = (await c.get(overview_url(project.id))).json()
-    assert body["manager"] is not None
-    assert body["manager"]["name"] == "Olive Owner"
-    assert body["manager"]["role"] == "owner"
+    assert [m["role"] for m in body["people"]["team"]] == ["field"]
+    assert body["manager"] is None

@@ -120,6 +120,31 @@ describe("status (AC6)", () => {
     expect(within(header.parentElement as HTMLElement).getByText("In progress")).toBeVisible();
   });
 
+  it("closing drops the overdue badge at once, before the overview refetch lands", async () => {
+    const user = userEvent.setup();
+    const closed = makeProject({ status: "closed" });
+    const overdue = {
+      org_today: "2027-02-01",
+      state: "overdue" as const,
+      days_until_start: null,
+      days_remaining: null,
+      overdue_days: 4,
+    };
+    const { setProject } = openOverview("owner", makeProject(), {
+      [OVERVIEW]: () => jsonResponse(makeOverview(makeProject(), { timeline: overdue })),
+      [STATUS]: () => {
+        setProject(closed);
+        return jsonResponse(closed);
+      },
+    });
+    const section = within(await overview());
+    expect(await section.findByText("Overdue by 4 days")).toBeVisible();
+    await user.selectOptions(section.getByRole("combobox", { name: "Status" }), "Closed");
+    await waitFor(() => {
+      expect(section.queryByText("Overdue by 4 days")).not.toBeInTheDocument();
+    });
+  });
+
   it("a failed change shows an error, keeps the old status and never a success", async () => {
     const user = userEvent.setup();
     openOverview("owner", makeProject(), {

@@ -57,6 +57,14 @@ describe("header (AC1, AC10)", () => {
     expect(view.getByText("Starts in 28 days")).toBeInTheDocument();
   });
 
+  it("no current manager reads No manager assigned", async () => {
+    open("owner", makeProject(), { manager: null });
+    const view = await dashboard();
+    expect(view.getByText("Project manager")).toBeInTheDocument();
+    expect(view.getByText("No manager assigned")).toBeInTheDocument();
+    expect(view.queryByText("Ada Builder")).not.toBeInTheDocument();
+  });
+
   it("no clients reads No client assigned; no address hides the maps link", async () => {
     open(
       "owner",
@@ -98,6 +106,7 @@ describe("timelineText (AC3)", () => {
     [{ state: "in_progress", days_remaining: 0 }, "Due today"],
     [{ state: "not_started", days_until_start: 1 }, "Starts in 1 day"],
     [{ state: "no_dates" }, "No dates set"],
+    [{ state: "not_started", days_until_start: null }, null],
     [{ state: "closed" }, null],
   ] as const)("%j gives %s", (patch, text) => {
     expect(timelineText({ ...base, ...patch })).toBe(text);
@@ -154,5 +163,6 @@ describe("placeholders and files (AC5, AC6)", () => {
       "href",
       `/projects/${projectId}/files`,
     );
+    expect(view.getByRole("link", { name: "Open project files" })).toHaveClass("min-h-11");
   });
 });

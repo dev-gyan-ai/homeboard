@@ -60,7 +60,11 @@ export function OverviewHeader({
           {project.contract_type ? CONTRACT_TYPE_LABELS[project.contract_type] : notSet}
         </Fact>
         <Fact label="Project manager">
-          {manager ? manager.name : <span className="text-muted-foreground">Not assigned</span>}
+          {manager ? (
+            manager.name
+          ) : (
+            <span className="text-muted-foreground">No manager assigned</span>
+          )}
         </Fact>
         <Fact label="Project number">{project.number}</Fact>
       </dl>

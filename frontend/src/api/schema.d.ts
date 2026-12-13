@@ -2037,7 +2037,7 @@ export interface components {
         ProjectOverviewOut: {
             project: components["schemas"]["ProjectOut"];
             people: components["schemas"]["ProjectPeopleOut"];
-            /** @description The project's current Owner or Project Manager; falls back to an organization Owner when the team has none. */
+            /** @description The first current Project Manager (else Owner) on the project team; null when the team has neither. */
             manager: components["schemas"]["TeamMemberOnProject"] | null;
             timeline: components["schemas"]["ProjectTimelineOut"];
         };

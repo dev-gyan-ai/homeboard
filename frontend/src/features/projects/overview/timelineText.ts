@@ -14,10 +14,10 @@ export function timelineText(timeline: ProjectTimeline): string | null {
     case "overdue":
       return `Overdue by ${plural(timeline.overdue_days ?? 0, "day")}`;
     case "not_started":
-      if (timeline.days_until_start !== null) {
-        return `Starts in ${plural(timeline.days_until_start, "day")}`;
-      }
-      return "No dates set";
+      // `days_until_start` is always set for this state; null would mean nothing to say.
+      return timeline.days_until_start === null
+        ? null
+        : `Starts in ${plural(timeline.days_until_start, "day")}`;
     case "in_progress":
       if (timeline.days_remaining === null) return "In progress";
       if (timeline.days_remaining === 0) return "Due today";

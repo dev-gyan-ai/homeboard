@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useProject } from "../api";
 import { ProjectPeopleSection } from "../people/ProjectPeopleSection";
-import { useProjectOverview } from "./api";
+import { type ProjectTimeline, useProjectOverview } from "./api";
 import { ContractCard } from "./ContractCard";
 import { FilesCard } from "./FilesCard";
 import { OverviewHeader } from "./OverviewHeader";
@@ -49,10 +49,21 @@ export function ProjectOverview({ projectId }: { projectId: string }) {
   const data = overview.data;
   // The detail query is updated the moment a status changes; the overview refetches after it.
   const project = detail.data ?? data.project;
+  // Closing is known at once from the detail copy; do not wait for the overview refetch.
+  const timeline: ProjectTimeline =
+    project.status === "closed"
+      ? {
+          ...data.timeline,
+          state: "closed",
+          days_until_start: null,
+          days_remaining: null,
+          overdue_days: null,
+        }
+      : data.timeline;
   return (
     <section aria-label="Job dashboard" className="flex flex-col gap-4">
       <h2 className="text-xl font-semibold">Overview</h2>
-      <OverviewHeader project={project} overview={data} />
+      <OverviewHeader project={project} overview={{ ...data, timeline }} />
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <ContractCard project={data.project} />
         <FilesCard projectId={projectId} />

@@ -119,6 +119,12 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 - Existing tests that render `/projects/<id>` (`ProjectOverview.test`, `ProjectPeopleSection.test`, `projectFrame.test`) now stub the overview route.
 - AC9 (375 px): one column below `md`; status, timeline badge and address are the first items; the maps link and Files link are `min-h-11`; the status select is `h-11`. The e2e spec runs on the phone project too.
 
+**Review round 1 fixes:**
+- B1: no organization-Owner fallback (human decision). `_manager` is now synchronous: the first current Project Manager, else current Owner, on the project team, else `null`; `orgs.list_team_members` is no longer called. Schema description updated, `schema.d.ts` regenerated, header shows "No manager assigned". The demotion test (refused by S1-015) is replaced by one that inserts team rows directly.
+- A1: `ProjectOverview` derives a closed timeline from the fresh detail `project.status`, so the badge does not lag the refetch.
+- A3: `timelineText` returns `null` for `not_started` with no `days_until_start` (impossible state) instead of "No dates set".
+- A2: unit-level assertion that the Files card link keeps `min-h-11`; the status select `h-11` was already asserted. No Playwright bounding-box test added.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
@@ -134,7 +140,9 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 | AC8 | tenancy registry `project_overview-get-api`/service (`tests/tenancy/sections/projects_overview.py`) |
 | AC9 | layout classes plus e2e on the phone project (no manual device check) |
 | AC10 | `test_no_dates_no_clients`, `compute_timeline` no-dates case; `Dashboard.test.tsx` "header (AC1, AC10)" |
-| A1 | `test_manager_falls_back_to_owner_when_manager_demoted` |
+| A1 (manager) | `test_no_manager_when_team_has_no_owner_or_pm` (team rows inserted directly; `manager is None`); `Dashboard.test.tsx` "no current manager reads No manager assigned" |
+
+**Review round 1 fixes (test evidence):** `pytest tests/projects` 178 passed (incl. `test_overview.py` 10); full pytest, `npm test` 690 passed, ruff, mypy, lint, typecheck, format:check, check:api clean. New FE tests: "No manager assigned" (B1), closing drops the overdue badge before the refetch (A1), `timelineText` not_started with null days gives null (A3), Files card link has `min-h-11` (A2, unit-level only; no Playwright change).
 
 ---
 

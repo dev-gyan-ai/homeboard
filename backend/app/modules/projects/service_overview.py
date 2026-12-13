@@ -66,22 +66,14 @@ def compute_timeline(
     )
 
 
-async def _manager(
-    db: AsyncSession, ctx: TenantContext, team: list[TeamMemberOnProject]
-) -> TeamMemberOnProject | None:
-    """The first current Project Manager (else Owner) on the team; with none (the last one was
-    demoted or removed), an organization Owner, so the dashboard always shows a manager."""
+def _manager(team: list[TeamMemberOnProject]) -> TeamMemberOnProject | None:
+    """The first current Project Manager (else Owner) on the project team; `None` when the team has
+    neither. There is deliberately no organization-Owner fallback (human decision, S1-015)."""
     for role in _MANAGER_ROLES:
         for member in team:
             if not member.is_former_member and member.role == role:
                 return member
-    owners = [m for m in await orgs.list_team_members(db, ctx) if m.role == Role.OWNER]
-    if not owners:
-        return None
-    owner = owners[0]  # sorted by name, so the choice is stable
-    return TeamMemberOnProject(
-        user_id=owner.user_id, name=owner.name, role=owner.role, is_former_member=False
-    )
+    return None
 
 
 async def get_overview(
@@ -96,7 +88,7 @@ async def get_overview(
     return ProjectOverviewOut(
         project=project,
         people=people,
-        manager=await _manager(db, ctx, people.team),
+        manager=_manager(people.team),
         timeline=compute_timeline(
             today, project.start_date, project.projected_completion_date, project.status
         ),
