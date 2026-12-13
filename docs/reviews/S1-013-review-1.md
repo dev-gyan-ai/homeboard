@@ -1,0 +1,49 @@
+# Review: S1-013, round 1
+
+| Field | Value |
+|---|---|
+| Verdict | CHANGES REQUESTED |
+| Branch / commit | `ticket/S1-013-file-previews-and-photo-gallery` @ 588dfc6 (base `main` bad36b7) |
+| Reviewed | 2026-12-12 |
+| Checks run | `docker compose run --rm api pytest`: **1977 passed** (18 min). `docker compose run --rm web npm test`: 764 passed, 1 failed (`projects/people/ProjectPeopleSection.test.tsx`, a "heading Team" timing failure while pytest ran alongside; the file isn't touched by this ticket and passes 13/13 when rerun alone, so it isn't counted as a finding). Playwright, full suite, `--workers=1`, `S3_PUBLIC_ENDPOINT_URL=http://localhost:9100`, after clearing `rl:local:*`: **30 passed** (`file-previews` and `file-folders` on desktop-chromium and mobile-chromium). Container probes of `make_derivatives` (below). `pdfjs-dist` 6.5.438 build checked for `eval`/`new Function` (none; the one `new Function` match is the class name `FunctionBasedShading`). |
+
+## Blocking findings
+| # | File:line | Problem | Failure scenario | Suggested fix |
+|---|---|---|---|---|
+| B1 | `backend/app/modules/files/media_processing.py:20,89-95` | The decompression-bomb limit is effectively **240 MP, not the designed 120 MP**. Pillow raises `DecompressionBombError` only above `2 × MAX_IMAGE_PIXELS`. Between 1× and 2× it emits a `DecompressionBombWarning` and decodes in full. `draft()` helps only for JPEG; PNG, WebP and HEIC decode at full size, and `_flatten` makes two more full-size copies. **Verified in the api container:** with the module limit scaled down, a 1.2× image decoded with only a warning and a 2.4× image was rejected. A real **803 KB** RGBA PNG of 14000×14000 (196 MP) passed the 40 MB cap and the pixel check, decoded, and peaked at **3.2 GB RSS** (3.8 s). | Any Field user uploads a small, highly compressible PNG of about 200 MP, whether malicious or a stitched panorama. The job's function goes past Vercel's memory limit (2 GB default) and is OOM-killed with no Python exception. QStash redelivers 3 times, and every run is killed the same way. That is exactly the "loop or crash the worker" case, and see B2 for the row that's left behind. | Make the pixel limit a hard limit: check `opened.width * opened.height > MAX_IMAGE_PIXELS` right after `Image.open` and raise `MediaDecodeError`, or turn `DecompressionBombWarning` into an error (`warnings.simplefilter("error", Image.DecompressionBombWarning)` inside the call, then catch it). Also consider a lower limit (for example 50–64 MP) or `Image.reduce`/`draft` before `_flatten`, sized to the function's memory. Add a test that a 1×–2× image is rejected (for example, monkeypatch `MAX_IMAGE_PIXELS` small, as the probe did). |
+| B2 | `backend/app/modules/files/service_media.py:144-181` | A job that dies **without a classified exception** leaves `media_status='pending'` forever. The `attempts >= MAX_ATTEMPTS` check runs only in the `StorageUnavailableError` branch. An OOM kill (B1), the 30 s function timeout, a DB error, or any unexpected exception from Pillow or pillow-heif outside the caught list re-raises or kills the process. QStash then exhausts its retries and the row is never marked `failed`. `media_attempts` keeps increasing, but nothing reads it on entry. | After B1's upload, or any image whose processing times out, the file shows the pulsing placeholder for good, not "No preview" (AC1: "retried or shown as No preview"). The Files list and the Photos grid also keep `refetchInterval` at 5 s indefinitely (`polling.ts` returns 5000 while any item is `pending`). The infinite photos query refetches **every loaded page** each time, so up to 9 requests every 5 s with 500 photos loaded, for every user who has the tab open, forever. | On entry, after loading the row: `if row.media_attempts >= MAX_ATTEMPTS: mark failed; return`. The redelivery after a crash then ends in `failed`. Also treat any other `Exception` on the last attempt as terminal (`except Exception: if attempts >= MAX_ATTEMPTS: mark failed; return; raise`). Add tests for both: a row already at 3 attempts ends `failed` without downloading, and an unexpected `RuntimeError` on the third attempt marks it `failed`. Optionally, stop UI polling after N minutes. |
+
+## Advisory findings
+| # | File:line | Suggestion |
+|---|---|---|
+| A1 | `frontend/src/features/files/media/api.ts:63` | While anything is pending, polling refetches all loaded pages of the infinite photos query. That's fine once B2 is fixed, but consider polling only the first page, or `refetchInterval` with `refetchIntervalInBackground: false` (already the default) plus a time limit. |
+| A2 | `backend/app/modules/files/service_media.py:252-275` | `get_view_links_for_audience`/`list_photos_for_audience` return the builder `FileOut` (through `files_service.to_file_outs`), the same shape as S1-012's audience functions. Before the portals (M13/M14) use them, confirm that `FileOut` carries nothing builder-only (uploader details, the other audience's flag). Nothing serves them to Client or Sub today, so this is not a finding now. |
+| A3 | `docs/constitution/tech-stack.md:69` | The PDF viewing row still says "runs with `isEvalSupported: false`". That option no longer exists in pdfjs-dist 6 (the Build notes say so, and the 6.5.438 bundle has no eval). The CTO should update the row wording in a docs-only change. |
+| A4 | `backend/app/modules/files/media_processing.py:20` | Even at an exact 120 MP limit, an RGBA PNG peaks at about 1.3 GB or more (decode + RGBA copy + RGB canvas). Record the function memory setting this assumes, or size the limit to it, when B1 is fixed. |
+
+## Focus areas checked (no finding)
+- **Job without TenantContext:** `process_media` loads by `id` **and** `organization_id` (plus ready, not removed, image). Every update repeats both ids. `test_job_filters_by_organization` covers this. `orgs.get_org_timezone_for_job` takes only the payload's org id (live org, default zone when missing) and isn't reachable from a request.
+- **Upload hook queue:** `JobQueue(JobContext(db, _NoEmailSender(), settings))` publishes through the real `enqueue`. In qstash mode a publish failure raises `ServiceUnavailableError`, which is caught and marks `failed`, so work isn't silently dropped. The stub sender raises if a media job ever tried to send email. Inline mode is for tests only.
+- **Temp files:** `download_to_temp` writes under `tempfile.gettempdir()` and deletes its own partial file. `process_media` unlinks it in `finally`. The 40 MB cap is checked before the download and while streaming. Malformed JPEG and truncated HEIC raise `MediaDecodeError` and the job marks `failed` (probed: truncated HEIC gives `UnidentifiedImageError`, which is caught).
+- **Access:** `/files/{id}/view` uses S1-011's `load_visible_file` and `/projects/{id}/photos` uses `require_visible_project`, both with `FILES_MANAGE`. Field is limited to team projects (404 elsewhere) and Client/Sub get 403 (tested). Links are presigned per request: thumbnails 15 min, previews/PDF/downloads use `file_link_ttl_seconds`. Response content types are forced (`image/jpeg`, the allowlisted image type, `application/pdf`), so a mislabeled upload can't render as HTML. HEIC originals are never served inline.
+- **Audience functions:** `project_id` is required in both. They import `sharing.visible_to_audience` (not a copy) and are tested for unshared rows, unshared folders, removed rows, other projects and other orgs, with no thumbnail key or id in the output. No router calls them.
+- **Tenancy registry:** `sections/files_media.py` registers `project_photo` (list = photos route, get = view route). The `project_photo-*` isolation tests pass in the full run.
+- **Frontend:** the pdfjs worker loads through a Vite `?url` import (same-origin, lazy chunk). The CSP is unchanged and there is no `wasm-unsafe-eval`. Only the generated `api` client is used for `/api`, and pdfjs fetches only the presigned storage URL. Polling returns `false` when nothing is pending. The viewer is a Radix Dialog (focus trap, Escape) with explicit focus return to the opener, falling back to `[data-file-id]`. Targets are 44 px, and e2e on 375 px touch confirms no horizontal scroll.
+- **Edited tests:** `tests/test_module_wiring.py` is stricter than before (exact job set per module, not a relaxed check). In `e2e/tests/file-folders.spec.ts`, the selector `^Photos \d+ file` still asserts all four default folders and only avoids the new "Photos" toggle. Both are fine and pass.
+- **Constitution:** routers are thin, no migration, no new table, `pillow`/`pillow-heif`/`pdfjs-dist` are covered by the accepted DR-0004, and no money is involved.
+
+## Acceptance-criteria coverage
+| AC | Covered by test? | Notes |
+|---|---|---|
+| AC1 | partly | JPEG/PNG/WebP/HEIC, corrupt, enqueue failure, storage retries and oversized bytes are tested. Crash or timeout paths never reach "No preview" (B2), and the pixel limit is not enforced as designed (B1). |
+| AC2 | yes | EXIF date, DateTime fallback, org-local upload date, orientation 6, EXIF stripped. |
+| AC3 | yes | `test_view_links_image_pdf_other`; FE FileViewer, PdfViewer, FilesTab; e2e. |
+| AC4 | yes | Grouping, folder filter, FE headings, 3 columns; e2e "Today". |
+| AC5 | yes | 500-row cursor pagination, crafted cursor 422, thumbnail TTL ≤ 900 s; FE sentinel paging. |
+| AC6 | yes | FE camera input and queue; e2e button present. |
+| AC7 | yes | `test_media_audience.py`. |
+| AC8 | yes | PM/Office, Field team-only, Client/Sub 403. |
+| AC9 | yes | Registry `project_photo-*`, cross-org thumbnail test, job org filter. |
+| AC10 | yes | `usePinchZoom` tests, 44 px; e2e 375 px touch (no physical phone check, as noted in the Build notes). |
+| AC11 | yes | FE empty states. |
+| AC12 | yes | FE alt text, focus trap and return; e2e Escape returns focus. |

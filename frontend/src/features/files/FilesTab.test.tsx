@@ -6,7 +6,7 @@ import { errorResponse, noContent, stubApi, type Handler } from "@/test/api";
 import { currentOrg, meWith, membership, orgA, signedInAs } from "@/test/orgs";
 import { jsonResponse, renderRoute } from "@/test/render";
 import { DESKTOP_QUERY, TOUCH_QUERY } from "@/lib/useMediaQuery";
-import { openBlankTab, startDownload } from "./browser";
+import { startDownload } from "./browser";
 import { EMPTY_FILES_MESSAGE } from "./FileList";
 import type { FileOut } from "./types";
 import { putToStorage, StorageUploadError } from "./upload/putToStorage";
@@ -16,6 +16,8 @@ vi.mock("./upload/putToStorage", async (importOriginal) => ({
   putToStorage: vi.fn(),
 }));
 vi.mock("./browser", () => ({ startDownload: vi.fn(), openBlankTab: vi.fn() }));
+// PDF.js needs a real browser; the viewer's own tests mock it instead (PdfViewer.test.tsx).
+vi.mock("./media/PdfViewer", () => ({ PdfViewer: () => <p>PDF viewer stub</p> }));
 // Toasts live in a module-wide store that outlasts a test: assert the calls instead.
 vi.mock("sonner", async (importOriginal) => ({
   ...(await importOriginal<typeof import("sonner")>()),
@@ -98,7 +100,6 @@ beforeEach(() => {
   seq = 0;
   mockedPut.mockReset();
   vi.mocked(startDownload).mockReset();
-  vi.mocked(openBlankTab).mockReset();
   vi.mocked(toast.success).mockReset();
   vi.mocked(toast.error).mockReset();
   // jsdom matches min-width queries against a 1024 px window: default to a phone.
@@ -612,44 +613,55 @@ describe("Files tab: open, download, rename, remove (S1-011 AC5, AC6)", () => {
     expect(startDownload).not.toHaveBeenCalled();
   });
 
-  it("AC5: tapping a file opens it in a new tab through an inline link", async () => {
+  it("S1-013 AC3: tapping a file opens it in the viewer with Download and Close", async () => {
     const file = makeFile({ name: "Plans.pdf" });
-    const tab = { show: vi.fn(), close: vi.fn() };
-    vi.mocked(openBlankTab).mockReturnValue(tab);
     const api = stubApi({
       [LIST]: () => page([file]),
-      [`GET /api/v1/files/${file.id}/download-link`]: () =>
-        jsonResponse({ url: "http://localhost:9000/inline", expires_at: "2026-12-12T15:09:00Z" }),
+      [`GET /api/v1/files/${file.id}/view`]: () =>
+        jsonResponse({
+          file,
+          preview_url: null,
+          pdf_url: "http://localhost:9000/plans-inline",
+          download_url: "http://localhost:9000/plans-download",
+        }),
     });
     const user = userEvent.setup();
     renderRoute(path, signedInAs("owner"));
     await user.click(await screen.findByRole("button", { name: "Plans.pdf" }));
-    await waitFor(() => {
-      expect(tab.show).toHaveBeenCalledWith("http://localhost:9000/inline");
-    });
-    const call = api.calls.find((c) => c.key.endsWith("/download-link"));
-    expect(new URL(call?.request.url ?? "").searchParams.get("inline")).toBe("true");
+    const viewer = await screen.findByRole("dialog", { name: "Plans.pdf" });
+    expect(await within(viewer).findByText("PDF viewer stub")).toBeInTheDocument();
+    expect(api.count(`GET /api/v1/files/${file.id}/view`)).toBe(1);
+    await user.click(within(viewer).getByRole("button", { name: "Download" }));
+    expect(startDownload).toHaveBeenCalledWith("http://localhost:9000/plans-download");
+    await user.click(within(viewer).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("AC5: a failed open closes the empty tab", async () => {
+  it("S1-013 AC3: a failed open says so and can be retried", async () => {
     const file = makeFile({ name: "Plans.pdf" });
-    const tab = { show: vi.fn(), close: vi.fn() };
-    vi.mocked(openBlankTab).mockReturnValue(tab);
+    let fail = true;
     stubApi({
       [LIST]: () => page([file]),
-      [`GET /api/v1/files/${file.id}/download-link`]: () =>
-        errorResponse(503, "storage_unavailable", "x"),
+      [`GET /api/v1/files/${file.id}/view`]: () =>
+        fail
+          ? errorResponse(503, "storage_unavailable", "x")
+          : jsonResponse({
+              file,
+              preview_url: null,
+              pdf_url: "http://localhost:9000/plans-inline",
+              download_url: "http://localhost:9000/plans-download",
+            }),
     });
     const user = userEvent.setup();
     renderRoute(path, signedInAs("owner"));
     await user.click(await screen.findByRole("button", { name: "Plans.pdf" }));
-    await waitFor(() => {
-      expect(tab.close).toHaveBeenCalled();
-    });
-    expect(tab.show).not.toHaveBeenCalled();
-    expect(toast.error).toHaveBeenCalledWith(
-      "File storage is unavailable right now. Try again in a minute.",
+    const viewer = await screen.findByRole("dialog", { name: "Plans.pdf" });
+    expect(await within(viewer).findByRole("alert")).toHaveTextContent(
+      "Couldn't open this file. Check your connection and try again.",
     );
+    fail = false;
+    await user.click(within(viewer).getByRole("button", { name: "Try again" }));
+    expect(await within(viewer).findByText("PDF viewer stub")).toBeInTheDocument();
   });
 
   it("AC6: Rename sends the new name and refreshes the list", async () => {

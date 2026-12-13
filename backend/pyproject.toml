@@ -22,6 +22,8 @@ dependencies = [
     "tzdata>=2025.2",
     # S1-011: object storage (R2 / MinIO) adapter, app/core/storage.py
     "boto3>=1.36",
+    "pillow>=13.0.0",
+    "pillow-heif>=1.9.0",
 ]
 
 [dependency-groups]
