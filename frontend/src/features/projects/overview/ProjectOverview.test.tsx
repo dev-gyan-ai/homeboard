@@ -13,6 +13,7 @@ const STATUS = `POST /api/v1/projects/${projectId}/status`;
 const PATCH = `PATCH /api/v1/projects/${projectId}`;
 const DELETE = `DELETE /api/v1/projects/${projectId}`;
 const LIST = "GET /api/v1/projects";
+const PEOPLE = `GET /api/v1/projects/${projectId}/people`;
 
 vi.mock("sonner", async (importOriginal) => {
   const actual = await importOriginal<typeof import("sonner")>();
@@ -33,6 +34,7 @@ function openOverview(
   const stub = stubApi({
     [GET]: () => jsonResponse(current),
     [LIST]: () => jsonResponse({ items: [], next_cursor: null }),
+    [PEOPLE]: () => jsonResponse({ team: [], clients: [] }),
     ...extra,
   });
   const view = renderRoute(`/projects/${projectId}`, signedInAs(role));

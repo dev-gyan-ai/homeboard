@@ -120,3 +120,5 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 
 ## Review
 *(code-reviewer)*
+
+- **Carried from S1-009 review 1 (A1):** demoting or removing a project's only Owner/PM through the S1-001 member screens can leave it with no current manager. The dashboard must fall back to an org Owner so it always shows a manager.
