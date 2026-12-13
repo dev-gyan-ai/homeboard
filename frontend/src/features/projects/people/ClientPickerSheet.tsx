@@ -93,6 +93,7 @@ export function ClientPickerSheet({
     body = (
       <div className="pb-4">
         <ContactForm
+          clientOnly
           submitLabel="Save and add client"
           onSubmit={(values, confirmDuplicate) => create.mutateAsync({ values, confirmDuplicate })}
           onSaved={(contact) => {

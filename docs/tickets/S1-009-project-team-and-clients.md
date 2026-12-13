@@ -174,3 +174,5 @@ Commands (Docker, worktree `hb-s1009`): `ruff check .`, `ruff format --check .`,
 *(code-reviewer)*
 
 **Round 1 (2026-12-12): APPROVE.** 0 blocking, 5 advisory. See [`docs/reviews/S1-009-review-1.md`](../reviews/S1-009-review-1.md). Verified in Docker: pytest 1398 passed, ruff/format/mypy clean, web 539 passed + lint/typecheck clean, Playwright 12 passed. Deviations 1-3 accepted. The "known limit" (A1: demoting or removing a sole project manager through S1-001 member management leaves a project with no current Owner/PM; confirmed by probe) is non-blocking for this ticket but needs a follow-up: S1-010 should fall back to an org Owner on the dashboard, and the human decides whether member demotion/removal should be guarded. A2: a Field user removed from the org and re-added regains old project access (team rows persist).
+
+- **Human decisions on review A1–A3 (2026-12-12):** A1 "Block it" (sole project manager can't be demoted or removed: 409); A2 "Start with none" (removal deletes project-team rows); A3 "Clients only" (picker creates only clients). Built in S1-015.

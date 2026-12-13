@@ -68,7 +68,10 @@ export function ContactForm({
   onSaved,
   onCancel,
   submitLabel,
+  clientOnly = false,
 }: {
+  /** Create-only: the contact is always a Client, so the type choice is not shown (S1-015). */
+  clientOnly?: boolean;
   contact?: Contact;
   onSubmit: (values: ContactFormValues, confirmDuplicate: boolean) => Promise<Contact>;
   onSaved: (contact: Contact) => void;
@@ -149,7 +152,7 @@ export function ContactForm({
           </Alert>
         ) : null}
 
-        <fieldset className="flex flex-col gap-2">
+        <fieldset className="flex flex-col gap-2" hidden={clientOnly}>
           <legend className="mb-2 text-sm font-medium">Type</legend>
           <div className="grid grid-cols-3 gap-2">
             {CONTACT_TYPES.map((option) => (

@@ -377,6 +377,11 @@ async def test_former_member_does_not_count(crew: Crew) -> None:
     )
     assert membership is not None
     await orgs.remove_member(crew.db, await crew.ctx("owner"), membership_id=membership)
+    # Team rows left behind by removals made before S1-015 (now they are deleted with the member).
+    crew.db.add(
+        ProjectTeamMember(organization_id=crew.org_id, project_id=project.id, user_id=crew.pm.id)
+    )
+    await crew.db.commit()
     async with await crew.client("owner") as c:
         people = await c.get(people_url(project.id))
         blocked = await c.delete(team_url(project.id, crew.owner.id))

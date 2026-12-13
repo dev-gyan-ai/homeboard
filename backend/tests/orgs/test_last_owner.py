@@ -91,7 +91,11 @@ async def test_removing_a_member_is_audited(db_session: AsyncSession, settings: 
         await db_session.execute(select(AuditLog).where(AuditLog.action == "membership.removed"))
     ).scalar_one()
     assert row.entity_id == field_id
-    assert row.metadata_ == {"user_id": str(field.id), "role": "field"}
+    assert row.metadata_ == {
+        "user_id": str(field.id),
+        "role": "field",
+        "project_teams_left": 0,
+    }
 
 
 async def test_removing_one_of_two_owners_succeeds(

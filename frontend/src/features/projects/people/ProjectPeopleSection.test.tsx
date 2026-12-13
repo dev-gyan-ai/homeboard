@@ -347,6 +347,9 @@ describe("client picker (AC2, AC10)", () => {
     const sheet = within(await screen.findByRole("dialog", { name: "Add clients" }));
     expect(await sheet.findByText("You have no client contacts yet.")).toBeInTheDocument();
     await user.click(sheet.getByRole("button", { name: "Create new client" }));
+    expect(sheet.getByText("Type")).not.toBeVisible(); // S1-015 AC5: clients only
+    expect(sheet.queryByRole("radio")).not.toBeInTheDocument();
+    expect(sheet.queryByLabelText("Trade")).not.toBeInTheDocument();
     await user.type(await sheet.findByLabelText("Name"), "Nora New");
     await user.click(sheet.getByRole("button", { name: "Save and add client" }));
     await waitFor(() => {

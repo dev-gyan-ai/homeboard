@@ -30,8 +30,8 @@ from app.modules.contacts import service as contacts
 from app.modules.contacts.schemas import ContactSummary
 from app.modules.orgs import service as orgs
 from app.modules.projects import service as projects
-from app.modules.projects.models import Project, ProjectClient, ProjectTeamMember
-from app.modules.projects.schemas import PersonRef, ProjectPeopleSummary
+from app.modules.projects.models import Project, ProjectClient, ProjectStatus, ProjectTeamMember
+from app.modules.projects.schemas import PersonRef, ProjectPeopleSummary, ProjectRef
 from app.modules.projects.schemas_people import (
     ProjectClientOut,
     ProjectPeopleOut,
@@ -61,6 +61,78 @@ class ContactNotClientError(BusinessRuleError):
 class NotATeamMemberError(BusinessRuleError):
     code = "not_a_team_member"
     default_message = "Only current members of your team can be added."
+
+
+# --- Membership guards (S1-015, called by orgs.service) ---------------------------------------
+
+
+async def _lock_projects_with_member(
+    db: AsyncSession, ctx: TenantContext, user_id: UUID, *, live_only: bool
+) -> list[ProjectRef]:
+    """Lock (`FOR UPDATE`, in id order, the same row lock S1-009's team changes take) every
+    project of `ctx`'s organization that has `user_id` on its team. `live_only` skips archived
+    projects. Scoped to `ctx.organization_id`, so another organization's projects never appear."""
+    stmt = (
+        select(Project.id, Project.name, Project.number, Project.status)
+        .where(
+            Project.organization_id == ctx.organization_id,
+            select(ProjectTeamMember.id)
+            .where(
+                ProjectTeamMember.organization_id == ctx.organization_id,
+                ProjectTeamMember.project_id == Project.id,
+                ProjectTeamMember.user_id == user_id,
+            )
+            .exists(),
+        )
+        .order_by(Project.id)
+        .with_for_update(of=Project)
+    )
+    if live_only:
+        stmt = stmt.where(Project.deleted_at.is_(None))
+    return [
+        ProjectRef(id=row.id, name=row.name, number=row.number, status=ProjectStatus(row.status))
+        for row in (await db.execute(stmt)).all()
+    ]
+
+
+async def sole_manager_projects(
+    db: AsyncSession, ctx: TenantContext, user_id: UUID
+) -> list[ProjectRef]:
+    """The live projects whose team has `user_id` as the only current Owner or Project Manager
+    (AC1, AC2, AC7). Locks those projects and their team rows, so a concurrent S1-009 team
+    change waits and then sees the outcome. The caller (`orgs.service`) holds the owner-row
+    lock, which serializes role changes and removals, and keeps the transaction open until it
+    commits. Call it only for someone who is currently an Owner or Project Manager."""
+    candidates = await _lock_projects_with_member(db, ctx, user_id, live_only=True)
+    if not candidates:
+        return []
+    roles = {m.user_id: m.role for m in await orgs.list_team_members(db, ctx)}
+    sole: list[ProjectRef] = []
+    for project in candidates:
+        team_ids = await projects.list_team_user_ids(db, ctx, project.id, lock=True)
+        others = [uid for uid in team_ids if uid != user_id and roles.get(uid) in MANAGER_ROLES]
+        if not others:
+            sole.append(project)
+    return sole
+
+
+async def remove_member_from_all_teams(db: AsyncSession, ctx: TenantContext, user_id: UUID) -> int:
+    """Delete `user_id`'s team rows on every project of `ctx`'s organization (archived ones
+    too) and return how many were deleted (AC4). Takes the project row locks first, so a
+    concurrent "add to team" can't leave a row behind. Does not commit; `orgs.remove_member`
+    calls it in the same transaction as the membership delete."""
+    await _lock_projects_with_member(db, ctx, user_id, live_only=False)
+    deleted = (
+        await db.execute(
+            delete(ProjectTeamMember)
+            .where(
+                ProjectTeamMember.organization_id == ctx.organization_id,
+                ProjectTeamMember.user_id == user_id,
+            )
+            .returning(ProjectTeamMember.id)
+        )
+    ).all()
+    return len(deleted)
 
 
 # --- Reads ------------------------------------------------------------------------------------

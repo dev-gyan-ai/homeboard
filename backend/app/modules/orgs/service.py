@@ -7,7 +7,7 @@ caller is choosing one): `create_organization`, `resolve_membership`, `list_memb
 `system_organization_is_active`.
 """
 
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import ColumnElement, and_, delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.errors import BusinessRuleError, ErrorDetail, NotFoundError
+from app.core.errors import BusinessRuleError, ConflictError, ErrorDetail, NotFoundError
 from app.core.localtime import DEFAULT_ORG_TIMEZONE, is_valid_timezone, local_date, zone
 from app.core.permissions import DEFAULT_ROLE_PERMISSIONS, Perm, Role
 from app.core.tenancy import ORG_NOT_FOUND_MESSAGE, Principal, TenantContext
@@ -41,6 +41,29 @@ TEAM_ROLES: frozenset[Role] = frozenset({Role.OWNER, Role.PROJECT_MANAGER, Role.
 class LastOwnerError(BusinessRuleError):
     code = "last_owner"
     default_message = "An organization must keep at least one owner."
+
+
+MANAGER_ROLES: frozenset[Role] = frozenset({Role.OWNER, Role.PROJECT_MANAGER})
+
+
+class SoleProjectManagerError(ConflictError):
+    """409 `sole_project_manager`: the member is the only current Owner or Project Manager on
+    the team of the listed projects. `details` has one entry per project: `field` is the project
+    id, `message` its name, `code` is `sole_project_manager`."""
+
+    code = "sole_project_manager"
+    default_message = (
+        "This person is the only Owner or Project Manager on some projects. "
+        "Assign another manager to those projects first."
+    )
+
+    def __init__(self, project_refs: Sequence[Any]) -> None:
+        super().__init__(
+            details=[
+                ErrorDetail(field=str(ref.id), message=ref.name, code=self.code)
+                for ref in project_refs
+            ]
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -429,6 +452,19 @@ async def _load_member_for_update(
     return member
 
 
+async def _refuse_if_sole_project_manager(
+    db: AsyncSession, ctx: TenantContext, user_id: UUID
+) -> None:
+    """S1-015 AC1-AC3: `SoleProjectManagerError` (409) when `user_id` is the only current Owner
+    or Project Manager on a project's team. Locks those projects, so call it inside the open
+    transaction, after the owner-row lock."""
+    from app.modules.projects import service_people  # lazy: it imports this module
+
+    sole = await service_people.sole_manager_projects(db, ctx, user_id)
+    if sole:
+        raise SoleProjectManagerError(sole)
+
+
 async def change_member_role(
     db: AsyncSession, ctx: TenantContext, *, membership_id: UUID, role: Role
 ) -> None:
@@ -443,6 +479,8 @@ async def change_member_role(
             return
         if previous == Role.OWNER and owners == [member.id]:
             raise LastOwnerError
+        if previous in MANAGER_ROLES and role not in MANAGER_ROLES:
+            await _refuse_if_sole_project_manager(db, ctx, member.user_id)
         member.role = role.value
         await audit.record(
             db,
@@ -467,6 +505,13 @@ async def remove_member(db: AsyncSession, ctx: TenantContext, *, membership_id: 
         member = await _load_member_for_update(db, ctx, membership_id)
         if member.role == Role.OWNER.value and owners == [member.id]:
             raise LastOwnerError
+        if Role(member.role) in MANAGER_ROLES:
+            await _refuse_if_sole_project_manager(db, ctx, member.user_id)
+        # S1-015 AC4: they leave every project team in the same transaction, so a member invited
+        # back starts with no project memberships.
+        from app.modules.projects import service_people  # lazy: it imports this module
+
+        teams_left = await service_people.remove_member_from_all_teams(db, ctx, member.user_id)
         await audit.record(
             db,
             action="membership.removed",
@@ -474,7 +519,11 @@ async def remove_member(db: AsyncSession, ctx: TenantContext, *, membership_id: 
             organization_id=ctx.organization_id,
             entity_type="membership",
             entity_id=member.id,
-            metadata={"user_id": str(member.user_id), "role": member.role},
+            metadata={
+                "user_id": str(member.user_id),
+                "role": member.role,
+                "project_teams_left": teams_left,
+            },
         )
         await db.execute(
             delete(Membership).where(
