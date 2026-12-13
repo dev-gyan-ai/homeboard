@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | S |
@@ -101,10 +101,53 @@ The picker lists items with S2-004's `GET /api/v1/catalog/items` (active only), 
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (S2-007, done).** No migration. Files: `backend/app/modules/estimates/catalog_lines/{schemas,service,router}.py`, `backend/tests/tenancy/sections/estimates_catalog_lines.py`, `backend/tests/estimates/catalog_lines/{conftest,kit,test_from_catalog,test_price_hint,test_permissions}.py`, regenerated `frontend/src/api/schema.d.ts`.
+- `POST /api/v1/estimates/{estimate_id}/lines/from-catalog` (`estimates.manage`), `GET /api/v1/estimates/{estimate_id}/catalog-sources` (`financials.view`), `POST /api/v1/estimate-lines/{line_id}/apply-catalog-price` (`estimates.manage`). Operation ids: `catalog_lines_add`, `catalog_lines_sources`, `catalog_lines_apply_price`.
+- Add: `begin_sheet_edit` -> `catalog.items.service.get_item_snapshots` (unknown, foreign or archived id -> 404 with `details[0].field = body.items[i].catalog_item_id`) -> `ensure_group` -> `insert_lines` (cost code re-checked there: archived -> 422 `cost_code_archived`) -> `finish_sheet_edit(op="line.add_from_catalog", details: group_id, items, line_ids, count)`. All in one transaction; a failure rolls everything back (including a new group).
+- Apply price: only `unit_cost` changes; archived item -> 409 `item_archived`; line without a catalog item -> 422 `no_catalog_item`; item price equal to line price -> 200, no version bump, no audit row. Audit op `line.apply_catalog_price` with `unit_cost: [old, new]`.
+- Deviation: the ticket's path parameter name `{id}` is `{estimate_id}` / `{line_id}` to match S2-006's routes. The section registers resource `estimate_line_catalog` (table `estimate_lines`) with the apply action and a service `get` (sources).
+- Uses S2-006 same-module private helpers (`_rollback_on_error`, `_require_write`, `_load_visible`, `_estimate_id_of_line`, `_line_in_estimate`, `_finish_unchanged`) from `lines.service`; no S2-006 file was edited.
+- Review round 1 fixes: removed the always-true `or True` assertion (totals now really compared); the foreign-group case now uses a real group created on the other org's estimate and asserts 404 with nothing saved.
+- `quantity` defaults to `"1.000"` when omitted; `new_group_name` uses S2-006's `GroupName` (1..120, single line, no control characters).
+
+**Frontend (S2-007, done).** Files: `frontend/src/features/estimates/catalog-picker/{CatalogPickerSheet.tsx,sources.ts,errors.ts}` (+ `CatalogPickerSheet.test.tsx`), `editor/slots/{CatalogPickerSlot,LineCatalogInfoSlot}.tsx` (+ `CatalogSlots.test.tsx`). No S2-006 file edited.
+- `CatalogPickerSheet` follows the layout-doc contract (`groups`, `allowNewGroup`, `confirmLabel`, `onConfirm`) plus one optional prop, `errorMessage(err)`, so the caller maps its own errors to plain wording. It reuses S2-004's `itemsInfiniteQuery` (active items only, debounced 250 ms search, cost type select, Load more). Quantities are strings validated with `quantityInputError`; the Add button is disabled for an invalid quantity or more than 50 items. Never computes prices.
+- `CatalogPickerSlot` posts through `useEnqueueSheetMutation` (queue, `base_version`, cache update). `LineCatalogInfoSlot` reads `catalogSourcesQuery` (key under the estimate detail key, refreshed with every sheet change) only with `financials.view`; the update button needs `editable` and a non-archived item.
+- Deviation: `<LoadStarterSetSlot />` is rendered without the `context` prop because S2-001's stub takes no props (S2-012 owns it). Group `<select>` offers existing groups plus "New group…"; a blank new-group name means the server's "General".
+- Review A3 fix: when any selected item has an invalid quantity (even if hidden by a search) the footer shows why "Add" is disabled, and a "Clear selection" button appears whenever something is selected (test added).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Backend (docker, project hb-s2007): `ruff check --extend-select RUF100 .`, `ruff format --check .`, `mypy app`, `mypy --explicit-package-bases -p tests.tenancy` all clean. `pytest tests/estimates/catalog_lines tests/tenancy`: 24 catalog-lines tests pass. Full backend suite: 2554 passed (42 min). `npm run gen:api` run (schema.d.ts +350 lines).
+
+| AC | Tests (backend/tests/estimates/catalog_lines/) |
+|---|---|
+| AC1 | `test_from_catalog.py::test_adds_lines_copying_item_values`, `::test_new_group_and_existing_group` |
+| AC2 | `::test_snapshot_survives_item_edit_and_archive` |
+| AC3 | `test_price_hint.py::test_price_hint_and_apply` (hint, apply, totals, audit, no automatic update), `::test_apply_on_archived_item_409`, `::test_apply_on_hand_typed_line_422`, `::test_apply_stale_base_version_409` |
+| AC4 | `test_from_catalog.py::test_cost_type_copied_and_taxable_default` |
+| AC5 | `::test_twenty_items_in_order_one_save`, `::test_one_invalid_none_added`, `::test_over_fifty_items_and_empty_422`, `::test_archived_cost_code_422_nothing_added`, `::test_stale_base_version_409` |
+| AC6 | `test_permissions.py` (Owner/PM 200; Office 403 on writes, 200 on sources; Field/Client/Sub 403; 401) |
+| AC7 | `test_from_catalog.py::test_foreign_item_or_estimate_404_nothing_saved`, `test_permissions.py::test_sources_foreign_estimate_404`, `::test_apply_foreign_line_404`; tenancy section `estimates_catalog_lines.py` (ScopedRoute x2, resource `estimate_line_catalog`) |
+| AC9 | `test_from_catalog.py::test_add_to_sent_409` (empty and no-match states are frontend) |
+
+Frontend (docker, project hb-s2007): `npm run lint`, `typecheck`, `format:check` clean. New tests: 20 (`CatalogPickerSheet.test.tsx` 10, `CatalogSlots.test.tsx` 10). Full `npm test`: 986 passed, 1 unrelated flaky failure under load (`ProjectPeopleSection.test.tsx`), which passes when rerun alone.
+
+| AC | Tests |
+|---|---|
+| AC1 | `CatalogPickerSheet.test.tsx`: search and cost type filter via API; selection order and quantity strings; new group name; `CatalogSlots.test.tsx`: add posts with `base_version` and refreshes the sheet |
+| AC2 | `CatalogSlots.test.tsx`: shows "From catalog: <name>" and "(archived)" |
+| AC3 | `CatalogSlots.test.tsx`: hint "Catalog price is now $21.50", update posts once with `base_version` and clears the hint, 409 archived gives plain toast, no update button when read-only or archived, no hint for equal price |
+| AC4 | `CatalogSlots.test.tsx`: cost type label on catalog lines, nothing on hand-typed lines |
+| AC5 | `CatalogPickerSheet.test.tsx`: invalid quantity disables Add; rejected `onConfirm` keeps the sheet open with the error; `CatalogSlots.test.tsx`: 404 item gone shows plain wording |
+| AC6 | `CatalogSlots.test.tsx`: button hidden when read-only; no sources request or catalog info without `financials.view` |
+| AC8 | `CatalogPickerSheet.test.tsx`: full-width sheet (`w-full`), sticky search and footer, `min-h-11` rows, "Add N items" count, `groups=[]` + `allowNewGroup=false` hides the group picker. Not checked in a real browser at 375 px |
+| AC9 | `CatalogPickerSheet.test.tsx`: "Your catalog is empty" with link to `/catalog/items`; "No items match" |
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-13): APPROVE.** No blocking findings, 5 advisories. Full report: [docs/reviews/S2-007-review-1.md](../reviews/S2-007-review-1.md). The sheet write protocol, all-or-nothing rollback, tenancy (foreign item, estimate or line gives 404), permissions, Decimal money and quantity validation are all verified; 294 backend tests (catalog_lines plus tenancy) and 20 frontend tests pass, and typecheck and lint are clean. Advisories: A1 dead `or True` assertion in `test_price_hint.py:58`; A2 the "foreign group" case sends `uuid4()` rather than a real group from another org; A3 picker selections hidden by a search can block "Add" with no visible reason; A4 `LoadStarterSetSlot` has no context yet (S2-012); A5 no 375 px real-browser check (cover in the S2-014 E2E).
