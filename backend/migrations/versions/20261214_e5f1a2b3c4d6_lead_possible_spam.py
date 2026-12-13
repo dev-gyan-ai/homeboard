@@ -1,7 +1,7 @@
 """leads.possible_spam (S1-007: honeypot hits are kept as flagged leads)
 
 Revision ID: e5f1a2b3c4d6
-Revises: 8736c4be61d8
+Revises: e5a1c9d37b20
 Create Date: 2026-12-14 09:00:00.000000
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "e5f1a2b3c4d6"
-down_revision: str | None = "8736c4be61d8"
+down_revision: str | None = "e5a1c9d37b20"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

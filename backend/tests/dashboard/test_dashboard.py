@@ -2,6 +2,7 @@
 
 import pytest
 
+from app.modules.leads import service as leads_service
 from app.modules.leads.options import LeadStatus
 from app.modules.projects import service_people
 from tests.dashboard.conftest import (
@@ -29,6 +30,27 @@ async def test_leads_summary_counts_and_value(crew: Crew) -> None:
         body = (await c.get(LEADS_SUMMARY)).json()
     # Decimal sum, never a float: 0.10 + 0.20 is exactly "0.30"
     assert body == {"new_count": 1, "open_count": 3, "open_value": "0.30"}
+
+
+async def test_leads_summary_leaves_out_possible_spam(crew: Crew) -> None:
+    """S1-007: possible-spam leads from the public form are not counted on the home dashboard,
+    nor are they a reason to hide the getting-started card."""
+    ctx = await crew.ctx("owner")
+    await leads_service.system_create_inbound_lead(
+        crew.db,
+        organization_id=ctx.organization_id,
+        contact_id=None,
+        title="Bot",
+        address=None,
+        project_type=None,
+        notes=None,
+        possible_spam=True,
+    )
+    async with await crew.client("owner") as c:
+        body = (await c.get(LEADS_SUMMARY)).json()
+        started = (await c.get(GETTING_STARTED)).json()
+    assert body == {"new_count": 0, "open_count": 0, "open_value": "0.00"}
+    assert started["show"] is True
 
 
 async def test_leads_summary_empty_org(crew: Crew) -> None:
