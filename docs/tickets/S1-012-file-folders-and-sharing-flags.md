@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M9 Files and photos |
 | Size | M |
@@ -197,3 +197,9 @@ Round 1 fixes evidence: new tests `test_folders_concurrency.py::test_remove_fold
 Review: [`docs/reviews/S1-012-review-1.md`](../reviews/S1-012-review-1.md). 1 blocking, 6 advisory. Checks: pytest 1858 passed, web 692 passed, Playwright 24 passed.
 - **B1** `service_folders.py:414-447` `remove_folder`: the empty check doesn't lock the folder's file rows, so a `complete_upload` in flight (row locked during the storage HEAD) commits `ready` after the check and the `pending`→Unfiled update skips it. Reproduced with a probe: the folder is removed while a ready file stays inside it, so the file disappears from browsing and stays hidden from clients and subs. Fix: `SELECT … FOR UPDATE` the folder's live file rows before deciding, and add a concurrency test.
 - Advisory: A1 `get_download_link_for_audience` should require `project_id` before the portals use it (verified that no route calls the audience functions today); A2 fail-closed form of the visibility predicate; A3/A4 share-impact wording and confirming when the impact check failed; A5 mixed-flag parity case; A6 default-folder insert on every list once a default is skipped.
+
+### Round 2 (2026-12-12): APPROVE
+Review: [`docs/reviews/S1-012-review-2.md`](../reviews/S1-012-review-2.md). 0 blocking, 3 advisory. Checks: `pytest tests/files tests/tenancy` 462 passed; folder concurrency tests 3 runs, 5 passed each; web `src/features/files` 107 passed.
+- **B1 closed:** `remove_folder` locks the folder's live file rows `FOR UPDATE`; the round-1 probe now gets "refused" with the file still in the live folder, and the new two-session test fails on the pre-fix code (`'removed' == 'refused'`). Round-1 A1 to A5 done and tested; A6 not done (harmless).
+- Advisory: A1 lock order: dropping a file onto its own folder while that (non-empty) folder is removed deadlocks. Verified with a probe: Postgres aborts the remove (500), and no data changes. Fix: skip no-op moves or lock the folder before the file in `move_file`. A2 the folder predicate and missing `path_ids` entries still fail open, but this can't happen today. A3 round-1 A6.
+- The S5-009 AC14 and S6-010 AC30 project-membership ACs are sensible.
