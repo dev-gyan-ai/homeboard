@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M3 Projects (org-wide dashboard), M2 |
 | Size | S |
@@ -122,8 +122,17 @@ Every figure comes from a service that scopes by `ctx.organization_id` and appli
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+- **Backend** (`app/modules/dashboard/`): four read-only GET endpoints (`/dashboard/leads-summary`, `/follow-ups`, `/active-jobs`, `/getting-started`), no tables, no migration, no queries of its own. Services called: `leads.service.list_leads` (twice for the summary: `statuses=[NEW]` and `statuses=OPEN_STATUSES`, `limit=1`, reading `total_count` and `open_estimated_value_total`; once with no filter, `limit=1`, for getting-started), `leads.activity.service.count_follow_ups_due` and `list_follow_ups_due` (scope `mine`; both get one shared `now`; the list also holds the next 7 days, so items are filtered to the `overdue`/`today` buckets, first 5), `projects.service.list_active_jobs(limit=10)` and `org_has_projects`. `leads.manage` is checked by the service before `count_follow_ups_due` (S1-005 review A6). Contract value is copied only when `financials.view` and the key is set on the projects output. `open_value` uses `leads.schemas.MoneyTotal` (string, no overflow). Possible-spam exclusion (S1-007) comes for free once the leads service applies it.
+- **Frontend** (`features/home/`): `HomeDashboard` replaces the placeholder; one query hook per card (`enabled` only with the permission, `retry: false`), `CardFrame` gives each card a skeleton, its own error state with Retry and an error boundary. DOM order: Getting started, Follow-ups, Leads, Active jobs, Today's schedule, Overdue items, Cash due (financials.view only), System status. Edited `SystemStatusCard.test.tsx` (shared `mockResolvedValue` Response was consumed by the new card calls; now a fresh Response per call).
+- Deviation: "Upload plans" links to `/projects` and shows the hint text; shown only with `files.manage` plus a project view permission.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+- Backend: `tests/dashboard` 21 tests; full suite 1799 passed. ruff check, ruff format --check, mypy app and `mypy --explicit-package-bases -p tests.tenancy` clean.
+- Web: 685 passed (68 files), `features/home/HomeDashboard.test.tsx` 15 tests; lint, typecheck, format:check, gen:api + check:api clean. e2e typecheck clean.
+- Playwright full suite: 22 passed, 2 failed under machine load (contacts and project-people, desktop); both pass on rerun together with `home-dashboard.spec.ts`.
+- AC map: AC1 `test_leads_summary_counts_and_value`, `test_leads_endpoints_403_without_leads_manage`, FE "leads card" and "never calls endpoints"; AC2 `test_follow_ups_mine_only_max_five`, `test_follow_ups_use_org_today_not_utc`, FE follow-ups; AC3 `test_active_jobs_in_progress_only_ordered_limit_10`, `test_active_jobs_fields_and_client_names`, `test_field_sees_assigned_only_no_contract_value_key`, FE jobs; AC4 FE placeholders + Cash due hidden; AC5 `test_getting_started_*`, FE getting-started; AC6 `test_dashboard_isolation.py` (both directions) + tenancy section `dashboard.py`; AC7 `test_dashboard_under_2s`, FE skeleton and failing-card tests; AC8 FE DOM-order test (375 px check is by class: `grid-cols-1` below `md`, `min-h-11`; e2e checks no sideways scroll); AC9 FE empty states + e2e.
 
 ---
 
