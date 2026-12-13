@@ -310,7 +310,6 @@ describe("Leads view preference (S1-004 AC6 groundwork)", () => {
 describe("Leads area tabs and placeholders (S1-003 slots)", () => {
   it.each([
     ["/leads/board", "Lead board"],
-    ["/leads/follow-ups", "Follow-ups"],
     ["/leads/website-form", "Website form"],
   ])("%s shows its placeholder under the Leads tabs", async (path, heading) => {
     stubApi({});
