@@ -1,8 +1,4 @@
-import {
-  infiniteQueryOptions,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { infiniteQueryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
 import { api } from "@/api/client";
 import { unwrap, unwrapJson } from "@/api/errors";

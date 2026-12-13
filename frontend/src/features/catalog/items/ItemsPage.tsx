@@ -60,7 +60,10 @@ const searchSchema = z.object({
   q: z.string().trim().max(100).optional().catch(undefined),
   type: z.string().optional().catch(undefined),
   code: z.string().max(64).optional().catch(undefined),
-  archived: z.union([z.literal("1"), z.literal(1), z.literal(true)]).optional().catch(undefined),
+  archived: z
+    .union([z.literal("1"), z.literal(1), z.literal(true)])
+    .optional()
+    .catch(undefined),
   sort: z.enum(["name", "cost_code"]).optional().catch(undefined),
 });
 
@@ -432,7 +435,9 @@ function CostCodeLabel({ item }: { item: CatalogItem }) {
   return (
     <>
       <span className="font-mono">{item.cost_code.code}</span> {item.cost_code.name}
-      {item.cost_code.archived ? <span className="text-muted-foreground"> (archived code)</span> : null}
+      {item.cost_code.archived ? (
+        <span className="text-muted-foreground"> (archived code)</span>
+      ) : null}
     </>
   );
 }

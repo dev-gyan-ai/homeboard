@@ -140,7 +140,8 @@ describe("Items page (S2-004 AC3, AC11, AC12)", () => {
     let fail = true;
     stubApi({
       ...base,
-      [ITEMS]: () => (fail ? errorResponse(500, "server_error", "boom") : jsonResponse(page([mix]))),
+      [ITEMS]: () =>
+        fail ? errorResponse(500, "server_error", "boom") : jsonResponse(page([mix])),
     });
     await openPage();
     expect(await screen.findByText("We couldn't load the catalog items.")).toBeInTheDocument();

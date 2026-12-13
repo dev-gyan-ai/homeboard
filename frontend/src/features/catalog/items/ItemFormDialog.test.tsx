@@ -98,7 +98,9 @@ describe("Item form (S2-004 AC1, AC2, AC11, AC12)", () => {
     await fillValid(dialog);
     await userEvent.click(within(dialog).getByRole("button", { name: "Add item" }));
     expect(
-      await within(dialog).findByText("An item with this name already exists under this cost code."),
+      await within(dialog).findByText(
+        "An item with this name already exists under this cost code.",
+      ),
     ).toBeInTheDocument();
     expect(within(dialog).queryByText("raw server text")).not.toBeInTheDocument();
   });
