@@ -86,7 +86,7 @@ async def test_edit_and_archive_race_leaves_one_outcome(
                 await service.update_estimate_header(
                     db, ctx, estimate_id, EstimateHeaderUpdate(name="Edited", base_version=1)
                 )
-            except Exception as exc:  # noqa: BLE001 (either 404 or 409 is a valid loser)
+            except Exception as exc:
                 return type(exc).__name__
             return "ok"
 
@@ -95,7 +95,7 @@ async def test_edit_and_archive_race_leaves_one_outcome(
             ctx = await tenant_context(db, pm_id, org_id)
             try:
                 await service.archive_estimate(db, ctx, estimate_id, base_version=1)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 return type(exc).__name__
             return "ok"
 
