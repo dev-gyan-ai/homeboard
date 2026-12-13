@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | S |
@@ -151,11 +151,26 @@ AC11: `price_estimate`, `line_price`, the dataclasses and `PricingError` are the
 
 ## Build notes
 *(backend-dev / frontend-dev)*
+Files (all new): `backend/app/modules/estimates/pricing.py`, `backend/app/modules/estimates/pricing_schemas.py`, `backend/tests/estimates/pricing/test_pricing.py`, `backend/tests/estimates/pricing/test_pricing_property.py`. No endpoint, table, migration or frontend part (no OpenAPI change, so no client regeneration).
+
+Deviations (small):
+- `PricingError` has a subclass `TotalTooLargeError(PricingError)` with code `total_too_large` (error codes are class attributes in `AppError`); `PricingError` itself is `pricing_invalid`. Both are 422 with `details[{field, message, code}]`.
+- Input bounds are checked as validation too (quantity <= 999,999,999.999, unit cost <= 999,999,999,999.99), so absurd inputs give a clear `pricing_invalid` error before any arithmetic; line prices and every total are then checked against the 10^12 limit (`total_too_large`).
+- Line type and the two flags are type-checked as well (`is_included`, `is_taxable` must be real booleans).
+- The margin <= 100 check is a defensive `RuntimeError` instead of `assert` (ruff S101).
+- `line_price` validates its inputs the same way and raises `PricingError`.
 
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+Run in Docker from the worktree (project hb-s2003):
+- `ruff check . --fix` and `ruff format .`: clean. `mypy app`: no issues in 173 files.
+- `pytest tests/estimates`: 43 passed (42 unit tests in `test_pricing.py`, 1 property test over 500 seeded estimates in `test_pricing_property.py`).
+- `pytest` (full backend suite): 2142 passed, 0 failed.
+- AC to test: AC1 `test_line_cost_rounds_once`; AC2 `test_line_markup_example`, `test_tiny_markup`, `test_zero_override_beats_global`, `test_none_inherits_global`, `test_line_price_function`; AC3 `test_optional_*`, `test_alternate_never_counts`, `test_allowance_counts_and_is_reported`, `test_non_counted_lines_have_amounts`; AC4 `test_totals_are_sums_of_rounded_lines`, `test_group_totals_counted_only`; AC5 `test_tax_examples`, `test_tax_at_total_not_per_line`, `test_non_taxable_excluded`; AC6 `test_percent_example`, `test_zero_denominators`, `test_margin_never_above_100`; AC7 `test_rejects_*`, `test_collects_all_errors_named_by_line`; AC8 `test_empty_estimate_zeros`, `test_qty_zero`, `test_max_total_ok`, `test_over_limit_rejected`, `test_1000_lines_under_200ms`, `test_order_independent`; AC9 `test_rejects_floats_everywhere`, `test_no_float_in_results`, `test_output_strings`; AC10 `test_half_up_vs_bankers`, `test_grand_total_equals_groups_plus_tax`; AC11 `test_public_interface_importable`.
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-13): APPROVE.** No blocking findings, 6 advisory (A1: trailing-zero Decimals such as `19.990` are rejected as too precise, so document that callers must pass quantized values; A2: `-0.00` override echoed in `markup_pct_applied`; A3: `GroupTotalsOut` has no `group_key`; A4: line keys not checked for uniqueness; A5: `percent_of` has no type validation; A6: possible flakiness in the 200 ms timing test). All rounding, tax, inclusion, percent, bound and error-code rules match the ACs. Every AC maps to a test. I reran in Docker (hb-s2003): `pytest tests/estimates` 43 passed, and ruff and mypy were clean. Details: [docs/reviews/S2-003-review-1.md](../reviews/S2-003-review-1.md).
