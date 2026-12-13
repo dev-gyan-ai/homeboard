@@ -9,10 +9,9 @@ are `NotFoundError`. Contacts are reached only through `contacts.service` and pe
 `system_create_inbound_lead` is the one documented no-user function (S1-006 public form).
 """
 
-import re
 from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, date, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -35,7 +34,10 @@ from app.core.money import MONEY_SQL
 from app.core.pagination import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
-    InvalidCursorError,
+    cursor_date,
+    cursor_datetime,
+    cursor_decimal,
+    cursor_uuid,
     decode_cursor,
     encode_cursor,
 )
@@ -568,64 +570,23 @@ def _sort_value(sort: str, lead: Lead) -> str:
     return lead.created_at.isoformat()
 
 
-# What `_sort_value` writes, and nothing else (ASCII digits only, never `\d`):
-# - estimated_value: str() of a NUMERIC(14,2) Decimal ("1250.00"), or the null sentinel "-1";
-# - projected_sale_date: date.isoformat() ("2027-04-01");
-# - created_at: isoformat() of an asyncpg timestamptz, which is always UTC
-#   ("2026-12-12T10:00:00+00:00" or with 6 fractional digits).
-_CURSOR_MONEY_RE = re.compile(r"-?[0-9]{1,12}\.[0-9]{2}")
-_CURSOR_DATE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
-_CURSOR_MOMENT_RE = re.compile(
-    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{6})?\+00:00"
-)
-_CURSOR_MONEY_LIMIT = Decimal(10) ** 12  # NUMERIC(14,2): 12 integer digits
-
-
 def _parse_cursor(sort: str, cursor: str | None) -> tuple[Any, UUID] | None:
     """Turn a client cursor back into `(bound, last_id)` for the keyset WHERE clause.
 
-    Cursors are untrusted, and a value Python accepts can still fail later, at execute time, in
-    asyncpg or Postgres (a datetime pushed out of range by its offset, a decimal with an exponent
-    asyncpg can't encode, a value that overflows NUMERIC(14,2)): that would be a 500. So only the
-    exact formats `_sort_value` writes are accepted, every conversion the driver would do happens
-    here inside the `try`, and any failure is `InvalidCursorError` (422 `invalid_cursor`).
-
-    Later list modules should follow the same pattern (strict format match, then convert and
-    range-check locally) until `app.core.pagination` grows shared typed cursor parsers."""
+    Only the exact formats `_sort_value` writes are accepted (the shared strict parsers in
+    `app.core.pagination`): a NUMERIC(14,2) string or the null sentinel "-1", a date, or a UTC
+    timestamp. Anything else is `InvalidCursorError` (422 `invalid_cursor`)."""
     values = decode_cursor(cursor, arity=2)
     if values is None:
         return None
     raw, raw_id = values
-    if not isinstance(raw, str) or not isinstance(raw_id, str):
-        raise InvalidCursorError
-    try:
-        last_id = UUID(raw_id)
-        if sort == "estimated_value":
-            if raw != str(_NULL_VALUE_SENTINEL) and not _CURSOR_MONEY_RE.fullmatch(raw):
-                raise InvalidCursorError
-            value = Decimal(raw)
-            if (
-                not value.is_finite()
-                or abs(value) >= _CURSOR_MONEY_LIMIT
-                or value.quantize(Decimal("0.01")) != value
-            ):
-                raise InvalidCursorError
-            return literal(value, MONEY_SQL), last_id
-        if sort == "projected_sale_date":
-            if not _CURSOR_DATE_RE.fullmatch(raw):
-                raise InvalidCursorError
-            return literal(date.fromisoformat(raw), Date), last_id
-        if not _CURSOR_MOMENT_RE.fullmatch(raw):
-            raise InvalidCursorError
-        moment = datetime.fromisoformat(raw)
-        if moment.tzinfo is None:
-            raise InvalidCursorError
-        moment = moment.astimezone(UTC)
-        if not 1 <= moment.year <= 9998:
-            raise InvalidCursorError
-        return literal(moment, Lead.created_at.type), last_id
-    except (ValueError, OverflowError, InvalidOperation):
-        raise InvalidCursorError from None
+    last_id = cursor_uuid(raw_id)
+    if sort == "estimated_value":
+        value = _NULL_VALUE_SENTINEL if raw == str(_NULL_VALUE_SENTINEL) else cursor_decimal(raw)
+        return literal(value, MONEY_SQL), last_id
+    if sort == "projected_sale_date":
+        return literal(cursor_date(raw), Date), last_id
+    return literal(cursor_datetime(raw), Lead.created_at.type), last_id
 
 
 async def list_leads(

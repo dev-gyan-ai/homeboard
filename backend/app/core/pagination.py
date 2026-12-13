@@ -21,9 +21,10 @@ query without the organization filter.
 import base64
 import binascii
 import json
-import unicodedata
+import re
 from collections.abc import Sequence
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -31,6 +32,7 @@ from fastapi import Query
 from pydantic import BaseModel
 
 from app.core.errors import BusinessRuleError
+from app.core.text import has_forbidden_characters
 
 DEFAULT_LIMIT = 50
 MAX_LIMIT = 100
@@ -91,21 +93,76 @@ def decode_cursor(cursor: str | None, *, arity: int) -> list[Any] | None:
     for value in values:
         if value is not None and (isinstance(value, bool) or not isinstance(value, str | int)):
             raise InvalidCursorError
-        if isinstance(value, str) and _has_forbidden_characters(value):
+        # Tab, newline and carriage return stay allowed: a list may sort on multi-line text.
+        if isinstance(value, str) and has_forbidden_characters(value, multiline=True):
             raise InvalidCursorError
     return values
 
 
-# Control characters (Cc, including NUL) and lone surrogates (Cs). NUL makes Postgres fail with
-# "invalid byte sequence" and a lone surrogate can't be encoded as UTF-8, so either would be a 500
-# if it reached a query. Tab, newline and carriage return stay allowed: they are harmless in SQL
-# and a list may legitimately sort on multi-line text, whose cursors must keep working.
-_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cs"})
-_ALLOWED_CONTROLS = frozenset({"\t", "\n", "\r"})
+# --- Strict cursor value parsers --------------------------------------------------------------
+# `decode_cursor` only checks the shape. These convert one decoded value to its column type and
+# accept only the exact text `encode_cursor` writes (ASCII digits, never `\d`), so every
+# conversion the driver would do happens here, inside a `try`, and any failure is a 422
+# `invalid_cursor` instead of a 500 raised later by asyncpg or Postgres.
+_CURSOR_MOMENT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{6})?\+00:00"
+)
+_CURSOR_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+_CURSOR_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_CURSOR_DECIMAL = re.compile(r"-?[0-9]{1,12}\.[0-9]{2}")  # NUMERIC(14,2): 12 integer digits
+_CURSOR_INT = re.compile(r"-?[0-9]{1,18}")
 
 
-def _has_forbidden_characters(value: str) -> bool:
-    return any(
-        unicodedata.category(char) in _FORBIDDEN_CATEGORIES and char not in _ALLOWED_CONTROLS
-        for char in value
-    )
+def cursor_datetime(value: object) -> datetime:
+    """An aware UTC datetime from `datetime.isoformat()` of a UTC value (`+00:00`, microseconds
+    only when non-zero). Other offsets, `Z` and week dates are rejected."""
+    if not isinstance(value, str) or not _CURSOR_MOMENT.fullmatch(value):
+        raise InvalidCursorError
+    try:
+        moment = datetime.fromisoformat(value).astimezone(UTC)
+    except (ValueError, OverflowError):
+        raise InvalidCursorError from None
+    return moment
+
+
+def cursor_uuid(value: object) -> UUID:
+    """A UUID from its canonical lower-case hyphenated form (`str(UUID)`) only."""
+    if not isinstance(value, str) or not _CURSOR_UUID.fullmatch(value):
+        raise InvalidCursorError
+    try:
+        return UUID(value)
+    except ValueError:
+        raise InvalidCursorError from None
+
+
+def cursor_decimal(value: object) -> Decimal:
+    """A finite NUMERIC(14,2) value from `str(Decimal)`: exactly 2 decimals, at most 12 integer
+    digits (no exponent, `NaN`, `Infinity`, `+` sign or non-ASCII digits)."""
+    if not isinstance(value, str) or not _CURSOR_DECIMAL.fullmatch(value):
+        raise InvalidCursorError
+    try:
+        return Decimal(value)
+    except InvalidOperation:
+        raise InvalidCursorError from None
+
+
+def cursor_int(value: object, *, minimum: int = -(2**31), maximum: int = 2**31 - 1) -> int:
+    """An int (JSON number or its decimal string) within `[minimum, maximum]`; never a bool."""
+    if isinstance(value, str) and _CURSOR_INT.fullmatch(value):
+        value = int(value)
+    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+        raise InvalidCursorError
+    return value
+
+
+def cursor_date(value: object, *, minimum: date = date.min, maximum: date = date.max) -> date:
+    """A date from `date.isoformat()` (`YYYY-MM-DD`) within `[minimum, maximum]`."""
+    if not isinstance(value, str) or not _CURSOR_DATE.fullmatch(value):
+        raise InvalidCursorError
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        raise InvalidCursorError from None
+    if not minimum <= parsed <= maximum:
+        raise InvalidCursorError
+    return parsed

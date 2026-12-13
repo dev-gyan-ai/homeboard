@@ -41,6 +41,7 @@ from app.core.pagination import (
 )
 from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
+from app.core.text import has_forbidden_characters
 from app.modules.contacts.models import Contact
 from app.modules.contacts.schemas import (
     INVALID_CHARACTERS,
@@ -51,7 +52,6 @@ from app.modules.contacts.schemas import (
     ContactSummary,
     ContactType,
     ContactUpdate,
-    has_forbidden_characters,
 )
 from app.modules.orgs import service as orgs
 

@@ -1,6 +1,5 @@
 """Contacts request and response schemas."""
 
-import unicodedata
 from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
@@ -18,6 +17,7 @@ from pydantic_core import PydanticCustomError
 
 from app.core.errors import ErrorBody
 from app.core.pagination import CursorPage
+from app.core.text import has_forbidden_characters
 
 ContactType = Literal["client", "sub", "vendor"]
 
@@ -25,25 +25,8 @@ NAME_MAX = 120
 NOTES_MAX = 2000
 PHONE_PATTERN = r"^[0-9+().\-\s xX#]*$"
 
-
-# Control characters (Unicode category Cc, which includes NUL) and lone surrogates (Cs). NUL makes
-# Postgres fail with "invalid byte sequence" and a lone surrogate can't be encoded as UTF-8, so
-# either would otherwise surface as a 500 instead of a 422.
-_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cs"})
-# Multi-line fields (address, notes) may keep line breaks and tabs.
-_MULTILINE_ALLOWED = frozenset({"\n", "\r", "\t"})
 INVALID_CHARACTERS = "invalid_characters"
 INVALID_CHARACTERS_MESSAGE = "Remove unsupported characters."
-
-
-def has_forbidden_characters(value: str, *, multiline: bool = False) -> bool:
-    """True when `value` holds a control character or a lone surrogate. With `multiline`, line
-    breaks and tabs are allowed. Also used by the service for the search text."""
-    allowed = _MULTILINE_ALLOWED if multiline else frozenset()
-    return any(
-        unicodedata.category(char) in _FORBIDDEN_CATEGORIES and char not in allowed
-        for char in value
-    )
 
 
 def _clean(value: Any, *, multiline: bool) -> Any:
