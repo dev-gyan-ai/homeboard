@@ -761,15 +761,19 @@ async def mark_not_spam(
             phone=details.get("phone") or None,
             commit=False,
         )
-        db.add(
-            LeadContact(
-                organization_id=ctx.organization_id,
-                lead_id=lead.id,
-                contact_id=contact.id,
-                is_primary=True,
-                position=0,
+        # Contacts an Owner/PM already added to the flagged lead are kept as they are: the visitor's
+        # contact is linked only if it isn't there yet, and is primary only if no one else is.
+        links = await _links(db, ctx, lead.id)
+        if all(link.contact_id != contact.id for link in links):
+            db.add(
+                LeadContact(
+                    organization_id=ctx.organization_id,
+                    lead_id=lead.id,
+                    contact_id=contact.id,
+                    is_primary=not any(link.is_primary for link in links),
+                    position=max((link.position for link in links), default=-1) + 1,
+                )
             )
-        )
         if lead.status != LeadStatus.NEW.value:
             db.add(
                 LeadStatusChange(

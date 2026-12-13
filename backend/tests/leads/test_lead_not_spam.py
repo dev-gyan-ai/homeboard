@@ -103,6 +103,59 @@ async def test_existing_contact_with_that_email_is_linked_not_changed(
     assert audit.metadata_["contact_created"] is False
 
 
+async def test_lead_with_another_primary_keeps_it_and_adds_visitor_contact(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    """Review 2 B1: an Owner/PM may have added a contact to the flagged lead (Edit). Not spam
+    keeps that primary and links the visitor's contact after it, instead of a 500."""
+    org = await new_org(db_session, settings)
+    other = await contact(db_session, org.ctx, "Office Pick", email="pick@example.com")
+    lead_id = await _spam_lead(db_session, org, email="visitor@example.com")
+    db_session.add(
+        LeadContact(
+            organization_id=org.id, lead_id=lead_id, contact_id=other, is_primary=True, position=0
+        )
+    )
+    await db_session.flush()
+    async with await client_for(app, db_session, org.owner.id, org.id) as c:
+        res = await c.post(_url(lead_id))
+    assert res.status_code == 200
+    out = res.json()
+    assert [(x["contact_id"] == str(other), x["is_primary"]) for x in out["contacts"]] == [
+        (True, True),
+        (False, False),
+    ]
+    assert out["contacts"][1]["email"] == "visitor@example.com"
+    lead = await db_session.get(Lead, lead_id)
+    assert lead is not None
+    assert lead.possible_spam is False
+
+
+async def test_visitor_contact_already_linked_is_not_added_twice(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    org = await new_org(db_session, settings)
+    existing = await contact(db_session, org.ctx, "Hannah H.", email="hannah@example.com")
+    lead_id = await _spam_lead(db_session, org, email="hannah@example.com")
+    db_session.add(
+        LeadContact(
+            organization_id=org.id,
+            lead_id=lead_id,
+            contact_id=existing,
+            is_primary=False,
+            position=0,
+        )
+    )
+    await db_session.flush()
+    async with await client_for(app, db_session, org.owner.id, org.id) as c:
+        res = await c.post(_url(lead_id))
+    assert res.status_code == 200
+    assert [x["contact_id"] for x in res.json()["contacts"]] == [str(existing)]
+    lead = await db_session.get(Lead, lead_id)
+    assert lead is not None
+    assert lead.possible_spam is False
+
+
 async def test_not_flagged_lead_is_422_and_changes_nothing(
     app: FastAPI, db_session: AsyncSession, settings: Settings
 ) -> None:
