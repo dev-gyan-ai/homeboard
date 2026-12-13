@@ -41,3 +41,15 @@
 | A2 carry (2): no real lead silently lost | yes | 429 over the cap (round 1 B1 closed). |
 | Not spam (decided 2026-12-12) | partly | Permissions, tenancy, race, audit, an existing contact left unmodified, the status reset and header parsing are tested. **Not covered:** a flagged lead that already has contacts. It fails with a 500 (B1). |
 | Spam excluded from counts (S1-014 inputs) | yes | `test_leads_possible_spam.py`, `test_possible_spam_leads_are_not_in_list_or_counts`. |
+
+## Round 3 (focused B1 re-check)
+| Field | Value |
+|---|---|
+| Verdict | **APPROVE** (B1 closed; no new blocking findings) |
+| Commit | `ee8ed2e` (`git show ee8ed2e`) |
+| Reviewed | 2026-12-12 (focused re-check of round 2 B1 only) |
+| Checks run | worktree `hb-s1007`: `docker compose run --rm api pytest -q tests/leads/test_lead_not_spam.py tests/tenancy` → **214 passed** (212 before plus the 2 new tests). Reviewer probe (a temporary test run on a copy of `/srv/backend` inside the container; nothing written to the repo): (a) PATCH `contacts=[{other, is_primary: true}]` onto a flagged lead, then `POST /not-spam` → **200**, `possible_spam = false`, contacts `[(pick@…, primary), (visitor@…, not primary)]`, DB positions `[0, 1]`, one primary. (b) PATCH the contact whose email is in the notes onto the flagged lead, then `POST /not-spam` → **200**, exactly one `LeadContact` row (no `uq_lead_contacts_lead_contact` error). |
+
+- **B1 closed.** `mark_not_spam` (`backend/app/modules/leads/service.py:764-776`) now loads the current links with the tenant-scoped `_links(db, ctx, lead.id)` after the `FOR UPDATE` lock on the lead. It adds a `LeadContact` only when the resolved contact isn't linked yet, with `is_primary = not any(existing primary)` and `position = max(position) + 1` (0 when there are none). Existing links are never modified or deleted. There is no new 422 code, so `NotSpamButton`'s mapping (round 2 A3) is unaffected. The happy path (no links: primary at position 0) is unchanged and still covered by the existing tests.
+- **Tests:** `test_lead_with_another_primary_keeps_it_and_adds_visitor_contact` (other primary kept, visitor contact added second and not primary, flag cleared) and `test_visitor_contact_already_linked_is_not_added_twice` (no duplicate link, flag cleared). Both would fail against `8c46bf9` (500 from the unique indexes).
+- **Advisory (A4, new, optional):** the audit metadata still records `contact_id` and `contact_created` but not whether a link was added. If the support trail ever needs to tell "linked now" from "already linked", add `contact_linked: bool`. No change is required for this ticket.
