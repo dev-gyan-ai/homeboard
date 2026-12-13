@@ -143,6 +143,9 @@ async def process_media(db: AsyncSession, *, organization_id: UUID, file_id: UUI
     ).scalar_one_or_none()
     if row is None:
         return
+    if row.media_attempts >= MAX_ATTEMPTS:  # earlier runs crashed or timed out: give up
+        await _mark_failed(db, organization_id, file_id)
+        return
     row.media_attempts = row.media_attempts + 1
     attempts = row.media_attempts
     size_bytes, storage_key, uploaded_at = row.size_bytes, row.storage_key, row.uploaded_at
@@ -173,6 +176,12 @@ async def process_media(db: AsyncSession, *, organization_id: UUID, file_id: UUI
         await db.rollback()
         await _mark_failed(db, organization_id, file_id)
     except storage.StorageUnavailableError:
+        await db.rollback()
+        if attempts >= MAX_ATTEMPTS:
+            await _mark_failed(db, organization_id, file_id)
+            return
+        raise
+    except Exception:
         await db.rollback()
         if attempts >= MAX_ATTEMPTS:
             await _mark_failed(db, organization_id, file_id)

@@ -89,6 +89,8 @@ def make_derivatives(path: Path) -> Derivatives:
     Image.MAX_IMAGE_PIXELS = MAX_IMAGE_PIXELS
     try:
         with Image.open(path) as opened:
+            if opened.width * opened.height > MAX_IMAGE_PIXELS:
+                raise MediaDecodeError("TooManyPixels")
             taken_on = _taken_on(opened)
             opened.draft("RGB", (PREVIEW_SIZE, PREVIEW_SIZE))  # JPEG: decode at reduced size
             upright = ImageOps.exif_transpose(opened)

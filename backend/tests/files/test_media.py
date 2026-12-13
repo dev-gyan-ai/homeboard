@@ -426,3 +426,41 @@ async def test_job_filters_by_organization(
         db_session, organization_id=org_b.organization_id, file_id=row.id
     )
     assert (await _row(db_session, row.id)).media_attempts == 0
+
+
+async def test_row_at_max_attempts_is_failed_without_download(
+    monkeypatch: pytest.MonkeyPatch, db_session: AsyncSession, org_a: FilesOrg
+) -> None:
+    """Earlier runs crashed or timed out (counted before the work): the redelivery gives up."""
+
+    async def never(key: str, *, max_bytes: int) -> Any:
+        pytest.fail("must not download")
+
+    monkeypatch.setattr(storage, "download_to_temp", never)
+    row = await make_ready_file(db_session, org_a.ctx, org_a.project_id, name="x.jpg")
+    row.media_attempts = 3
+    await db_session.commit()
+    await service_media.process_media(
+        db_session, organization_id=org_a.organization_id, file_id=row.id
+    )
+    assert (await _row(db_session, row.id)).media_status == "failed"
+
+
+async def test_unexpected_error_on_last_attempt_is_final(
+    monkeypatch: pytest.MonkeyPatch, db_session: AsyncSession, org_a: FilesOrg
+) -> None:
+    async def boom(key: str, *, max_bytes: int) -> Any:
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(storage, "download_to_temp", boom)
+    row = await make_ready_file(db_session, org_a.ctx, org_a.project_id, name="x.jpg")
+    organization_id = org_a.organization_id
+    for _ in range(2):
+        with pytest.raises(RuntimeError):
+            await service_media.process_media(
+                db_session, organization_id=organization_id, file_id=row.id
+            )
+        assert (await _row(db_session, row.id)).media_status == "none"
+    await service_media.process_media(db_session, organization_id=organization_id, file_id=row.id)
+    after = await _row(db_session, row.id)
+    assert (after.media_status, after.media_attempts) == ("failed", 3)

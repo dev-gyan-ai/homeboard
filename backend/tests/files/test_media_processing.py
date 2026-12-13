@@ -98,3 +98,17 @@ async def test_no_exif_uses_the_org_local_upload_date(
     await db_session.commit()
     row = await _process(db_session, org_a, when)
     assert row.photo_date == date(2024, 1, 1)
+
+
+def test_pixel_limit_is_hard_between_one_and_two_times(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pillow only errors above 2x its limit; ours rejects anything over 1x (B1). The decode must
+    not even start."""
+    monkeypatch.setattr(media_processing, "MAX_IMAGE_PIXELS", 100)  # the 12x12 image is 1.44x
+    path = _write(tmp_path, image_bytes(size=(12, 12)))
+    monkeypatch.setattr(Image.Image, "draft", lambda *a, **k: pytest.fail("decode started"))
+    with Image.open(path) as probe:
+        assert 100 < probe.width * probe.height <= 200
+    with pytest.raises(media_processing.MediaDecodeError):
+        media_processing.make_derivatives(path)

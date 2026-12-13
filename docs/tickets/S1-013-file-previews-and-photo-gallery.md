@@ -152,6 +152,15 @@ Built as designed; no migration (all columns exist since S1-011). Deviations and
 - **Viewer extras:** Zoom in/out buttons on images (keyboard users cannot pinch); the HEIC original is never shown inline (browsers can't decode it), so a HEIC without derivatives shows "Preview not ready yet" with Download. Tapping the dark area closes the viewer (ignored after a swipe/pan).
 - **Not done / limits:** the manual 375 px phone check (AC10) is covered by Playwright on a 375 px touch viewport (`mobile-chromium`), not by a physical phone. Scanned PDFs with JPEG 2000/JBIG2 images may render blank (no WebAssembly, by decision); Download still works.
 
+### Review round 1 fixes
+
+- **B1:** `make_derivatives` rejects any image with `width * height > MAX_IMAGE_PIXELS` right after `Image.open` (before EXIF, draft or decode) with `MediaDecodeError`, so the job marks it `failed` (no preview) at once, without retry. Pillow's own bomb check only errors above 2x the limit. The limit stays 120 MP.
+- **B2:** `process_media` counts the attempt and commits it before any download or decode, so a hard kill still counts. On entry, a row already at `MAX_ATTEMPTS` is marked `failed` and the job stops (no download). Any unexpected `Exception` on the last attempt is final (`failed`, no re-raise); earlier attempts re-raise so the queue retries.
+- **A1:** not changed. TanStack v5 has no per-page refetch for infinite queries, and with B2 polling always ends; a first-page-only poll would need a separate query.
+- **A2:** noted. Confirm `FileOut` carries nothing builder-only before M13/M14 use the audience functions.
+- **A3:** `docs/constitution/tech-stack.md` (the PDF row still mentions `isEvalSupported: false`) is the CTO's file and was not touched; the CTO should reword it.
+- **A4:** noted. An RGBA PNG at 120 MP peaks around 1.3 GB; the function memory setting must be sized for it, or the limit lowered (CTO).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
@@ -172,6 +181,8 @@ Backend (`docker compose run --rm api pytest`): see the report; media tests are 
 | AC11 | FE `PhotosView.test.tsx` ("No photos yet. Take the first one." with the camera button; "No photos in this folder") |
 | AC12 | FE `FileViewer.test.tsx` (alt text, Tab stays in the dialog and reaches every control, focus returns to the opener), `PhotosView.test.tsx` (alt text); e2e (Escape returns focus) |
 
+
+Review round 1 fixes: `test_media_processing.py::test_pixel_limit_is_hard_between_one_and_two_times` (B1); `test_media.py::test_row_at_max_attempts_is_failed_without_download` and `::test_unexpected_error_on_last_attempt_is_final` (B2).
 
 ---
 
