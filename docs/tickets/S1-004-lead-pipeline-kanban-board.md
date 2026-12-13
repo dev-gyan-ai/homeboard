@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM |
 | Size | M |
@@ -162,3 +162,5 @@ Review: [`docs/reviews/S1-004-review-2.md`](../reviews/S1-004-review-2.md). 0 bl
 - A3 and A5 are fixed. A6 is only partly fixed: focus returns after "Move to" on desktop.
 - New advisory: **A8**: on a phone the focus target stays set after a move to a stage that isn't shown, and focus later jumps from the tapped stage button to the card. **A9**: focus does not return to the card after the Lost dialog (it ends on `<body>`), although the Build notes say it does.
 - A1, A2, A4, A7, A8 and A9 remain advisory follow-ups.
+
+**Merged** as PR #33 (11f1689) on 2026-12-12, after CI passed. CI e2e first failed on mobile public-form tests: the public form allows 5 submissions per IP per 10 minutes, and all e2e tests share one IP. Fixed in the same PR: tests that send the form clear the per-IP counters first (`e2e/tests/rate-limits.ts`).
