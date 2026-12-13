@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -169,11 +169,29 @@ No HTTP route for re-pointing (Sprint 3 calls the service inside its conversion 
 
 ## Build notes
 *(backend-dev / frontend-dev)*
+**Backend (backend-dev, 2026-12-13)**
+- Migration `20261215_a2b4c6d8e0f1_estimates.py` (down_revision `e5f1a2b3c4d6`, the head at build time; the orchestrator re-points it at merge). Add-only: table `estimates` with every column, CHECK, unique and partial index from the design; `alembic check` clean, downgrade drops the table.
+- `estimates/header/{models,schemas,service,router}.py`: six routes, service functions and helpers as designed (`visible_estimates_clause`, `lock_estimate_for_update`, `to_estimate_out`, `attach_lead_estimates_to_project`, `system_attach_lead_estimates_to_project`, `list_estimates_for_parent`, `get_accepted_estimates`, `get_estimate`). Error codes `estimate_locked`, `estimate_stale`, `estimate_not_archivable` (409) and `owner_required` (422, `body.lead_id`).
+- Tenancy section `tests/tenancy/sections/estimates_core.py` (resources `estimate`, `estimate_by_project`, scoped route proof, attach action). API client regenerated (`frontend/src/api/schema.d.ts`).
+- Deviations: (1) the "exactly one owner" rule is checked in the service (422 `owner_required`, field `body.lead_id`) instead of a schema model validator, so service callers get it too. (2) `base_version` is strict positive int up to 2^31-1 (422 otherwise). (3) A header edit that changes nothing writes no audit row and does not bump `lock_version`. (4) Archiving also bumps `lock_version`. (5) Attach lets archived and Won leads through (`get_lead_refs` presence); archived estimate rows move too.
+- For frontend: editor path `/estimates/{id}` returns `editable`, `lock_version` (send as `base_version`), 409 codes above; `owner.type` is `lead` or `project`.
+
+**Frontend (frontend-dev, 2026-12-13)**
+- `features/estimates/header/`: `queries.ts` (estimate, owner list, create, header update, archive; update and archive always send `base_version` from the cached `lock_version`; a 409 `estimate_stale` shows a toast "This estimate changed, reload to continue" with a Reload action that refetches; `estimateErrorMessage` maps `estimate_locked`, `estimate_not_archivable`, 403 and 404 to plain wording), `schema.ts` (name 1..120, percent via `percentInputSchema`), `EstimateHeaderForm` (name and global markup; read-only text when `editable` is false; sends changed fields only), `ArchiveEstimateButton` (confirm dialog), `EstimateStatusChip`, `testData.ts`.
+- `owner/OwnerEstimatesList` (loading, error with Try again, empty "No estimates yet", cards below `md` and aligned rows from `md`, 44 px links, create actions only with `estimates.manage`), `CreateEstimateDialog` (name defaults to "Estimate", full screen below `md`, opens the editor on success), `LeadEstimatesSlot`, `ProjectEstimatesTab`.
+- `editor/EstimateEditorPage`: heading with the estimate name, owner link (lead or project), version, status chip, header form and Archive (editable Draft v1 with `estimates.manage`). Body, totals and slots untouched. Tax rate is not placed here (S2-008).
+- Deviations: `StartFromTemplateSlot` is rendered without the `owner` prop because its S2-001 stub type is `Record<string, never>`; S2-010 adds the prop and passes it. Updated three S2-001/S1-003 tests that asserted the old placeholders (`s2Placeholders.test.tsx` editor frame, `projectFrame.test.tsx` Estimate tab, `LeadDetail.test.tsx` Estimates section) and gave `LeadDetail.test.tsx` a default empty estimates list. 375 px layout is by classes only: not checked in a browser.
 
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+- Docker: `ruff check .` and `ruff format .` clean; `mypy app` clean; `alembic upgrade head`, `downgrade -1`, `upgrade head` ok; `alembic check` no drift.
+- Full `pytest` before the final fixes: 2146 passed, 5 failed (all in my new tests and the tenancy route registration, fixed), 1 setup error in `tests/contacts/test_contacts_api.py` (unrelated flake). Final run of `tests/estimates tests/tenancy tests/contacts/test_contacts_api.py tests/test_migrations.py tests/test_module_wiring.py`: 338 passed.
+- AC1 -> `test_estimates_api.py::test_create_on_lead_is_v1_draft_defaults`, `::test_create_on_project`, `::test_name_default_and_120`. AC2 -> `::test_owner_exactly_one`, `::test_check_constraint`, `::test_several_estimates_per_owner`. AC3 -> `test_attach.py` (all). AC4 -> `test_estimates_interface.py`. AC5 -> `::test_owner_lists_latest_newest_first_hides_archived`, `::test_list_unknown_parent_404`. AC6 -> `::test_header_update_draft_only`, `::test_percent_rules`, `::test_header_audit_old_new`, `::test_stale_base_version_409`, `::test_service_percent_change_calls_totals`, `test_estimates_concurrency.py`. AC7 -> `::test_archive_draft_v1`, `::test_archive_sent_409`, `::test_archive_draft_v2_409`, `::test_archived_row_kept`. AC8 -> `test_estimates_permissions.py`. AC9 -> `::test_other_org_gets_404_everywhere`, `::test_create_on_foreign_lead_or_project_404`, tenancy `estimate*` resources. AC10, AC11 -> frontend.
+- Frontend (Docker): `npm run lint` clean, `npm run typecheck` clean, `npm test` 890 tests: the last full run had only the 4 `LeadDetail.test.tsx` failures (old placeholder text, unstubbed estimates list), fixed and re-run (estimates 33 passed, `LeadDetail.test.tsx` 18 passed, `projectFrame.test.tsx` and `s2Placeholders.test.tsx` passed). A first full run under load showed unrelated timing failures (for example `PhotosView`) that did not recur.
+- AC1 -> `OwnerEstimatesList.test.tsx` "defaults the name to Estimate, posts the project owner and opens the editor", `LeadEstimatesSlot.test.tsx`. AC5 -> `OwnerEstimatesList.test.tsx` (name, version, status, total, updated, links). AC6 -> `EstimateEditorPage.test.tsx` (changed fields and `base_version`, markup validation, stale toast with Reload, locked wording, read-only for sent and Office). AC7 -> `EstimateEditorPage.test.tsx` (archive with `base_version`, refused archive, no Archive on sent). AC8 -> Office read-only and no create controls; no Estimates section without permission (`LeadEstimatesSlot.test.tsx`). AC10 -> 44 px links and single-column full-screen dialog (class assertions; manual 375 px check not done). AC11 -> `OwnerEstimatesList.test.tsx` empty state with and without the action.
 
 ---
 
 ## Review
 *(code-reviewer)*
+**Round 1 (code-reviewer, 2026-12-13): APPROVE.** 0 blocking, 8 advisory. See [`docs/reviews/S2-005-review-1.md`](../reviews/S2-005-review-1.md). The tenancy, permission, money, locking, attach and audit checks hold, and `tests/estimates/header` passes again in Docker (41 passed). Worth deciding before S2-006: whether estimates on archived projects should stay editable (A1), and the `base_version` fallback when the cache is missing (A2). Before the merge: the manual 375 px check (A8).

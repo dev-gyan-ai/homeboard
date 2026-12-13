@@ -1,7 +1,8 @@
 import { screen, within } from "@testing-library/react";
 import { stubApi } from "@/test/api";
 import { signedInAs } from "@/test/orgs";
-import { renderRoute } from "@/test/render";
+import { jsonResponse, renderRoute } from "@/test/render";
+import { makeEstimate } from "./header/testData";
 
 const ID = "0198f0a0-0000-7000-8000-000000000042";
 
@@ -47,6 +48,10 @@ describe("Sprint 2 placeholder screens (S2-001 AC2)", () => {
   );
 
   it("the estimate editor frame has a back link, heading, body and totals area", async () => {
+    stubApi({
+      [`GET /api/v1/estimates/${ID}`]: () =>
+        jsonResponse(makeEstimate({ id: ID, name: "Estimate" })),
+    });
     renderRoute(`/estimates/${ID}`, signedInAs("project_manager"));
     expect(await screen.findByRole("heading", { level: 1, name: "Estimate" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to estimates" })).toHaveAttribute(

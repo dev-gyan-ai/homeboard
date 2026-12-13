@@ -44,6 +44,8 @@ async function openDetail(
     [`GET ${leadPath()}/timeline`]: () => jsonResponse([]),
     [`GET ${leadPath()}/follow-up`]: () =>
       jsonResponse({ follow_up: null, org_today: "2026-12-12" }),
+    // S2-005: the lead's Estimates section.
+    [`GET ${leadPath()}/estimates`]: () => jsonResponse([]),
     [STATUS]: async (request) => {
       const body = (await request.clone().json()) as {
         status: Lead["status"];
@@ -275,9 +277,13 @@ describe("Lead detail (S1-003 AC5 to AC7)", () => {
 
 describe("Estimates section (S2-001 AC4)", () => {
   it.each(["owner", "project_manager"] as const)("is shown to %s", async (role) => {
-    await openDetail(makeLead(), {}, signedInAs(role));
+    await openDetail(
+      makeLead(),
+      { [`GET ${leadPath()}/estimates`]: () => jsonResponse([]) },
+      signedInAs(role),
+    );
     expect(screen.getByRole("heading", { level: 2, name: "Estimates" })).toBeInTheDocument();
-    expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
+    expect(await screen.findByText("No estimates yet")).toBeInTheDocument();
   });
 
   it("is absent when the role holds neither estimates.manage nor financials.view", async () => {
