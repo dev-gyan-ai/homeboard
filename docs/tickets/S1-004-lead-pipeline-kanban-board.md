@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM |
 | Size | M |
@@ -103,8 +103,36 @@ If a backend change turns out to be needed (for example 6 calls prove too slow),
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+Frontend-only as designed, plus one backend test (AC9). No endpoint, table, migration or registry change; `gen:api` produced no diff.
+
+Files: `frontend/src/features/leads/board/` (`BoardPage`, `Board`, `BoardColumn`, `BoardCard`, `BoardFilters`, `boardQueries`, `useBoard`, `useMoveLead`, tests, `testData`), `e2e/tests/lead-board.spec.ts`, `backend/tests/leads/test_leads_permissions.py` (one test), `frontend/src/features/leads/LeadsPage.test.tsx` (two S1-003 placeholder assertions updated).
+
+Deviations:
+- **Query keys:** columns use `["org", orgId, "leads", "board", status, filters]`, not the `"list"` segment the approach named. The list uses infinite queries under `"list"`; a plain page under the same key (for example `?status=won`) would collide in the cache. The key is still under the leads prefix, so every lead mutation refreshes the board.
+- **"Show all":** Won and Lost always show it (when they hold leads); open columns only when `total_count` exceeds the loaded cards. The link carries `view=list` (without it the list would redirect back to the remembered board) and the board filters.
+- **Lost reason dialog:** closes on confirm and the move is optimistic; a failure restores the card and shows the toast, not an error inside the dialog.
+- **Mobile stage selector** is a row of buttons (label plus count) that renders only below `md` (via `useMediaQuery`), with one column rendered at a time; swipe is not implemented.
+- **Pending totals:** columns touched by an in-flight move are dimmed (`useMutationState`); no money arithmetic in JavaScript.
+- AC2 backend case already existed (`test_leads_list.py::test_totals_cover_filtered_leads_and_open_excludes_won_and_lost`, 0.10 + 0.20 = `0.30` with a status filter), so no new test; AC9 test added.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+| AC | Test |
+|---|---|
+| AC1 | `Board.test.tsx` "AC1: six columns in order..."; e2e `lead-board.spec.ts` |
+| AC2 | `Board.test.tsx` "AC2: the header shows the count and the server's exact total"; backend `test_leads_list.py::test_totals_cover_filtered_leads_and_open_excludes_won_and_lost` |
+| AC3 | `Board.test.tsx` Move to, rejected move (card restored, toast), drop on a column, Lost reason dialog; e2e move and reload |
+| AC4 | `Board.test.tsx` "AC4: cards keep the server's newest-first order" (also asserts only the moved lead's status request is sent in the AC3 move test) |
+| AC5 | `BoardCard.test.tsx`; e2e (public-form lead shows New, cleared after opening) |
+| AC6 | `boardRoute.test.tsx` (remembered board, stored filters restored and sent, URL filters win), `LeadsPage.test.tsx` redirect |
+| AC7 | `Board.test.tsx` "AC7: Won and Lost ask for 20 cards..." |
+| AC8 | `boardRoute.test.tsx` "AC8" (Office and Field: not allowed, no lead request); backend 403 in S1-003 `test_leads_permissions.py` |
+| AC9 | `test_leads_permissions.py::test_status_move_foreign_lead_404` |
+| AC10 | `Board.test.tsx` phone describe (selector, one column, no `draggable`, 44 px controls); e2e on `mobile-chromium` (no horizontal scroll) |
+| AC11 | `Board.test.tsx` AC11 tests ("No leads here", "Add your first lead") |
+
+Results (in Docker): backend ruff, ruff format, mypy app, mypy tests.tenancy clean; full pytest 1975 passed; web vitest 768 tests (new: 16 in `leads/board`), lint, typecheck, format:check clean, `gen:api` no diff and `check:api` up to date; e2e typecheck clean; `lead-board.spec.ts` passes on desktop and mobile. Full Playwright (`--workers=1`): 33 passed, 1 skipped, 2 failed (`public-lead-form.spec.ts` on `mobile-chromium`, a spec this ticket does not touch); the same spec passed 9 of 9 when rerun alone. One `FolderNav.test.tsx` phone test failed once in the full web run and passed on rerun (untouched by this ticket).
 
 ---
 
