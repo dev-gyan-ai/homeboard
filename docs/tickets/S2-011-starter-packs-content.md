@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 (seed data for M1 onboarding) |
 | Size | M |
@@ -107,11 +107,26 @@ seeding/packs/
 
 ## Build notes
 *(backend-dev / frontend-dev)*
+**Build notes (backend-dev, 2026-12-13)**
+- New: `backend/app/modules/seeding/packs/` with `__init__.py` (PACKS, get_pack, PackId re-export), `schema.py` (dataclasses, `PackId`, `validate_pack`, `default_taxable`), `_library.py` (shared cost codes and items so shared keys are identical by construction), `home_builder.py`, `remodeler.py`, `specialty.py`, `expected_totals.json`, `released_keys.json`.
+- Sizes: home builder 17 divisions / 61 codes / 75 items; remodeler 15 / 54 / 70; specialty 14 / 43 / 30. Templates: "New home, single family" (13 groups, 52 lines), "Kitchen remodel" (12 groups, 35 lines, 3 allowances, 2 optional), "Roof replacement" (4 groups, 15 lines). All: global markup 20.00, tax 0.00.
+- Kitchen remodel under the S2-003 rules: cost 220975.00, markup 44195.00, price/grand total 265170.00, tax 0.00, margin 16.67 %, markup 20.00 %. New home grand total 745980.00; roof 23722.80 (in `expected_totals.json`).
+- Deviation: `PackId` is defined in `schema.py` (to avoid a circular import) and re-exported from `packs/__init__.py`; `from app.modules.seeding.packs import PackId` works as designed. Division `02` is shared and named "Site work and demolition" (home builder children 02-100..300, remodeler 02-400/500) so the global `code:<code>` keys stay identical across packs. Specialty codes use letter prefixes (LAB, MAT, ...), items use `item:trade-*` slugs.
+- The engine-based total tests (`test_kitchen_remodel_exact`, `test_every_template_matches_expected_totals_json`) are skipped with reason "needs S2-003" until `app.modules.estimates.pricing.price_estimate` exists (they un-skip by themselves; they use `PricingLine`/`PricingSettings` exactly as in the S2-003 design). Until then the literals are also checked against an independent reference implementation of the S2-003 rules inside `test_totals.py`.
+- The human should review the Kitchen remodel numbers before the demo (the demo quotes 265,170.00).
+
 
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+- `docker compose run --rm api ruff check . && ruff format --check . && mypy app`: clean.
+- `docker compose run --rm api pytest`: 2127 passed, 2 skipped (the two "needs S2-003" tests); `tests/seeding/packs`: 28 passed, 2 skipped.
+- AC map: AC1 `test_packs.py::test_three_packs_with_ids_names_descriptions_content`; AC2 `test_consistency.py::test_codes`; AC3 `::test_items`; AC4 `::test_templates`; AC5 `test_totals.py::test_kitchen_literals_match_json_reference_and_bounds` (+ engine tests, skipped until S2-003); AC6 `::test_number_limits`, `::test_group_names_non_empty`, `::test_load_and_validate_under_1s`, `::test_validate_pack_detects_problems`; AC7 `test_keys.py` (4 tests); AC8 `test_content_quality.py` (3 tests); AC9 `test_packs.py::test_no_db_or_router_imports`.
 
 ---
 
 ## Review
 *(code-reviewer)*
+**Round 1 (light review, 2026-12-13): APPROVE.** 0 blocking, 6 advisory findings. See [docs/reviews/S2-011-review-1.md](../reviews/S2-011-review-1.md).
+- Schema, global stable keys and `released_keys.json` (336 keys) match the content and the design. Every template has tax 0.00 per DR-0028, the taxable flags follow the default rule, and no floats are used.
+- I recomputed the Kitchen remodel by hand: cost 220,975.00, markup 44,195.00, grand total 265,170.00, margin 16.67%. These match the literals and the JSON, and the engine tests passed against PR #36.
+- Advisory: make the released-keys check two-way (A1); remove the S2-003 `skipif` once S2-003 is on `main` (A2); avoid `importlib.reload` in the timing test (A3); check the tax type of the "installed" material items during the builder sanity check (A4); correct the build note that says the specialty pack has 14 divisions (it has 12) (A5); the human still needs to review the kitchen pricing before the demo (A6).
