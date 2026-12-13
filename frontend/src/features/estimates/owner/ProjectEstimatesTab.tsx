@@ -1,10 +1,13 @@
-import { PlaceholderPage } from "@/components/PlaceholderPage";
+import { OwnerEstimatesList } from "./OwnerEstimatesList";
 
-/** The project's Estimate tab (S2-001 placeholder, replaced by S2-005). */
+/** The project's Estimate tab (S2-005 AC1, AC5). */
 export function ProjectEstimatesTab({ projectId }: { projectId: string }) {
   return (
-    <div data-project-id={projectId}>
-      <PlaceholderPage title="Estimates" level={2} />
-    </div>
+    <section aria-labelledby="project-estimates" className="flex min-w-0 flex-col gap-3">
+      <h2 id="project-estimates" className="text-lg font-semibold">
+        Estimates
+      </h2>
+      <OwnerEstimatesList owner={{ type: "project", id: projectId }} />
+    </section>
   );
 }

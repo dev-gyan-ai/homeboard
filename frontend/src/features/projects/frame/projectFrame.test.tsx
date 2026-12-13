@@ -14,6 +14,7 @@ function stubProject(project = makeProject()) {
     [`${GET}/overview`]: () => jsonResponse(makeOverview(project)),
     // S1-011: the Files tab lists the project's files.
     [`${GET}/files`]: () => jsonResponse({ items: [], next_cursor: null }),
+    [`${GET}/estimates`]: () => jsonResponse([]),
   });
 }
 
@@ -94,10 +95,10 @@ describe("project-detail frame (S1-001 AC3)", () => {
     expect(names()).toEqual(["Overview", "Files"]);
   });
 
-  it("the Estimate tab opens its placeholder; Field opening it directly is not allowed (S2-001 AC3)", async () => {
+  it("the Estimate tab lists estimates; Field opening it directly is not allowed (S2-001 AC3)", async () => {
     stubProject();
     const first = renderRoute(`/projects/${projectId}/estimate`, signedInAs("project_manager"));
-    expect(await screen.findByText("Coming soon in this sprint")).toBeInTheDocument();
+    expect(await screen.findByText("No estimates yet")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Estimate" })).toHaveAttribute("aria-current", "page");
     first.unmount();
     renderRoute(`/projects/${projectId}/estimate`, signedInAs("field"));
