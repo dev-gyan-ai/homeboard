@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M3 Projects (job dashboard) |
 | Size | M |
@@ -113,8 +113,36 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+- Backend: `schemas_overview.py` (`TimelineState`, `ProjectTimelineOut`, `ProjectOverviewOut`), `service_overview.py` (pure `compute_timeline`, `get_overview` built from `projects.get_project`, `service_people.get_people`, `orgs.org_today`), route `GET /api/v1/projects/{project_id}/overview` in `router_overview.py` (already included by `router.py`). No tables, no migration.
+- Addition to the designed schema: `ProjectOverviewOut.manager` (the first current Project Manager, else Owner, on the team; with none it falls back to an organization Owner). This resolves the carried S1-009 review note A1 without touching `service_people.py`. `get_overview` takes an optional `now` so tests can fix "today".
+- Frontend: `features/projects/overview/` (`api.ts`, `ProjectOverview`, `OverviewHeader`, `TimelineBadge`, `timelineText`, `ContractCard`, `FilesCard`, `PlaceholderCards`, `cards/*` one file per slot). The status control gets the detail query's project so a status change shows at once; the overview refetches after it. The `h2` "Overview" is kept (frame tests rely on it).
+- Existing tests that render `/projects/<id>` (`ProjectOverview.test`, `ProjectPeopleSection.test`, `projectFrame.test`) now stub the overview route.
+- AC9 (375 px): one column below `md`; status, timeline badge and address are the first items; the maps link and Files link are `min-h-11`; the status select is `h-11`. The e2e spec runs on the phone project too.
+
+**Review round 1 fixes:**
+- B1: no organization-Owner fallback (human decision). `_manager` is now synchronous: the first current Project Manager, else current Owner, on the project team, else `null`; `orgs.list_team_members` is no longer called. Schema description updated, `schema.d.ts` regenerated, header shows "No manager assigned". The demotion test (refused by S1-015) is replaced by one that inserts team rows directly.
+- A1: `ProjectOverview` derives a closed timeline from the fresh detail `project.status`, so the badge does not lag the refetch.
+- A3: `timelineText` returns `null` for `not_started` with no `days_until_start` (impossible state) instead of "No dates set".
+- A2: unit-level assertion that the Files card link keeps `min-h-11`; the status select `h-11` was already asserted. No Playwright bounding-box test added.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+| AC | Tests |
+|---|---|
+| AC1 | `tests/projects/test_overview.py::test_overview_shape`; `Dashboard.test.tsx` "shows the clients and manager"; `ProjectOverview.test.tsx` "overview facts" |
+| AC2 | `test_office_sees_contract_value`, `test_field_overview_has_no_contract_value_key` (raw text); `Dashboard.test.tsx` "contract card (AC2)" |
+| AC3 | `tests/projects/test_timeline.py` (15 cases: month/year ends, leap day, end today, closed); `test_org_today_used`; `test_overdue_and_closed`; `Dashboard.test.tsx` "timelineText (AC3)" |
+| AC4 | `ProjectOverview.test.tsx` "status (AC6)" (PM changes, Office/Field read-only; uses the S1-008 endpoint); e2e |
+| AC5 | `Dashboard.test.tsx` "placeholders and files (AC5, AC6)"; e2e |
+| AC6 | `Dashboard.test.tsx` Files card link; e2e |
+| AC7 | `test_field_not_on_team_404`, `test_client_sub_403`, `test_archived_project_404` |
+| AC8 | tenancy registry `project_overview-get-api`/service (`tests/tenancy/sections/projects_overview.py`) |
+| AC9 | layout classes plus e2e on the phone project (no manual device check) |
+| AC10 | `test_no_dates_no_clients`, `compute_timeline` no-dates case; `Dashboard.test.tsx` "header (AC1, AC10)" |
+| A1 (manager) | `test_no_manager_when_team_has_no_owner_or_pm` (team rows inserted directly; `manager is None`); `Dashboard.test.tsx` "no current manager reads No manager assigned" |
+
+**Review round 1 fixes (test evidence):** `pytest tests/projects` 178 passed (incl. `test_overview.py` 10); full pytest, `npm test` 690 passed, ruff, mypy, lint, typecheck, format:check, check:api clean. New FE tests: "No manager assigned" (B1), closing drops the overdue badge before the refetch (A1), `timelineText` not_started with null days gives null (A3), Files card link has `min-h-11` (A2, unit-level only; no Playwright change).
 
 ---
 
@@ -123,3 +151,7 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 
 
 - **Note (S1-015, orchestrator):** S1-015 blocks demoting or removing a project's only Owner/PM, so the normal case always has a manager. Edge cases can still leave none (archived projects, custom permissions, races), so when the team has no current Owner/PM the dashboard shows "No manager assigned" rather than failing or guessing.
+
+**Round 1 (2026-12-12): CHANGES REQUESTED.** 1 blocking, 3 advisory. See [`docs/reviews/S1-010-review-1.md`](../reviews/S1-010-review-1.md). Verified in Docker: pytest 1787 passed (full suite), ruff/format/mypy clean, web 683 passed with lint and typecheck clean, Playwright 24 passed (`--workers=1`). Money, visibility, Field 404, Client/Sub 403, org-zone dates and tenancy all check out. The contract value is absent from the raw JSON for Field. **B1:** the manager fallback to an org Owner contradicts the S1-015 decision ("No manager assigned") and shows someone who isn't on the team as "Project manager". Its test fails once merged with `main`: the demotion now raises `SoleProjectManagerError`. Fix: rebase, return `null` with no team Owner/PM, render "No manager assigned", and replace the test.
+
+**Round 2 (2026-12-12): APPROVE.** 0 blocking, 1 advisory. See [`docs/reviews/S1-010-review-2.md`](../reviews/S1-010-review-2.md). B1 is closed: the manager is the first current PM, else Owner, on the team, else `null`, with no org-Owner fallback and no `orgs.list_team_members` call. The header shows "No manager assigned". The replacement test inserts team rows directly and would fail if the fallback came back. A1 and A3 are closed; A2 is partly addressed (unit-level `min-h-11`) and accepted. Verified in Docker on top of `main` 325a4bf: `pytest tests/projects tests/tenancy` 372 passed, ruff/format/mypy clean; web `src/features/projects` 116 passed, lint and typecheck clean. Advisory: reopening a closed project shows no badge until the overview refetch lands (harmless).
