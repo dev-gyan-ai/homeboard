@@ -9,7 +9,6 @@ decimals, not negative) and is returned as a 2-decimal string.
 Every other field is always set explicitly.
 """
 
-import unicodedata
 from datetime import date, datetime
 from typing import Annotated
 from uuid import UUID
@@ -29,6 +28,7 @@ from pydantic_core import PydanticCustomError
 
 from app.core.money import Money, MoneyInput
 from app.core.pagination import CursorPage
+from app.core.text import single_line
 from app.modules.projects.models import ContractType, ProjectStatus
 
 NAME_MAX = 120
@@ -36,16 +36,6 @@ NUMBER_MAX = 20
 NUMBER_PATTERN = r"^[A-Za-z0-9\-_/. ]+$"
 SEARCH_MAX = 100
 _NUMBER_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_/. ")
-_FORBIDDEN_CATEGORIES = frozenset({"Cc", "Cs"})  # control characters and lone surrogates
-# Bidi embedding/override (U+202A-U+202E) and isolate (U+2066-U+2069) controls: they can make
-# text display differently from what is stored (spoofing in lists, PDFs and emails).
-_BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
-
-
-def has_control_chars(value: str) -> bool:
-    return any(
-        c in _BIDI_CONTROLS or unicodedata.category(c) in _FORBIDDEN_CATEGORIES for c in value
-    )
 
 
 def _strip(value: object) -> object:
@@ -58,10 +48,7 @@ def _blank_to_none(value: object) -> object:
     return value
 
 
-def _no_control_chars(value: str) -> str:
-    if has_control_chars(value):
-        raise PydanticCustomError("text_invalid", "Remove control characters from this text.")
-    return value
+_no_control_chars = single_line(bidi=True)
 
 
 def _check_name(value: str) -> str:

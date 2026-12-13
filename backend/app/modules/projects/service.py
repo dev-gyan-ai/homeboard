@@ -34,9 +34,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import BusinessRuleError, ConflictError, ErrorDetail, NotFoundError
 from app.core.ids import uuid7
-from app.core.pagination import DEFAULT_LIMIT, InvalidCursorError, decode_cursor, encode_cursor
+from app.core.pagination import (
+    DEFAULT_LIMIT,
+    cursor_datetime,
+    cursor_uuid,
+    decode_cursor,
+    encode_cursor,
+)
 from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
+from app.core.text import has_forbidden_characters
 from app.modules.audit import service as audit
 from app.modules.orgs import service as orgs
 from app.modules.projects import service_people
@@ -57,7 +64,6 @@ from app.modules.projects.schemas import (
     ProjectPeopleSummary,
     ProjectRef,
     ProjectUpdate,
-    has_control_chars,
 )
 
 PROJECT_NOT_FOUND = "Project not found."
@@ -489,7 +495,7 @@ def _clean_query(q: str | None) -> str | None:
     q = q.strip()
     if not q:
         return None
-    if len(q) > SEARCH_MAX or has_control_chars(q):
+    if len(q) > SEARCH_MAX or has_forbidden_characters(q, bidi=True):
         raise BusinessRuleError(
             "Search text is not valid.",
             details=[
@@ -508,40 +514,12 @@ def _like_pattern(q: str) -> str:
     return f"%{escaped}%"
 
 
-def _cursor_datetime(value: object) -> datetime:
-    """A cursor's timestamp as an aware UTC datetime, or `InvalidCursorError` (422).
-
-    The value must be an ISO 8601 string with a UTC offset. It is normalised to UTC here, inside
-    the `try`: an extreme value such as `0001-01-01T00:00:00+14:00` parses but overflows on
-    conversion, and left to asyncpg it would fail while binding the query (a 500). After the
-    conversion the value lies in years 1 to 9999 UTC, well inside Postgres's `timestamptz` range
-    (4713 BC to 294276 AD); anything Python can't represent (year 0, year 10000, `infinity`)
-    already fails `fromisoformat`. Later keyset lists over a timestamp column should reuse this
-    pattern (or a shared core helper once one exists)."""
-    if not isinstance(value, str):
-        raise InvalidCursorError
-    try:
-        parsed = datetime.fromisoformat(value)
-        if parsed.tzinfo is None or parsed.utcoffset() is None:
-            raise InvalidCursorError
-        return parsed.astimezone(UTC)
-    except (ValueError, OverflowError):
-        raise InvalidCursorError from None
-
-
 def _parse_cursor(cursor: str | None) -> tuple[datetime, UUID] | None:
     values = decode_cursor(cursor, arity=2)
     if values is None:
         return None
     created, project_id = values
-    if not isinstance(project_id, str):
-        raise InvalidCursorError
-    created_at = _cursor_datetime(created)
-    try:
-        parsed_id = UUID(project_id)
-    except ValueError:
-        raise InvalidCursorError from None
-    return created_at, parsed_id
+    return cursor_datetime(created), cursor_uuid(project_id)
 
 
 async def list_projects(

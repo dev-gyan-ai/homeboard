@@ -6,7 +6,6 @@ allow newlines and tabs. Money comes in as `MoneyInput` (a JSON string) and goes
 """
 
 import re
-import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -31,6 +30,7 @@ from pydantic_core import PydanticCustomError
 
 from app.core.money import CENT, Money, MoneyInput
 from app.core.pagination import CursorPage
+from app.core.text import multi_line, single_line
 from app.modules.contacts.schemas import ContactType
 from app.modules.leads.options import LeadOrigin, LeadSource, LeadStatus, ProjectType
 
@@ -43,9 +43,6 @@ PHONE_MAX = 40
 MAX_CONTACTS = 10
 SEARCH_MAX = 100
 
-_FORBIDDEN = frozenset({"Cc", "Cs"})  # control characters and lone surrogates
-_MULTILINE_OK = frozenset("\n\r\t")
-
 
 def _blank_to_none(value: object) -> object:
     if isinstance(value, str):
@@ -54,23 +51,11 @@ def _blank_to_none(value: object) -> object:
     return value
 
 
-def _single_line(value: str) -> str:
-    if any(unicodedata.category(c) in _FORBIDDEN for c in value):
-        raise PydanticCustomError("text_invalid", "Remove control characters from this text.")
-    return value
-
-
-def _multi_line(value: str) -> str:
-    if any(unicodedata.category(c) in _FORBIDDEN and c not in _MULTILINE_OK for c in value):
-        raise PydanticCustomError("text_invalid", "Remove control characters from this text.")
-    return value
-
-
-Line200 = Annotated[str, StringConstraints(max_length=TITLE_MAX), AfterValidator(_single_line)]
-Line300 = Annotated[str, StringConstraints(max_length=ADDRESS_MAX), AfterValidator(_single_line)]
-Block5000 = Annotated[str, StringConstraints(max_length=NOTES_MAX), AfterValidator(_multi_line)]
+Line200 = Annotated[str, StringConstraints(max_length=TITLE_MAX), AfterValidator(single_line())]
+Line300 = Annotated[str, StringConstraints(max_length=ADDRESS_MAX), AfterValidator(single_line())]
+Block5000 = Annotated[str, StringConstraints(max_length=NOTES_MAX), AfterValidator(multi_line())]
 Block500 = Annotated[
-    str, StringConstraints(max_length=LOST_REASON_MAX), AfterValidator(_multi_line)
+    str, StringConstraints(max_length=LOST_REASON_MAX), AfterValidator(multi_line())
 ]
 Phone = Annotated[str, StringConstraints(max_length=PHONE_MAX, pattern=r"^[0-9+().\- xX#]*$")]
 
@@ -82,7 +67,7 @@ OptPhone = Annotated[Phone | None, BeforeValidator(_blank_to_none)]
 ContactName = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=CONTACT_NAME_MAX),
-    AfterValidator(_single_line),
+    AfterValidator(single_line()),
 ]
 Confidence = Annotated[int, Field(ge=0, le=100, strict=True)]
 
