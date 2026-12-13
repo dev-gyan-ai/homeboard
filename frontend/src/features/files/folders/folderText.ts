@@ -15,5 +15,5 @@ export const AUDIENCE_LABEL: Record<Audience, string> = { client: "client", sub:
 /** What turning sharing on will make visible, in plain words (AC7). */
 export function impactMessage(impact: ShareImpact): string {
   if (impact.file_count === 0) return "There are no files inside yet.";
-  return `${String(impact.shared_file_count)} of ${String(impact.file_count)} files inside are also marked shared and will become visible.`;
+  return `${String(impact.shared_file_count)} of ${String(impact.file_count)} files inside are marked shared. They are visible once every folder above them is shared too.`;
 }

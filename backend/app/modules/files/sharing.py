@@ -56,12 +56,19 @@ def visible_to_audience(audience: Audience) -> ColumnElement[bool]:
     )
     folder = aliased(FileFolder)
     ancestor = aliased(FileFolder)
-    blocked = exists().where(
+    # Fail closed: a filed file needs its folder to exist in the same organization and project
+    # (and to list itself in its path); only then can "no blocking ancestor" make it visible.
+    folder_ok = exists().where(
         folder.id == ProjectFile.folder_id,
-        ancestor.id == any_(folder.path_ids),
-        _flag_off_or_removed(audience, ancestor),
+        folder.organization_id == ProjectFile.organization_id,
+        folder.project_id == ProjectFile.project_id,
+        folder.id == any_(folder.path_ids),
+        ~exists().where(
+            ancestor.id == any_(folder.path_ids),
+            _flag_off_or_removed(audience, ancestor),
+        ),
     )
-    return own.is_(True) & (ProjectFile.folder_id.is_(None) | ~blocked)
+    return own.is_(True) & (ProjectFile.folder_id.is_(None) | folder_ok)
 
 
 def folder_visible_to_audience(audience: Audience) -> ColumnElement[bool]:
@@ -108,15 +115,16 @@ async def list_files_for_audience(
 
 
 async def get_download_link_for_audience(
-    db: AsyncSession, ctx: TenantContext, *, file_id: UUID, audience: Audience
+    db: AsyncSession, ctx: TenantContext, *, project_id: UUID, file_id: UUID, audience: Audience
 ) -> SignedLinkOut:
-    """A signed download link for a file shared with `audience`; NotFoundError for anything else
-    (flag off, a folder above it off or removed, removed or pending file, another
-    organization). Same caller duty as `list_files_for_audience`."""
+    """A signed download link for a file of `project_id` shared with `audience`; NotFoundError
+    for anything else (flag off, a folder above it off or removed, removed or pending file,
+    another project or organization). Same caller duty as `list_files_for_audience`."""
     row = (
         await db.execute(
             select(ProjectFile).where(
                 ProjectFile.id == file_id,
+                ProjectFile.project_id == project_id,
                 ProjectFile.organization_id == ctx.organization_id,
                 ProjectFile.status == "ready",
                 ProjectFile.deleted_at.is_(None),

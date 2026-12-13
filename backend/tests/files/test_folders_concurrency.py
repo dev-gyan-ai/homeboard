@@ -7,10 +7,11 @@ These tests commit for real (outside the per-test rollback) and clean up after t
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -190,3 +191,56 @@ async def test_remove_folder_races_move_into_it(
     assert gone is not None
     if gone.deleted_at is not None:
         assert row.folder_id is None
+
+
+async def test_remove_folder_waits_for_a_completing_upload(
+    test_engine: AsyncEngine, committed: Committed
+) -> None:
+    """Review B1: `complete_upload` holds the file row `FOR UPDATE` while it checks storage and
+    then commits `ready`. A remove at that moment waits for the row, sees `ready` and is refused,
+    so a ready file never sits in a removed folder."""
+    ctx = await _ctx(test_engine, committed)
+    async with AsyncSession(test_engine, expire_on_commit=False) as db:
+        folder = await service_folders.create_folder(
+            db, ctx, committed.project_id, FolderCreate(name="Target")
+        )
+        pending = await make_ready_file(
+            db, ctx, committed.project_id, name="p.pdf", status="pending"
+        )
+        await db.execute(
+            update(ProjectFile).where(ProjectFile.id == pending.id).values(folder_id=folder.id)
+        )
+        await db.commit()
+
+    completing = AsyncSession(test_engine, expire_on_commit=False)
+    row = (
+        await completing.execute(
+            select(ProjectFile).where(ProjectFile.id == pending.id).with_for_update()
+        )
+    ).scalar_one()
+    row.status = "ready"
+    row.uploaded_at = datetime.now(UTC)
+    await completing.flush()
+
+    async def remove() -> str:
+        async with AsyncSession(test_engine, expire_on_commit=False) as db:
+            try:
+                await service_folders.remove_folder(db, ctx, folder.id)
+            except FolderNotEmptyError:
+                return "refused"
+            return "removed"
+
+    task = asyncio.create_task(remove())
+    await asyncio.sleep(0.5)
+    assert not task.done()  # blocked on the file row lock
+    await completing.commit()
+    await completing.close()
+    assert await task == "refused"
+    async with AsyncSession(test_engine) as db:
+        file_row = await db.get(ProjectFile, pending.id)
+        folder_row = await db.get(FileFolder, folder.id)
+    assert file_row is not None
+    assert folder_row is not None
+    assert folder_row.deleted_at is None
+    assert file_row.folder_id == folder.id
+    assert file_row.status == "ready"

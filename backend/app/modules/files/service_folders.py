@@ -411,18 +411,23 @@ async def remove_folder(db: AsyncSession, ctx: TenantContext, folder_id: UUID) -
     go to Unfiled, so a late `complete` never leaves a file inside a removed folder."""
     ctx.require(Perm.FILES_MANAGE)
     folder = await _load_folder(db, ctx, folder_id, for_update=True)
-    has_files = (
+    # Lock the folder's live file rows (after the folder row; `complete_upload` locks only the
+    # file row, so the order cannot deadlock). This waits for an in-flight `complete`, so the
+    # statuses read here are final and a finishing upload cannot land ready in a removed folder.
+    locked = (
         await db.execute(
-            select(ProjectFile.id)
+            select(ProjectFile.id, ProjectFile.status)
             .where(
                 ProjectFile.organization_id == ctx.organization_id,
                 ProjectFile.folder_id == folder.id,
-                ProjectFile.status == "ready",
                 ProjectFile.deleted_at.is_(None),
             )
-            .limit(1)
+            .order_by(ProjectFile.id)
+            .with_for_update()
         )
-    ).first()
+    ).all()
+    has_files = next((r for r in locked if r.status == "ready"), None)
+    pending_ids = [r.id for r in locked if r.status == "pending"]
     has_children = (
         await db.execute(
             select(FileFolder.id)
@@ -436,15 +441,10 @@ async def remove_folder(db: AsyncSession, ctx: TenantContext, folder_id: UUID) -
     ).first()
     if has_files is not None or has_children is not None:
         raise FolderNotEmptyError
-    await db.execute(
-        update(ProjectFile)
-        .where(
-            ProjectFile.organization_id == ctx.organization_id,
-            ProjectFile.folder_id == folder.id,
-            ProjectFile.status == "pending",
+    if pending_ids:
+        await db.execute(
+            update(ProjectFile).where(ProjectFile.id.in_(pending_ids)).values(folder_id=None)
         )
-        .values(folder_id=None)
-    )
     folder.deleted_at = datetime.now(UTC)
     folder.deleted_by_user_id = ctx.user_id
     await db.commit()

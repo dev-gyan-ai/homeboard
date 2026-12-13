@@ -93,7 +93,7 @@ test("default folders, move a file, share it and its folder, nest a folder", asy
   await page.getByRole("menuitemcheckbox", { name: "Share with client" }).click();
   const confirm = page.getByRole("alertdialog");
   await expect(
-    confirm.getByText("This shares the folder. 1 of 1 files inside are also marked shared"),
+    confirm.getByText("This shares the folder. 1 of 1 files inside are marked shared"),
   ).toBeVisible();
   await confirm.getByRole("button", { name: "Share with client" }).click();
   await expect(confirm).toHaveCount(0);

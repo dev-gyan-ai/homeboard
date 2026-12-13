@@ -18,7 +18,7 @@ from app.modules.files.sharing import (
     is_visible,
     visible_to_audience,
 )
-from tests.files.helpers import FilesOrg, make_ready_file
+from tests.files.helpers import FilesOrg, make_project, make_ready_file
 
 AUDIENCES = [Audience.CLIENT, Audience.SUB]
 
@@ -179,6 +179,74 @@ async def test_removed_ancestor_hides_files(
     row.folder_id = mid.id
     row.visible_to_client = row.visible_to_subs = True
     top.deleted_at = datetime.now(UTC)
+    await db_session.flush()
+    found = await db_session.scalar(
+        select(ProjectFile.id).where(ProjectFile.id == row.id, visible_to_audience(audience))
+    )
+    assert found is None
+
+
+async def test_independent_client_and_subs_flags_on_a_chain(
+    db_session: AsyncSession, org_a: FilesOrg
+) -> None:
+    """Review A5: client and subs flags vary independently (file plus two folders, 64 cases), so
+    each audience is judged on its own flags only."""
+    expected: dict[Audience, set[UUID]] = {Audience.CLIENT: set(), Audience.SUB: set()}
+    all_ids: set[UUID] = set()
+    for case, (client_flags, subs_flags) in enumerate(
+        itertools.product(
+            itertools.product([False, True], repeat=3), itertools.product([False, True], repeat=3)
+        )
+    ):
+        folders = await _chain(db_session, org_a, client_flags[1:], subs_flags[1:], f"i{case}")
+        row = await make_ready_file(db_session, org_a.ctx, org_a.project_id, name=f"i{case}.pdf")
+        row.folder_id = folders[-1].id
+        row.visible_to_client = client_flags[0]
+        row.visible_to_subs = subs_flags[0]
+        await db_session.flush()
+        all_ids.add(row.id)
+        if is_visible(client_flags[0], client_flags[1:]):
+            expected[Audience.CLIENT].add(row.id)
+        if is_visible(subs_flags[0], subs_flags[1:]):
+            expected[Audience.SUB].add(row.id)
+    for audience in AUDIENCES:
+        found = set(
+            (
+                await db_session.scalars(
+                    select(ProjectFile.id).where(
+                        ProjectFile.id.in_(all_ids), visible_to_audience(audience)
+                    )
+                )
+            ).all()
+        )
+        assert found == expected[audience], audience
+
+
+@pytest.mark.parametrize("audience", AUDIENCES)
+async def test_file_in_a_folder_of_another_project_is_hidden(
+    db_session: AsyncSession, org_a: FilesOrg, audience: Audience
+) -> None:
+    """Review A2: the rule fails closed if the folder is not the file's own project's folder."""
+    other_project = await make_project(
+        db_session, org_a.organization_id, org_a.owner_id, name="Elsewhere"
+    )
+    folder_id = uuid4()
+    foreign = FileFolder(
+        id=folder_id,
+        organization_id=org_a.organization_id,
+        project_id=other_project,
+        parent_id=None,
+        path_ids=[folder_id],
+        depth=1,
+        name="Foreign",
+        visible_to_client=True,
+        visible_to_subs=True,
+    )
+    db_session.add(foreign)
+    await db_session.flush()
+    row = await make_ready_file(db_session, org_a.ctx, org_a.project_id, name="x.pdf")
+    row.folder_id = folder_id
+    row.visible_to_client = row.visible_to_subs = True
     await db_session.flush()
     found = await db_session.scalar(
         select(ProjectFile.id).where(ProjectFile.id == row.id, visible_to_audience(audience))

@@ -128,7 +128,7 @@ async def test_download_link_only_for_shared_files(
         await _file(db_session, org_a, "pending.pdf", audience, status="pending"),
     ]
     link = await get_download_link_for_audience(
-        db_session, org_a.ctx, file_id=shared.id, audience=audience
+        db_session, org_a.ctx, project_id=org_a.project_id, file_id=shared.id, audience=audience
     )
     assert link.url.startswith("http")
     assert "ok.pdf" in link.url
@@ -137,6 +137,7 @@ async def test_download_link_only_for_shared_files(
             await get_download_link_for_audience(
                 db_session,
                 org_a.ctx,
+                project_id=org_a.project_id,
                 file_id=row.id if row else uuid4(),
                 audience=audience,
             )
@@ -166,8 +167,21 @@ async def test_other_projects_and_organizations_are_excluded(
     assert cross == []
     with pytest.raises(NotFoundError):
         await get_download_link_for_audience(
-            db_session, org_a.ctx, file_id=theirs.id, audience=audience
+            db_session, org_a.ctx, project_id=org_b.project_id, file_id=theirs.id, audience=audience
         )
+    # review A1: a shared file of another project of the same org is a 404 for this project
+    with pytest.raises(NotFoundError):
+        await get_download_link_for_audience(
+            db_session,
+            org_a.ctx,
+            project_id=org_a.project_id,
+            file_id=elsewhere.id,
+            audience=audience,
+        )
+    link = await get_download_link_for_audience(
+        db_session, org_a.ctx, project_id=other_project, file_id=elsewhere.id, audience=audience
+    )
+    assert "elsewhere.pdf" in link.url
     # a file of another project of the same org is listed only for its own project
     other_listed = await list_files_for_audience(
         db_session, org_a.ctx, project_id=other_project, audience=audience

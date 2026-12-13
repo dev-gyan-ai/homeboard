@@ -21,7 +21,7 @@ import { AUDIENCE_LABEL, impactMessage } from "./folderText";
 
 /**
  * Confirm turning "Share with client" or "Share with subs" on for a folder (AC7). It states how
- * many files inside are also marked shared, so the effect is clear before anything changes.
+ * many files inside are marked shared, so the effect is clear before anything changes.
  */
 export function ShareFolderDialog({
   projectId,
@@ -57,7 +57,7 @@ export function ShareFolderDialog({
             {impact.isPending
               ? "Checking the files inside…"
               : impact.isError
-                ? "Couldn't check the files inside."
+                ? "Couldn't check the files inside, so sharing is paused. Try again."
                 : `This shares the folder. ${impactMessage(impact.data)}`}
           </AlertDialogDescription>
         </AlertDialogHeader>
@@ -68,24 +68,34 @@ export function ShareFolderDialog({
         ) : null}
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          {/* A plain button: the dialog stays open until the server confirms the change. */}
-          <Button
-            disabled={update.isPending || impact.isPending}
-            aria-busy={update.isPending}
-            onClick={() => {
-              update.mutate(
-                shown === "client" ? { visible_to_client: true } : { visible_to_subs: true },
-                {
-                  onSuccess: () => {
-                    toast.success(`${folder.name} is shared with ${who}.`);
-                    onOpenChange(false);
+          {impact.isError ? (
+            <Button
+              onClick={() => {
+                void impact.refetch();
+              }}
+            >
+              Try again
+            </Button>
+          ) : (
+            // A plain button: the dialog stays open until the server confirms the change.
+            <Button
+              disabled={update.isPending || !impact.isSuccess}
+              aria-busy={update.isPending}
+              onClick={() => {
+                update.mutate(
+                  shown === "client" ? { visible_to_client: true } : { visible_to_subs: true },
+                  {
+                    onSuccess: () => {
+                      toast.success(`${folder.name} is shared with ${who}.`);
+                      onOpenChange(false);
+                    },
                   },
-                },
-              );
-            }}
-          >
-            {update.isPending ? "Sharing…" : `Share with ${who}`}
-          </Button>
+                );
+              }}
+            >
+              {update.isPending ? "Sharing…" : `Share with ${who}`}
+            </Button>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

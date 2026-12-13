@@ -239,7 +239,7 @@ describe("Folder menu: rename, sharing, remove (S1-012 AC3, AC5, AC7)", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(
       await within(dialog).findByText(
-        "This shares the folder. 2 of 3 files inside are also marked shared and will become visible.",
+        "This shares the folder. 2 of 3 files inside are marked shared. They are visible once every folder above them is shared too.",
       ),
     ).toBeInTheDocument();
     const impact = api.calls.find((c) => c.key.endsWith("/share-impact"));
@@ -276,6 +276,34 @@ describe("Folder menu: rename, sharing, remove (S1-012 AC3, AC5, AC7)", () => {
     expect(new URL(impact?.request.url ?? "").searchParams.get("audience")).toBe("sub");
     await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(api.calls.some((c) => c.key.startsWith("PATCH"))).toBe(false);
+  });
+
+  it("AC7: when the impact check fails, sharing cannot be confirmed until a retry works", async () => {
+    const folder = makeFolder({ name: "Photos" });
+    const patch = `PATCH /api/v1/folders/${folder.id}`;
+    let calls = 0;
+    const api = stubApi({
+      [FOLDERS]: foldersResponse([folder]),
+      [LIST]: filesPage([]),
+      [`GET /api/v1/folders/${folder.id}/share-impact`]: () => {
+        calls += 1;
+        return calls === 1
+          ? errorResponse(500, "server_error", "Boom")
+          : jsonResponse({ file_count: 1, shared_file_count: 1 });
+      },
+      [patch]: () => jsonResponse({ ...folder, visible_to_client: true }),
+    });
+    renderRoute(path, signedInAs("owner"));
+    const user = await openFolderMenu("Photos");
+    await user.click(await screen.findByRole("menuitemcheckbox", { name: "Share with client" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(await within(dialog).findByText(/Couldn't check the files inside/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Share with client" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Try again" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Share with client" }));
+    await waitFor(() => {
+      expect(api.count(patch)).toBe(1);
+    });
   });
 
   it("AC5: turning sharing off needs no confirmation", async () => {
