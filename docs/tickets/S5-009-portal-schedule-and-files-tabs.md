@@ -36,6 +36,7 @@ M13 Schedule tab ("shared items only") and Files tab ("shared"). Spec §4 and CL
 **Both tabs**
 - [ ] AC12: Permissions and tenancy: only a client linked to the project (404 otherwise); builder roles get 403 on the portal routes; another organization's project returns 404; routes are in the portal registry and the `portal_schedule.py` and `portal_files.py` tenancy sections.
 - [ ] AC13: Mobile and accessibility: list view is the default at 375 px, the calendar scrolls inside its own container and is keyboard-operable, folder rows are 44 px with a breadcrumb back to the top, dates are text (not only color), and an automated accessibility check reports no serious violations (WCAG 2.1 AA).
+- [ ] AC14: Project membership for files: file and folder listings and download links check that the viewer belongs to the project before calling `files.sharing.list_files_for_audience` / `get_download_link_for_audience` (those S1-012 functions do not check it themselves); tenant-isolation test with a client of project A requesting project B gets 404. *(Added 2026-12-12 from the S1-012 review.)*
 
 ## Out of scope
 - Gantt view, dragging, dependencies, comments on schedule items, calendar sync, sub assignments.

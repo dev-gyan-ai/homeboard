@@ -53,6 +53,7 @@ MVP spec M14: "their schedule items across this builder's jobs, their tasks (mar
 - [ ] AC27: Empty state: "No files have been shared with you yet"; large lists paginate; loading and error states.
 - [ ] AC28: Mobile: usable one-handed at 375 px with 44 px rows; PDFs open in the in-app viewer or the phone's viewer; no horizontal scroll.
 - [ ] AC29: Registered as scoped routes with proof tests in the isolation registry.
+- [ ] AC30: Project membership for files: file and folder listings and download links check that the viewer belongs to the project before calling `files.sharing.list_files_for_audience` / `get_download_link_for_audience` (those S1-012 functions do not check it themselves); tenant-isolation test with a sub of project A requesting project B gets 404. *(Added 2026-12-12 from the S1-012 review.)*
 
 ## Out of scope
 - Accepting or declining assignments, requesting date changes, calendar sync or ICS export, Gantt view, push or SMS notifications.
