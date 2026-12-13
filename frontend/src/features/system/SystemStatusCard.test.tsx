@@ -8,7 +8,10 @@ const degraded = { status: "degraded", version: "1.2.3", commit: null, database:
 
 describe("SystemStatusCard (AC5)", () => {
   it("shows Connected and the API version on 200", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(ok)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse(ok))),
+    );
     renderRoute("/");
     // The router loads the route asynchronously: wait for the card itself, then for the data.
     await screen.findByRole("heading", { name: "System status" });
@@ -18,12 +21,14 @@ describe("SystemStatusCard (AC5)", () => {
   });
 
   it("calls /api/health through the generated client", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(jsonResponse(ok));
+    const fetchMock = vi.fn(() => Promise.resolve(jsonResponse(ok)));
     vi.stubGlobal("fetch", fetchMock);
     renderRoute("/");
     await screen.findByText("Connected");
-    const request = fetchMock.mock.calls[0]?.[0] as Request;
-    expect(new URL(request.url).pathname).toBe("/api/health");
+    const urls = (fetchMock.mock.calls as unknown as [Request][]).map(
+      ([request]) => new URL(request.url).pathname,
+    );
+    expect(urls).toContain("/api/health");
   });
 
   it("shows an error with Retry on a network failure, and recovers on retry", async () => {
@@ -33,7 +38,7 @@ describe("SystemStatusCard (AC5)", () => {
     renderRoute("/");
     expect(await screen.findByText("Can't reach the API")).toBeInTheDocument();
 
-    fetchMock.mockResolvedValue(jsonResponse(ok));
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse(ok)));
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Connected")).toBeInTheDocument();
   });
@@ -47,7 +52,10 @@ describe("SystemStatusCard (AC5)", () => {
   });
 
   it("shows the database-unavailable message on 503", async () => {
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(degraded, 503)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse(degraded, 503))),
+    );
     renderRoute("/");
     expect(
       await screen.findByText("API is up but the database is unavailable"),
@@ -59,7 +67,10 @@ describe("SystemStatusCard (AC5)", () => {
     const body = {
       error: { code: "internal_error", message: "boom", details: null, request_id: "r1" },
     };
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(body, 500)));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => Promise.resolve(jsonResponse(body, 500))),
+    );
     renderRoute("/");
     expect(await screen.findByText("Can't reach the API")).toBeInTheDocument();
   });
