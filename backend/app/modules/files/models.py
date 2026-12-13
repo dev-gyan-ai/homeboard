@@ -19,10 +19,12 @@ from sqlalchemy import (
     Index,
     SmallInteger,
     String,
+    Uuid,
     false,
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base, Timestamps, UUIDPk
@@ -64,7 +66,9 @@ class ProjectFile(UUIDPk, Timestamps, Base):
     project_id: Mapped[UUID] = mapped_column(
         ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False
     )
-    folder_id: Mapped[UUID | None] = mapped_column()  # S1-012 adds the FK to file_folders
+    folder_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("file_folders.id", ondelete="RESTRICT")
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     extension: Mapped[str] = mapped_column(String(10), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -93,6 +97,60 @@ class ProjectFile(UUIDPk, Timestamps, Base):
     preview_key: Mapped[str | None] = mapped_column(String(300))
     photo_date: Mapped[date | None] = mapped_column(Date)
     # soft delete
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    deleted_by_user_id: Mapped[UUID | None] = mapped_column()
+
+
+class FileFolder(UUIDPk, Timestamps, Base):
+    """A folder of a project's file tree (S1-012), at most 3 levels deep. Folders never move, so
+    `path_ids` (ancestor ids, then the folder's own id) never changes. Soft-deleted only."""
+
+    __tablename__ = "file_folders"
+    __table_args__ = (
+        CheckConstraint("depth BETWEEN 1 AND 3", name="depth"),
+        # sibling names are unique, case-insensitive; top-level folders share parent NULL
+        Index(
+            "uq_file_folders_sibling_name",
+            "organization_id",
+            "project_id",
+            "parent_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        # a removed or renamed default is never created again (all rows count)
+        Index(
+            "uq_file_folders_system_key",
+            "organization_id",
+            "project_id",
+            "system_key",
+            unique=True,
+        ),
+        Index("ix_file_folders_organization_id_project_id", "organization_id", "project_id"),
+        Index("ix_file_folders_path_ids", "path_ids", postgresql_using="gin"),
+    )
+
+    organization_id: Mapped[UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="RESTRICT"), nullable=False
+    )
+    project_id: Mapped[UUID] = mapped_column(
+        ForeignKey("projects.id", ondelete="RESTRICT"), nullable=False
+    )
+    parent_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("file_folders.id", ondelete="RESTRICT")
+    )
+    path_ids: Mapped[list[UUID]] = mapped_column(ARRAY(Uuid), nullable=False)
+    depth: Mapped[int] = mapped_column(SmallInteger, nullable=False)
+    name: Mapped[str] = mapped_column(String(80), nullable=False)
+    system_key: Mapped[str | None] = mapped_column(String(20))
+    visible_to_client: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false(), default=False
+    )
+    visible_to_subs: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=false(), default=False
+    )
+    created_by_user_id: Mapped[UUID | None] = mapped_column()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     deleted_by_user_id: Mapped[UUID | None] = mapped_column()
 

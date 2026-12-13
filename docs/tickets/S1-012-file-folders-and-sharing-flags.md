@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M9 Files and photos |
 | Size | M |
@@ -147,8 +147,42 @@ All `require_permission(FILES_MANAGE)`; Client/Sub 403; foreign or invisible 404
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend.** Migration `e5a1c9d37b20_file_folders` (revises main's real head `8736c4be61d8`, lead activity; the brief named `bf61fe995742`, which is no longer the head). Adds `file_folders` and the `project_files.folder_id` FK (`NOT VALID` then `VALIDATE`). Sibling-name unique index `uq_file_folders_sibling_name` (`lower(name)`, `NULLS NOT DISTINCT`, live rows only) and `uq_file_folders_system_key`. Files: `models.py` (`FileFolder`), `schemas_folders.py`, `service_folders.py`, `router_folders.py`, `sharing.py`, `tests/tenancy/sections/files_folders.py`. Not touched: `service.py`, `schemas.py`, `router.py`, `FilesTab.tsx`, `FileRow.tsx`, `FileRowMenu.tsx`, `media/**`.
+- Folder names reuse `files.types.clean_name` (control, zero-width and bidi characters dropped, `/` becomes `_`, NFC) and then require 1 to 80 characters (422 `name_invalid` on `body.name`). A raw name over 400 characters is refused by the schema.
+- Sharing rule: `sharing.is_visible` (pure) and `visible_to_audience` / `folder_visible_to_audience` (SQL, through `path_ids`; a removed ancestor hides everything below it). `list_files_for_audience` (capped at 500, `folder_id` optional) and `get_download_link_for_audience` do not check project visibility or portal membership (documented; the portal tickets must). Sharing flag changes write `files.sharing_changed` audit rows (one per flag that really changes, with `audience`, `from`, `to`, `name`, `project_id`), in the same transaction, with IP and user agent.
+- `remove_folder` moves unfinished (`pending`) uploads headed for the folder to Unfiled, so a late `complete` can never leave a file inside a removed folder (`service.py` is frozen, so this lives in the folder service). The folder row is locked `FOR UPDATE`; create-child, move-in and upload-into take `FOR SHARE` on the folder, so a concurrent remove waits.
+- `share-impact` counts ready, live files in the whole subtree (`path_ids @> ARRAY[id]`) and those with the audience's own flag on. `audience` defaults to `client`.
+- Flag inputs are `StrictBool` (a string or number is a 422).
+
+**Frontend.** `folders/` (`api.ts`, `FolderNav`, `FolderMenu`, `CreateFolderDialog`, `RenameFolderDialog`, `RemoveFolderDialog`, `ShareFolderDialog`, `MoveToSheet`, `FileRowMenuExtras`, `folderTree.ts`, `folderText.ts`, `moveSheetStore.ts`) and `sharing/` (`SharingBadges`, `FileBadges`). Two small shared UI additions: `DropdownMenuCheckboxItem` in `ui/dropdown-menu.tsx` and a `side="bottom"` variant of `SheetContent` in `ui/sheet.tsx`.
+- Phone: breadcrumb + child folders of the open folder as 44 px rows. From `md` up: breadcrumb plus a tree (3 levels, expandable, each folder and "Unfiled" a drop target for `application/x-bm-file-id`).
+- The "Move to…" sheet cannot live inside the file menu (the menu unmounts when an item is chosen), so the menu item sets a target in `moveSheetStore` and `MoveToSheetHost` (mounted by `FolderNav`) shows it.
+- File sharing checkboxes keep the menu open (`preventDefault` on select) and save at once; folder sharing "on" goes through `ShareFolderDialog` (impact first), "off" saves directly.
+
+**Deviations.** (1) The desktop tree sits above the file list (inside the `FolderNav` slot) rather than as a left column, because `FilesTab.tsx` is frozen and stacks its slots vertically. (2) The migration's `down_revision` is `8736c4be61d8` (see above). (3) The default folder order is A to Z (not Plans, Contracts, Permits, Photos). (4) A folder with sub-folders can only be created in via "New folder" while that folder is open (no per-row "New subfolder" item). (5) `list_files_for_audience` has an extra `limit` keyword (default 500).
+
+**Follow-ups.** Moving folders is out of scope (`path_ids` relies on it). `FileOut` does not carry the folder's name, so a search result across folders does not show where a file lives.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+AC to test map (backend `backend/tests/files/`, frontend `frontend/src/features/files/folders/`, e2e `e2e/tests/file-folders.spec.ts`):
+| AC | Tests |
+|---|---|
+| AC1 | `test_folders.py::test_defaults_created_once`, `::test_defaults_are_per_project`, `::test_removed_default_not_recreated`, `::test_renamed_default_not_recreated`, `::test_default_skipped_when_user_folder_has_its_name`, `::test_existing_files_are_unfiled`; `test_folders_concurrency.py::test_defaults_concurrent`; e2e |
+| AC2 | `test_folders.py::test_create_nested_to_depth_3`, `::test_fourth_level_422`, `::test_duplicate_sibling_case_insensitive_422`, `::test_duplicate_of_a_default_name_422`, `::test_same_name_different_parent_ok`, `::test_name_length_bounds`, `::test_invisible_only_names_are_422`, `::test_name_is_cleaned`, `::test_nul_in_name_never_500`, `::test_create_with_bad_parent_404`, `::test_create_with_parent_from_another_project_404`; `test_folders_concurrency.py::test_concurrent_same_name_creates_one_folder`, `::test_remove_parent_races_create_child`; FE `CreateFolderDialog.test.tsx`, `FolderNav.test.tsx` (depth 3) |
+| AC3 | `test_folders.py::test_rename_keeps_files`, `::test_rename_to_sibling_name_422_and_case_change_ok`, `::test_remove_nonempty_422`, `::test_remove_folder_with_child_422`, `::test_remove_empty_soft_deletes`, `::test_defaults_can_be_removed_and_renamed`, `::test_remove_sends_unfinished_uploads_to_unfiled`; FE `FolderNav.test.tsx` (Rename, Remove) |
+| AC4 | `test_folders.py::test_move_and_list`, `::test_move_requires_folder_id_key`, `::test_move_to_other_project_folder_404`, `::test_move_to_removed_or_unknown_folder_404`, `::test_upload_into_folder`, `::test_upload_into_foreign_or_removed_folder_404`; `test_folders_concurrency.py::test_remove_folder_races_move_into_it`; FE `MoveToSheet.test.tsx`, `FolderNav.test.tsx` (drag and drop); e2e |
+| AC5 | `test_folders.py::test_flags_default_off_everywhere`, `::test_create_cannot_set_flags`, `::test_set_folder_and_file_flags`, `::test_moving_does_not_change_flags`; FE badges tests; e2e |
+| AC6 | `test_sharing_rule.py` (pure truth table, 30-case SQL parity for both audiences, folder predicate, folder off hides without changing file flags, removed ancestor) |
+| AC7 | `test_folders.py::test_share_impact_counts`, `::test_sharing_audited_only_on_change`; FE `FolderNav.test.tsx` (impact confirmation, subs audience, off needs none); e2e |
+| AC8 | `test_audience_listing.py` (flag off, folder off, removed folder, removed file, pending file, other project, other organization, response fields) |
+| AC9 | `test_folders_access.py` (Owner, PM, Office, Field on own projects and 404 elsewhere, Client and Sub 403 on all 8 routes, 401, service-level permission checks) |
+| AC10 | `sections/files_folders.py` (resources `file_folder`, `project_file_sharing`, scoped create route); `test_folders_isolation.py` (create, parent, get/patch/delete/share-impact, move across orgs and projects, upload into foreign folder, mixed parent ids, audit rows) |
+| AC11 | FE `FolderNav.test.tsx` (44 px rows), `MoveToSheet.test.tsx` (44 px rows), `CreateFolderDialog.test.tsx` (`enterKeyHint`); e2e at 375 px |
+| AC12 | FE `FolderNav.test.tsx` (empty folder text, first crumb returns to the top); e2e |
+
+Run results (worktree `C:\Code\hb-wt\S1-012`, compose project `hb-s1012`): backend `pytest` 1858 passed (about 130 of them new: folders, sharing rule, audience listing, access, isolation, concurrency, tenancy registry); `ruff check`, `ruff format --check`, `mypy app` and `mypy --explicit-package-bases -p tests.tenancy` clean; web `npm test` 692 passed (69 files; 25 new in `features/files/folders`); `lint`, `typecheck`, `format:check` clean; `gen:api` then `check:api` up to date; e2e `typecheck` clean; Playwright (`-e S3_PUBLIC_ENDPOINT_URL=http://localhost:9400 --workers=1`) 24 passed (desktop and mobile), including the new `file-folders.spec.ts`.
 
 ---
 
