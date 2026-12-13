@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M9 Files and photos |
 | Size | M |
@@ -192,3 +192,7 @@ Review round 1 fixes: `test_media_processing.py::test_pixel_limit_is_hard_betwee
 **Round 1 (2026-12-12): CHANGES REQUESTED.** 2 blocking findings, 4 advisory. See [S1-013-review-1.md](../reviews/S1-013-review-1.md). Checks: pytest 1977 passed; web 764/765 (1 unrelated flake that passes on rerun); Playwright 30 passed (`--workers=1`).
 - B1: the pixel limit is effectively 240 MP (Pillow only raises above 2× `MAX_IMAGE_PIXELS`). An 800 KB 196 MP PNG decodes at about 3.2 GB RSS, so the job is OOM-killed on Vercel.
 - B2: a job that crashes, times out or raises an unexpected exception leaves `media_status='pending'` forever (`media_attempts` is only checked for storage errors). The UI never shows "No preview" and polls every 5 s indefinitely.
+
+**Round 2 (2026-12-12): APPROVE.** 0 blocking findings, 2 new advisory findings (round-1 advisories carried over). See [S1-013-review-2.md](../reviews/S1-013-review-2.md). Checks: `pytest tests/files tests/tenancy` 524 passed; web `src/features/files` 142 passed; the 196 MP PNG probe is now rejected in 0.015 s at 29 MB RSS (round 1: 3.2 GB).
+- B1 closed: hard `width*height` check right after `Image.open`, before any decode.
+- B2 closed: the attempt is committed before risky work, a row at the limit becomes `failed` with no download, and an unexpected error on the last attempt is final, so UI polling ends.
