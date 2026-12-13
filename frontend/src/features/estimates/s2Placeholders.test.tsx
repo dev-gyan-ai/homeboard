@@ -18,7 +18,6 @@ const PAGES: [path: string, heading: string, subnav: string, tabs: string[]][] =
     "Catalog sections",
     ["Cost codes", "Items", "Starter sets"],
   ],
-  ["/estimates", "Estimates", "Estimates sections", ["Estimates", "Templates"]],
   ["/estimates/templates", "Templates", "Estimates sections", ["Estimates", "Templates"]],
   [`/estimates/templates/${ID}`, "Template", "Estimates sections", ["Estimates", "Templates"]],
 ];

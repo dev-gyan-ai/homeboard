@@ -1514,7 +1514,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * Listing Estimates
+         * @description Latest version of each estimate across leads and projects the caller can see, archived
+         *     hidden. `status` is repeatable (default Draft, Sent, Accepted; add Superseded for older
+         *     versions). `total_count` and `accepted_total` cover the whole filtered list, not the page.
+         */
+        get: operations["estimates_listing_estimates"];
         put?: never;
         /**
          * Estimates Create
@@ -2043,6 +2049,49 @@ export interface components {
             tax_rate_pct?: string | null;
             /** Base Version */
             base_version?: number | null;
+        };
+        /** EstimateListItem */
+        EstimateListItem: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Chain Id
+             * Format: uuid
+             */
+            chain_id: string;
+            /** Name */
+            name: string;
+            /** Version */
+            version: number;
+            status: components["schemas"]["EstimateStatus"];
+            owner: components["schemas"]["EstimateOwnerOut"];
+            /**
+             * Grand Total
+             * Format: decimal
+             */
+            grand_total: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** EstimateListPage */
+        EstimateListPage: {
+            /** Items */
+            items: components["schemas"]["EstimateListItem"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+            /** Total Count */
+            total_count: number;
+            /**
+             * Accepted Total
+             * Format: decimal
+             */
+            accepted_total: string;
         };
         /** EstimateOut */
         EstimateOut: {
@@ -10508,6 +10557,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EstimateSummaryOut"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_listing_estimates: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["EstimateStatus"][] | null;
+                owner_type?: components["schemas"]["OwnerType"] | null;
+                q?: string | null;
+                sort?: "updated_at" | "name" | "grand_total";
+                order?: "asc" | "desc";
+                cursor?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateListPage"];
                 };
             };
             /** @description Authentication required */
