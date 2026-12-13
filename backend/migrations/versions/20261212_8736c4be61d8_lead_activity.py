@@ -1,7 +1,7 @@
 """lead_activity: lead_activities, lead_follow_ups (S1-005)
 
 Revision ID: 8736c4be61d8
-Revises: bf61fe995742
+Revises: 9399e3bd9b27
 Create Date: 2026-12-12 23:08:19.528191
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "8736c4be61d8"
-down_revision: str | None = "bf61fe995742"
+down_revision: str | None = "9399e3bd9b27"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
