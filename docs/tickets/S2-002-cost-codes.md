@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -149,10 +149,60 @@ No pagination: the tree is bounded (hundreds); 500 codes is one ~60 KB response.
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (backend-dev, 2026-12-13)**
+- Migration `backend/migrations/versions/20261215_8a2efd825f33_cost_codes.py` (add-only; `down_revision = e5f1a2b3c4d6`, the head at branch time. The orchestrator re-points it at merge). Model, schemas, service, router, `sorting.py` under `backend/app/modules/catalog/cost_codes/`; section `backend/tests/tenancy/sections/catalog_cost_codes.py`; tests in `backend/tests/catalog/cost_codes/`. `frontend/src/api/schema.d.ts` regenerated (`npm run gen:api`).
+- Endpoints exactly as designed (names `cost_codes_list/create/get/update/archive/restore`). Errors: `code_taken`, `invalid_parent`, `too_deep`, `parent_archived` (422 on create/move, 409 on restore), `has_active_children` (409), `cost_code_archived` (422, interface). Field errors use `details[].field = body.code | body.parent_id`.
+- Archiving an already archived code, and restoring an active one, are harmless no-ops (no audit row).
+- Interface: `require_active_cost_codes`, `get_cost_code_refs`, `search_cost_code_ids`, `descendant_ids` (includes archived descendants, so roll-ups of old costs still work; unknown id -> NotFoundError), `import_cost_codes` (accepts rows in any order; existing active matches are put in `ids_by_key` so later steps can attach items to them).
+
+**Deviations**
+1. **Concurrency uses a per-organization advisory lock** (`pg_advisory_xact_lock`) taken by every write, then the organization's whole code set is loaded; this replaces the per-row `FOR UPDATE` in the design. Row locks on a target and a parent taken in opposite orders deadlock for two opposite moves; the advisory lock serializes them and the second one gets `invalid_parent`. Tested with real commits (`test_cost_codes_concurrency.py`).
+2. **`natural_sort_key` pads digit runs to 20 characters, not 10.** With 10, runs longer than 10 digits would compare wrongly; 20 is the longest possible code. Worst-case key is 210 characters, inside `varchar(240)`.
+3. Validation, depth and cycle checks run on the in-memory tree (bounded, hundreds of rows) instead of recursive CTEs; `descendant_ids` still uses a recursive CTE. All edits validate fully before changing the row.
+
+
+**Frontend (frontend-dev, 2026-12-13)**
+- `frontend/src/features/catalog/cost-codes/`: `queries.ts` (list query, key `["org", orgId, "catalog", "cost-codes", {includeArchived}]`, staleTime 60 s; create/update/archive/restore mutations invalidate `["org", orgId, "catalog"]`), `tree.ts` (pure `buildTree`, `filterTree`, `visibleRows`, `selfAndDescendantIds`), `CostCodeTree.tsx`, `CostCodeFormDialog.tsx` (RHF + Zod; side sheet, full width below `md`), `CostCodePicker.tsx` (props exactly as in the layout doc), `messages.ts` (error code to plain wording), `CostCodesPage.tsx`.
+- Server error codes `code_taken`, `invalid_parent`, `too_deep`, `parent_archived` map to field messages (never raw server text); `has_active_children` and a blocked restore show "Archive or move its sub-codes first." / "Restore its parent first.".
+- Deviations: `LoadStarterSetSlot` is S2-012's file and its stub type takes no props, so the empty state renders `<LoadStarterSetSlot />` without `context="cost_codes"`; S2-012 should add the optional prop (or default it). Removed the `/catalog/cost-codes` placeholder case from `features/estimates/s2Placeholders.test.tsx` (the placeholder no longer exists). Not checked in a real browser at 375 px (rows are `min-h-11`, no fixed widths, text wraps).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+**Backend (2026-12-13, Docker):** `ruff check .` and `ruff format .` clean; `mypy app` clean (171 files); `alembic upgrade head` / `downgrade -1` / `upgrade head` OK and `alembic check` reports no drift; full `pytest`: **2154 passed** (45 of them new in `backend/tests/catalog/cost_codes/`, plus the `cost_code` tenancy resource); `npm run gen:api` regenerated `frontend/src/api/schema.d.ts`.
+
+| AC | Tests (`backend/tests/catalog/cost_codes/`) |
+|---|---|
+| AC1 | `test_cost_codes_api.py::test_create_root_and_child`, `::test_sibling_natural_sort`; `test_sorting.py` |
+| AC2 | `::test_three_levels`, `::test_self_parent_422`, `::test_descendant_parent_422`, `::test_depth_limit_422`, `::test_foreign_parent_404_nothing_saved`; `test_cost_codes_concurrency.py::test_opposite_moves_never_make_a_cycle` |
+| AC3 | `::test_code_unique_case_insensitive_including_archived`, `::test_same_code_other_org_ok`, `::test_code_trim_and_length`, `::test_name_required_and_120`, `::test_bad_ids_are_4xx`; `test_cost_codes_concurrency.py::test_same_code_created_concurrently_once` |
+| AC4 | `::test_move_carries_children`, `::test_rename_visible_through_refs` |
+| AC5 | `::test_archive_with_active_children_409`, `::test_archive_hides_from_default_list_and_restore`, `::test_restore_under_archived_parent_409`, `::test_archived_code_blocks_reuse` |
+| AC6 | `test_cost_codes_permissions.py` (owner and office all ops, PM read-only, field/client/sub 403 on all routes, service-level checks) |
+| AC7 | `tests/tenancy/sections/catalog_cost_codes.py` (`cost_code` resource: get, list, update, delete, restore; scoped create route proven by `test_foreign_parent_404_nothing_saved`) |
+| AC8 | `test_cost_codes_interface.py` (require_active, refs, search, descendants, import incl. idempotence, archived skip, rollback, audit source) |
+| AC9 | `test_cost_codes_audit.py` |
+| AC11 (backend) | `::test_list_500_codes` (one call, pre-order, under 1 s), `::test_no_cost_codes_is_an_empty_list` |
+| AC10, AC11 (UI) | frontend developer |
+
+**Frontend (2026-12-13, Docker):** `npm run lint` clean, `npm run typecheck` clean, `npm test` 87 files, 888 tests passed (19 new in `features/catalog/cost-codes/`).
+
+| AC | Tests |
+|---|---|
+| AC1 (create, tree) | `CostCodesPage.test.tsx` "creates a cost code and sends the trimmed values with the parent"; "validates required fields before calling the API"; `tree.test.ts` "nests children under their parent" |
+| AC2, AC3 (messages) | "shows plain wording when the code is already taken"; "excludes the code and its descendants from the parent picker when editing" |
+| AC5, AC6 (archive, restore, permissions UI) | "archives after confirmation, and explains when sub-codes block it"; "asks for archived codes with the toggle and marks them" (restore); "hides every change action for a project manager"; "shows the tree read-only for a project manager" |
+| AC10 | "Cost code tree rows": `min-h-11` rows, `size-11` chevron, `aria-expanded` expand and collapse |
+| AC11 (UI) | "shows the empty state with an Add action"; `tree.test.ts` search keeps ancestors; "search filters rows and keeps the parent visible"; list error with retry |
+| Picker | "CostCodePicker": search, pick, closes, value sent |
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-13): CHANGES REQUESTED.** See [`docs/reviews/S2-002-review-1.md`](../reviews/S2-002-review-1.md). 1 blocking and 8 advisory findings.
+- B1: when every cost code is archived, the page shows the empty state without the "Include archived" switch, so archived codes can't be shown or restored from the UI (AC5).
+- The backend checks out: tenancy, permissions, the per-org advisory-lock deviation (accepted), tree integrity, natural sort, the migration and validation. 45 targeted backend tests pass.
+
+**Round 2 (2026-12-13): APPROVE.** See [`docs/reviews/S2-002-review-2.md`](../reviews/S2-002-review-2.md). B1 is fixed and verified (the switch stays visible above the empty state; there is a test for it). A1, A4 and A5 are addressed with no regressions. Two new advisories: A9 (focus is lost while the archived list loads) and A10 (the docstring should say the import rolls back on a code clash). 47 backend and 21 frontend targeted tests pass.
