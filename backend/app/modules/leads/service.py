@@ -43,6 +43,7 @@ from app.core.pagination import (
 )
 from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
+from app.modules.audit import service as audit
 from app.modules.contacts import service as contacts
 from app.modules.contacts.schemas import ContactSummary
 from app.modules.leads.models import Lead, LeadContact, LeadStatusChange
@@ -166,6 +167,7 @@ async def _lead_out(db: AsyncSession, ctx: TenantContext, lead: Lead) -> LeadOut
         lost_reason=lead.lost_reason,
         origin=LeadOrigin(lead.origin),
         is_unseen=lead.acknowledged_at is None,
+        possible_spam=lead.possible_spam,
         contacts=[
             _contact_out(summaries[link.contact_id], is_primary=link.is_primary)
             for link in links
@@ -494,12 +496,16 @@ async def get_lead_brief(db: AsyncSession, ctx: TenantContext, lead_id: UUID) ->
 async def get_lead_briefs(
     db: AsyncSession, ctx: TenantContext, ids: Collection[UUID]
 ) -> dict[UUID, LeadBrief]:
-    """Briefs for the non-archived leads among `ids` in ctx's org; others are simply absent."""
+    """Briefs for the non-archived leads among `ids` in ctx's org; others are simply absent.
+    Possible-spam leads are absent too: this bulk read feeds lists and counts (follow-ups due, the
+    home dashboard), which must not include them. By-id reads (`get_lead`, `get_lead_brief`) still
+    reach a flagged lead so an Owner or PM can review it."""
     ctx.require(Perm.LEADS_MANAGE)
     wanted = set(ids)
     if not wanted:
         return {}
-    rows = (await db.execute(select(Lead).where(Lead.id.in_(wanted), *_scoped(ctx)))).scalars()
+    stmt = select(Lead).where(Lead.id.in_(wanted), Lead.possible_spam.is_(False), *_scoped(ctx))
+    rows = (await db.execute(stmt)).scalars()
     return {lead.id: _brief(lead) for lead in rows}
 
 
@@ -514,6 +520,7 @@ async def _filter_conditions(
     db: AsyncSession, ctx: TenantContext, f: LeadFilters
 ) -> list[ColumnElement[bool]]:
     conds = _scoped(ctx)
+    conds.append(Lead.possible_spam.is_(f.possible_spam))
     if f.statuses:
         conds.append(Lead.status.in_(sorted({LeadStatus(s).value for s in f.statuses})))
     if f.source is not None:
@@ -682,10 +689,122 @@ async def _list_items(db: AsyncSession, ctx: TenantContext, page: list[Lead]) ->
                 else None,
                 primary_contact=_contact_out(summary, is_primary=True) if summary else None,
                 is_unseen=lead.acknowledged_at is None,
+                possible_spam=lead.possible_spam,
                 created_at=lead.created_at,
             )
         )
     return items
+
+
+# --- Not spam ---------------------------------------------------------------------------------
+
+NOT_POSSIBLE_SPAM = "This lead isn't marked as possible spam."
+_SUBMISSION_PREFIXES = {"Name: ": "name", "Email: ": "email", "Phone: ": "phone"}
+
+
+def _submission_details(lead: Lead) -> dict[str, str]:
+    """Name, email and phone the visitor typed, read from the header block of the notes written
+    by the public form (`compose_notes`, which stops at the first blank line)."""
+    found: dict[str, str] = {}
+    for line in (lead.notes or "").split("\n"):
+        if not line.strip():
+            break
+        for prefix, key in _SUBMISSION_PREFIXES.items():
+            if line.startswith(prefix) and key not in found:
+                found[key] = line[len(prefix) :].strip()
+    return found
+
+
+async def mark_not_spam(
+    db: AsyncSession,
+    ctx: TenantContext,
+    lead_id: UUID,
+    *,
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> LeadOut:
+    """Owner/PM decision that a possible-spam lead is real: clears the flag, creates or links the
+    contact from the details the visitor typed (the oldest active contact with that email is
+    reused, never modified), returns the lead to the first stage (New) and audits it, in one
+    transaction. The row is locked, so concurrent calls serialize and the second gets a 422, as
+    does a lead that isn't flagged."""
+    ctx.require(Perm.LEADS_MANAGE)
+    try:
+        lead = await _load(db, ctx, lead_id, lock=True)
+        if not lead.possible_spam:
+            raise BusinessRuleError(
+                NOT_POSSIBLE_SPAM,
+                details=[
+                    ErrorDetail(
+                        field="lead_id", message=NOT_POSSIBLE_SPAM, code="not_possible_spam"
+                    )
+                ],
+            )
+        details = _submission_details(lead)
+        email = details.get("email")
+        if not email:
+            raise BusinessRuleError(
+                "This lead has no email address to create a contact from.",
+                details=[
+                    ErrorDetail(
+                        field="notes",
+                        message="No email address was saved with this lead.",
+                        code="missing_email",
+                    )
+                ],
+            )
+        contact, created = await contacts.get_or_create_by_email(
+            db,
+            ctx,
+            email=email,
+            name=details.get("name") or lead.title,
+            phone=details.get("phone") or None,
+            commit=False,
+        )
+        # Contacts an Owner/PM already added to the flagged lead are kept as they are: the visitor's
+        # contact is linked only if it isn't there yet, and is primary only if no one else is.
+        links = await _links(db, ctx, lead.id)
+        if all(link.contact_id != contact.id for link in links):
+            db.add(
+                LeadContact(
+                    organization_id=ctx.organization_id,
+                    lead_id=lead.id,
+                    contact_id=contact.id,
+                    is_primary=not any(link.is_primary for link in links),
+                    position=max((link.position for link in links), default=-1) + 1,
+                )
+            )
+        if lead.status != LeadStatus.NEW.value:
+            db.add(
+                LeadStatusChange(
+                    organization_id=ctx.organization_id,
+                    lead_id=lead.id,
+                    from_status=lead.status,
+                    to_status=LeadStatus.NEW.value,
+                    changed_by_user_id=ctx.user_id,
+                    origin=LeadOrigin.USER.value,
+                )
+            )
+            lead.status = LeadStatus.NEW.value
+            lead.lost_reason = None
+        lead.possible_spam = False
+        lead.updated_by_user_id = ctx.user_id
+        await audit.record(
+            db,
+            action="lead.marked_not_spam",
+            actor_user_id=ctx.user_id,
+            organization_id=ctx.organization_id,
+            entity_type="lead",
+            entity_id=lead.id,
+            ip=ip,
+            user_agent=user_agent,
+            metadata={"contact_id": str(contact.id), "contact_created": created},
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return await _lead_out(db, ctx, lead)
 
 
 # --- System function (no user) ----------------------------------------------------------------
@@ -695,24 +814,30 @@ async def system_create_inbound_lead(
     db: AsyncSession,
     *,
     organization_id: UUID,
-    contact_id: UUID,
+    contact_id: UUID | None,
     title: str,
     address: str | None,
     project_type: ProjectType | None,
     notes: str | None,
+    possible_spam: bool = False,
     commit: bool = True,
 ) -> UUID:
     """S1-006 only (public lead form; no user, no TenantContext). `organization_id` MUST come
     from a server-resolved record (the form row), never from request input, and `contact_id` from
     `contacts.service.system_get_or_create_by_email` for that same organization. Inserts the lead
     (New, source Website form, origin public_form, unseen, no author), its one primary contact
-    link and a creation history row. With `commit=False` the caller commits.
+    link and a creation history row. With `possible_spam=True` (a tripped honeypot) the lead is
+    flagged, so it stays out of the pipeline lists and totals, and `contact_id` is None: no
+    contact record is created for a likely bot, whose details stay in `notes`. With
+    `commit=False` the caller commits.
 
     Defensive check (review A3, S1-003 review A6): the contact must be an active contact of
     `organization_id` (`contacts.service.system_contact_in_organization`, a no-user read; no
     TenantContext is built here), otherwise `NotFoundError` and nothing is written, so a caller
     bug can't create a cross-tenant link."""
-    if not await contacts.system_contact_in_organization(
+    if contact_id is None and not possible_spam:
+        raise ValueError("contact_id is required unless the lead is possible spam")
+    if contact_id is not None and not await contacts.system_contact_in_organization(
         db, organization_id=organization_id, contact_id=contact_id
     ):
         raise NotFoundError("Contact not found.")
@@ -726,20 +851,22 @@ async def system_create_inbound_lead(
         notes=notes[:NOTES_MAX] if notes else None,
         origin=LeadOrigin.PUBLIC_FORM.value,
         acknowledged_at=None,
+        possible_spam=possible_spam,
         created_by_user_id=None,
         updated_by_user_id=None,
     )
     db.add(lead)
     await db.flush()
-    db.add(
-        LeadContact(
-            organization_id=organization_id,
-            lead_id=lead.id,
-            contact_id=contact_id,
-            is_primary=True,
-            position=0,
+    if contact_id is not None:
+        db.add(
+            LeadContact(
+                organization_id=organization_id,
+                lead_id=lead.id,
+                contact_id=contact_id,
+                is_primary=True,
+                position=0,
+            )
         )
-    )
     db.add(
         LeadStatusChange(
             organization_id=organization_id,

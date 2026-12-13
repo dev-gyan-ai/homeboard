@@ -268,3 +268,45 @@ describe("Lead detail (S1-003 AC5 to AC7)", () => {
     expect(screen.getByRole("heading", { name: "Contacts" })).toBeInTheDocument();
   });
 });
+
+describe("Not spam (S1-007)", () => {
+  const NOT_SPAM = `POST ${leadPath()}/not-spam`;
+
+  it("is offered only on a possible-spam lead, and moves it into the pipeline", async () => {
+    const success = vi.spyOn(toast, "success");
+    let current = makeLead({ possible_spam: true, contacts: [] });
+    const { api } = await openDetail(current, {
+      [GET_LEAD]: () => jsonResponse(current),
+      [NOT_SPAM]: () => {
+        current = { ...current, possible_spam: false, contacts: [makeLeadContact()] };
+        return jsonResponse(current);
+      },
+    });
+    expect(screen.getByText("Possible spam")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: `Not spam: ${current.title}` }));
+    await waitFor(() => {
+      expect(api.count(NOT_SPAM)).toBe(1);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Possible spam")).toBeNull();
+    });
+    expect(screen.queryByRole("button", { name: /^Not spam/ })).toBeNull();
+    expect(success).toHaveBeenCalledWith("Moved to your pipeline as a new lead.");
+  });
+
+  it("shows nothing on a normal lead", async () => {
+    await openDetail();
+    expect(screen.queryByRole("button", { name: /^Not spam/ })).toBeNull();
+  });
+
+  it("explains a 422 when the lead was already handled", async () => {
+    await openDetail(makeLead({ possible_spam: true }), {
+      [NOT_SPAM]: () =>
+        errorResponse(422, "business_rule_violation", "This lead isn't marked as possible spam.", {
+          details: [{ field: "lead_id", message: "x", code: "not_possible_spam" }],
+        }),
+    });
+    await userEvent.click(screen.getByRole("button", { name: /^Not spam/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("already moved to your pipeline");
+  });
+});

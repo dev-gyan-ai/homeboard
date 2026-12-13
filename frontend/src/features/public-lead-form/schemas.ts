@@ -45,7 +45,7 @@ export const publicLeadFormSchema = z.object({
     .trim()
     .max(MESSAGE_MAX, `Keep this to ${String(MESSAGE_MAX)} characters or fewer.`)
     .refine((value) => !hasControlChars(value, true), CONTROL_CHARS_MESSAGE),
-  website: z.string(),
+  hp_k3x9: z.string(),
 });
 
 export type PublicLeadFormValues = z.infer<typeof publicLeadFormSchema>;
@@ -57,7 +57,7 @@ export const emptyPublicLeadFormValues: PublicLeadFormValues = {
   address: "",
   project_type: "",
   message: "",
-  website: "",
+  hp_k3x9: "",
 };
 
 /** Form values to the request body; blank optional fields are left out. */
@@ -74,6 +74,6 @@ export function toSubmission(
   if (values.address) body.address = values.address;
   if (values.project_type) body.project_type = values.project_type;
   if (values.message) body.message = values.message;
-  if (values.website) body.website = values.website;
+  if (values.hp_k3x9) body.hp_k3x9 = values.hp_k3x9;
   return body;
 }

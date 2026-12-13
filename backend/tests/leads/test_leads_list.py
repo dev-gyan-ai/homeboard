@@ -309,6 +309,7 @@ async def test_list_item_shape(app: FastAPI, db_session: AsyncSession, settings:
         "salesperson",
         "primary_contact",
         "is_unseen",
+        "possible_spam",
         "created_at",
     }
 

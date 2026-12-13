@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { Badge } from "@/components/ui/badge";
 import { formatMoney } from "@/lib/money";
 import { formatCalendarDate } from "./format";
+import { NotSpamButton } from "./NotSpamButton";
 import { LEAD_STATUS_LABELS, PROJECT_TYPE_LABELS } from "./options";
 import type { LeadListItem } from "./queries";
 import { LeadCardBadgeSlot } from "./slots/LeadCardBadgeSlot";
@@ -12,6 +13,11 @@ export const leadTitleLinkClass =
 /** Shown when a lead was created by the public form and nobody has opened or moved it yet. */
 export function UnseenBadge({ lead }: { lead: Pick<LeadListItem, "is_unseen" | "status"> }) {
   return lead.is_unseen && lead.status === "new" ? <Badge>New</Badge> : null;
+}
+
+/** Shown on a lead the public form kept as possible spam (honeypot tripped; Owners and PMs only). */
+export function SpamBadge({ lead }: { lead: Pick<LeadListItem, "possible_spam"> }) {
+  return lead.possible_spam ? <Badge variant="destructive">Possible spam</Badge> : null;
 }
 
 /** A lead in the phone layout of the list (S1-003 AC11). */
@@ -32,10 +38,12 @@ export function LeadCard({ lead }: { lead: LeadListItem }) {
         </Link>
         <div className="flex flex-wrap items-center gap-1">
           <UnseenBadge lead={lead} />
+          <SpamBadge lead={lead} />
           <Badge variant="secondary">{LEAD_STATUS_LABELS[lead.status]}</Badge>
           <LeadCardBadgeSlot leadId={lead.id} />
         </div>
       </div>
+      {lead.possible_spam ? <NotSpamButton leadId={lead.id} title={lead.title} /> : null}
       {facts.map((fact) => (
         <p key={fact} className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
           {fact}

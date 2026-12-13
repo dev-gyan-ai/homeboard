@@ -23,6 +23,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
     text,
 )
@@ -84,6 +85,9 @@ class Lead(UUIDPk, Timestamps, Base):
     created_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     updated_by_user_id: Mapped[UUID | None] = mapped_column(ForeignKey("users.id"))
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Set when the public form's honeypot tripped: kept out of every pipeline list, count and total
+    # unless the list is asked for possible spam (S1-007, S1-006 review A2).
+    possible_spam: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=false())
     search_text: Mapped[str] = mapped_column(
         Text, Computed("lower(title || ' ' || coalesce(address, ''))", persisted=True)
     )

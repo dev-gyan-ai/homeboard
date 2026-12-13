@@ -66,13 +66,4 @@ GLOBAL_ROUTES: dict[str, str] = {
     "GET /api/v1/public/lead-forms/{public_key}": _PUBLIC,
     "POST /api/v1/public/lead-forms/{public_key}/submissions": _PUBLIC,
 }
-SCOPED_ROUTES: list[ScopedRoute] = [
-    # Local-only e2e helper (APP_ENV=local): the caller's active organization's form key.
-    ScopedRoute(
-        "GET /api/dev/lead-form",
-        proof=(
-            "tests/leads/public_form/test_dev_lead_form_key.py"
-            "::test_dev_key_is_scoped_to_callers_org"
-        ),
-    ),
-]
+SCOPED_ROUTES: list[ScopedRoute] = []

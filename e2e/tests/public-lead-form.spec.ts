@@ -19,18 +19,13 @@ async function signUpAndCreateCompany(page: Page, stamp: string, company: string
   await expect(page.getByRole("heading", { name: "Dashboard", exact: true })).toBeVisible();
 }
 
-/** The form key through the local-only e2e helper (S1-007 adds the builder's settings screen). */
+/** The form key, read from the builder's own "Website form" settings screen (S1-007). */
 async function formKey(page: Page): Promise<string> {
-  const me = await page.request.get("/api/v1/auth/me");
-  expect(me.ok()).toBe(true);
-  const { default_organization_id: orgId } = (await me.json()) as {
-    default_organization_id: string;
-  };
-  const response = await page.request.get("/api/dev/lead-form", {
-    headers: { "X-Organization-Id": orgId },
-  });
-  expect(response.ok()).toBe(true);
-  return ((await response.json()) as { public_key: string }).public_key;
+  await page.goto("/leads/website-form");
+  const link = await page.getByLabel("Form link").inputValue();
+  const key = link.split("/f/")[1];
+  expect(key).toBeTruthy();
+  return key ?? "";
 }
 
 async function expectNoHorizontalScroll(page: Page) {
@@ -152,12 +147,167 @@ test.describe("embedded in another site", () => {
 });
 
 test("an unknown form shows the neutral unavailable page", async ({ browser, baseURL }) => {
-  const context = await browser.newContext({ baseURL: baseURL ?? DEFAULT_BASE_URL });
+  const context = await browser.newContext({
+    baseURL: baseURL ?? DEFAULT_BASE_URL,
+  });
   const visitor = await context.newPage();
   await visitor.goto("/f/AAAAAAAAAAAAAAAAAAAAAA");
   await expect(
-    visitor.getByRole("heading", { level: 1, name: "This form isn't available." }),
+    visitor.getByRole("heading", {
+      level: 1,
+      name: "This form isn't available.",
+    }),
   ).toBeVisible();
   await expect(visitor.getByRole("textbox")).toHaveCount(0);
   await context.close();
+});
+
+test.describe("honeypot (S1-006 review A2, S1-007)", () => {
+  test("browser autofill of name, email and phone does not trip the honeypot", async ({
+    page,
+    browser,
+    baseURL,
+  }, testInfo) => {
+    test.setTimeout(120_000);
+    const stamp = `${Date.now()}-${testInfo.project.name}-${testInfo.workerIndex}-auto`;
+    const company = `Autofill Builders ${stamp}`;
+    const visitorName = `Auto Fill ${stamp}`;
+    const email = `auto-${stamp}@example.com`;
+    await signUpAndCreateCompany(page, stamp, company);
+    const key = await formKey(page);
+    const { context, visitor } = await visitorPage(
+      browser,
+      page,
+      baseURL ?? DEFAULT_BASE_URL,
+      false,
+    );
+    // The submit is answered here, not by the server: the public form allows five sends per
+    // address and ten minutes, and the suite already spends them. What matters is what the
+    // browser would send.
+    let sent: Record<string, unknown> | null = null;
+    await visitor.route("**/api/v1/public/lead-forms/*/submissions", async (route) => {
+      sent = route.request().postDataJSON() as Record<string, unknown>;
+      await route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ message: `Thanks, ${company} will be in touch.` }),
+      });
+    });
+    await visitor.goto(`/f/${key}`);
+    await expect(visitor.getByRole("heading", { level: 1, name: company })).toBeVisible();
+
+    // Playwright's Chromium has no autofill to drive (its DevTools "Autofill" domain is missing),
+    // so this stands in for one: like a browser or password manager, it fills every text input
+    // whose name, id, label or autocomplete hint looks like a saved-address field (name, email,
+    // phone, company, web address, street address), and, as Chrome often does, ignores
+    // `autocomplete="off"`. A trap named "website" or "company" would be filled here; the real
+    // honeypot carries no such signal and must stay empty.
+    const matched = await visitor.evaluate(
+      ({ name, mail }) => {
+        const profile: [RegExp, string][] = [
+          [/e-?mail/i, mail],
+          [/phone|\btel\b/i, "(555) 010-2000"],
+          [/company|organi[sz]ation/i, "Auto Fill Co"],
+          [/website|web.?site|url|homepage/i, "https://autofill.example"],
+          [/address|street/i, "12 Oak Street"],
+          [/name/i, name],
+        ];
+        const setValue = (el: HTMLInputElement, value: string) => {
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+            el,
+            value,
+          );
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        const matched: string[] = [];
+        for (const el of document.querySelectorAll<HTMLInputElement>(
+          "input:not([type]), input[type=text], input[type=email], input[type=tel]",
+        )) {
+          const label = el.labels?.[0]?.textContent ?? "";
+          const signals = [el.name, el.id, label, el.getAttribute("autocomplete") ?? "", el.type];
+          const match = profile.find(([pattern]) => pattern.test(signals.join(" ")));
+          if (match) {
+            setValue(el, match[1]);
+            matched.push(el.id);
+          }
+        }
+        return matched;
+      },
+      { name: visitorName, mail: email },
+    );
+    expect(matched).toEqual(
+      expect.arrayContaining(["lead-form-name", "lead-form-email", "lead-form-phone"]),
+    );
+    expect(matched).not.toContain("hp_k3x9");
+    await expect(visitor.getByLabel("Name (required)")).toHaveValue(visitorName);
+    await expect(visitor.getByLabel("Email (required)")).toHaveValue(email);
+    await expect(visitor.getByLabel("Phone (optional)")).toHaveValue("(555) 010-2000");
+    await expect(visitor.locator("#hp_k3x9")).toHaveValue("");
+
+    await visitor.getByRole("button", { name: "Send" }).click();
+    await expect(visitor.getByRole("status")).toContainText(`Thanks, ${company} will be in touch.`);
+    await context.close();
+    expect(sent).toMatchObject({ name: visitorName, email, phone: "(555) 010-2000" });
+    expect(sent).not.toHaveProperty("hp_k3x9");
+  });
+
+  test("a filled honeypot is kept as possible spam that only the review filter shows", async ({
+    page,
+    browser,
+    baseURL,
+  }, testInfo) => {
+    // One real send per run: the public form allows five per address and ten minutes, and the
+    // other tests in this file use four.
+    test.skip(testInfo.project.name !== "desktop-chromium", "spends one of the five sends");
+    test.setTimeout(120_000);
+    const stamp = `${Date.now()}-${testInfo.project.name}-${testInfo.workerIndex}-spam`;
+    const company = `Spam Builders ${stamp}`;
+    const botName = `Bot Visitor ${stamp}`;
+    await signUpAndCreateCompany(page, stamp, company);
+    const key = await formKey(page);
+    const { context, visitor } = await visitorPage(
+      browser,
+      page,
+      baseURL ?? DEFAULT_BASE_URL,
+      false,
+    );
+    await visitor.goto(`/f/${key}`);
+    await expect(visitor.getByRole("heading", { level: 1, name: company })).toBeVisible();
+    await visitor.getByLabel("Name (required)").fill(botName);
+    await visitor.getByLabel("Email (required)").fill(`bot-${stamp}@example.com`);
+    await visitor.locator("#hp_k3x9").fill("https://spam.example", { force: true });
+    await visitor.getByRole("button", { name: "Send" }).click();
+    // The sender sees the same thank-you as anyone.
+    await expect(visitor.getByRole("status")).toContainText(`Thanks, ${company} will be in touch.`);
+    await context.close();
+
+    // Not in the pipeline, not counted...
+    await page.goto("/leads");
+    await expect(page.getByRole("heading", { name: "Leads", exact: true })).toBeVisible();
+    await expect(page.getByText("No leads yet")).toBeVisible();
+    await expect(page.getByText(botName)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "1 possible spam lead to review" })).toBeVisible();
+
+    // ...but an Owner can review it, flagged.
+    await page.goto("/leads?spam=true");
+    await expect(page.getByRole("checkbox", { name: "Show possible spam only" })).toBeChecked();
+    const row = page.locator("tr, li").filter({ hasText: botName }).filter({ visible: true });
+    await expect(row.getByRole("link", { name: botName, exact: true })).toBeVisible();
+    await expect(row.getByText("Possible spam")).toBeVisible();
+
+    // "Not spam": the Owner decides it is real; it joins the pipeline with its contact.
+    await row.getByRole("button", { name: `Not spam: ${botName}` }).click();
+    await expect(row).toHaveCount(0);
+    await page.goto("/leads");
+    await expect(
+      page.locator("tr, li").filter({ hasText: botName }).filter({ visible: true }).getByRole("link", {
+        name: botName,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /possible spam lead/ })).toHaveCount(0);
+    await page.goto("/contacts");
+    await expect(
+      page.getByRole("link", { name: botName }).filter({ visible: true }).first(),
+    ).toBeVisible();
+  });
 });

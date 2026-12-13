@@ -56,7 +56,8 @@ function activeCount(filters: LeadListFilters): number {
     (filters.statuses.length > 0 ? 1 : 0) +
     (filters.source ? 1 : 0) +
     (filters.salespersonId ? 1 : 0) +
-    (filters.projectType ? 1 : 0)
+    (filters.projectType ? 1 : 0) +
+    (filters.possibleSpam ? 1 : 0)
   );
 }
 
@@ -245,6 +246,22 @@ export function LeadFilters({
               ))}
             </select>
           </div>
+        </div>
+
+        <div className="flex min-h-11 items-center gap-2">
+          <Checkbox
+            id={`${id}-spam`}
+            checked={filters.possibleSpam}
+            onCheckedChange={(checked) => {
+              onChange({ ...filters, possibleSpam: checked === true });
+            }}
+          />
+          <Label
+            htmlFor={`${id}-spam`}
+            className="flex min-h-11 flex-1 cursor-pointer items-center font-normal"
+          >
+            Show possible spam only
+          </Label>
         </div>
 
         {hasActiveFilters(filters) ? (
