@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M3 Projects (job dashboard) |
 | Size | M |
@@ -153,3 +153,5 @@ Day counts depend on the organization time zone default (S1-001 open question 1)
 - **Note (S1-015, orchestrator):** S1-015 blocks demoting or removing a project's only Owner/PM, so the normal case always has a manager. Edge cases can still leave none (archived projects, custom permissions, races), so when the team has no current Owner/PM the dashboard shows "No manager assigned" rather than failing or guessing.
 
 **Round 1 (2026-12-12): CHANGES REQUESTED.** 1 blocking, 3 advisory. See [`docs/reviews/S1-010-review-1.md`](../reviews/S1-010-review-1.md). Verified in Docker: pytest 1787 passed (full suite), ruff/format/mypy clean, web 683 passed with lint and typecheck clean, Playwright 24 passed (`--workers=1`). Money, visibility, Field 404, Client/Sub 403, org-zone dates and tenancy all check out. The contract value is absent from the raw JSON for Field. **B1:** the manager fallback to an org Owner contradicts the S1-015 decision ("No manager assigned") and shows someone who isn't on the team as "Project manager". Its test fails once merged with `main`: the demotion now raises `SoleProjectManagerError`. Fix: rebase, return `null` with no team Owner/PM, render "No manager assigned", and replace the test.
+
+**Round 2 (2026-12-12): APPROVE.** 0 blocking, 1 advisory. See [`docs/reviews/S1-010-review-2.md`](../reviews/S1-010-review-2.md). B1 is closed: the manager is the first current PM, else Owner, on the team, else `null`, with no org-Owner fallback and no `orgs.list_team_members` call. The header shows "No manager assigned". The replacement test inserts team rows directly and would fail if the fallback came back. A1 and A3 are closed; A2 is partly addressed (unit-level `min-h-11`) and accepted. Verified in Docker on top of `main` 325a4bf: `pytest tests/projects tests/tenancy` 372 passed, ruff/format/mypy clean; web `src/features/projects` 116 passed, lint and typecheck clean. Advisory: reopening a closed project shows no badge until the overview refetch lands (harmless).
