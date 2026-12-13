@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM |
 | Size | M |
@@ -236,3 +236,4 @@ Runs (Docker, worktree `hb-s1006`, 2026-12-12): backend `ruff check`, `ruff form
 *(code-reviewer)*
 
 - **Carried from S1-003 review 2 (A6):** `leads.service.system_create_inbound_lead` checks the contact org with a private read-only `TenantContext` (`_system_read_context`). Replace it with a contacts `system_*` read function (e.g. `system_contact_in_organization`) in this ticket; the S1-006 review must check it.
+- **Round 1 (2026-12-12): APPROVE.** 0 blocking, 6 advisory: [S1-006-review-1.md](../reviews/S1-006-review-1.md). Re-ran in Docker: pytest 1391 passed, vitest 536 passed, Playwright 16 passed (`--workers=1`). The S1-003 A6 carry is done: `_system_read_context` is gone, and `contacts.system_contact_in_organization` is org-scoped and active-only. Advisories: a rare archive race shows the neutral 404 (A1); honeypot autofill risk (A2); the frame-CSP comparison test returns early until S0-011 (A3); the AC10 screen-reader smoke still needs to be run (A4); the local dev GET writes, so S1-007 should delete it (A5); rebase on `main` before the PR (A6).
