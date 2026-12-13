@@ -138,3 +138,9 @@ Results (in Docker): backend ruff, ruff format, mypy app, mypy tests.tenancy cle
 
 ## Review
 *(code-reviewer)*
+
+### Round 1 (2026-12-12): CHANGES REQUESTED
+Review: [`docs/reviews/S1-004-review-1.md`](../reviews/S1-004-review-1.md). 1 blocking, 7 advisory. Checks: `pytest -q tests/leads` 361 passed; web `npm test` 768 passed; Playwright `--workers=1` 33 passed, 1 skipped, 2 failed (`public-lead-form.spec.ts` on mobile, not touched by this ticket); `lead-board.spec.ts` passed on desktop and mobile.
+- **B1** `Board.tsx:121-131`: the board's single `LostReasonDialog` is never reset after a confirmed move (`confirm()` keeps `reason`; a parent-driven close skips `onOpenChange`). The next lead moved to Lost opens with the previous lead's reason filled in, so it can be saved with the wrong reason in `lost_reason` and its status history. Fix: `key={lostFor?.id}` on the dialog (or reset on open), plus a test with two Lost moves in a row.
+- Verified fine: headers show the server's `total_count` and `estimated_value_total` verbatim (no money arithmetic in JS, the totals are dimmed while a move is pending, and "Show all" appears when a column has more leads than were loaded); spam leads are excluded server-side; moves go through the status endpoint; every leads route needs `leads.manage`; the `"board"` query key is refreshed by every lead mutation elsewhere; generated client only, no `any`; the S1-003 test edits are not weakened.
+- Advisory: A1 concurrent-move rollback and invalidation flicker; A2 optimistic insert also hits cached columns for other filter sets; A3 the AC2 test can't catch float summing; A4 no test that the optimistic insert respects `created_at`; A5 e2e reloads before the move POST is confirmed; A6 focus is lost after a keyboard move; A7 "No leads here" flashes while stored filters are restored.
