@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M3 Projects (org-wide dashboard), M2 |
 | Size | S |
@@ -140,3 +140,4 @@ Every figure comes from a service that scopes by `ctx.organization_id` and appli
 *(code-reviewer)*
 
 - **From S1-005 review (A6):** `activity.service.count_follow_ups_due` raises for users without `leads.manage`; check the permission before calling it.
+- **Round 1 (2026-12-12): APPROVE.** No blocking findings; 4 advisory ([review](../reviews/S1-014-review-1.md)). Each card is gated on the server by its endpoint permission and again in the service, and lead data never reaches a role without `leads.manage`. Field sees only assigned projects, and contract value is shown only with `financials.view`. There are no queries of its own, and isolation is tested in both directions. Advisory: A1 the card error boundary doesn't cover the cards' own row rendering; A2 the follow-ups endpoint loads every due follow-up twice and the perf test doesn't seed them at volume; A3 the lead summary reaches counts through `list_leads` (a leads aggregate is better, as a follow-up ticket); A4 carried to S1-007: put the spam exclusion where `list_leads`/`get_lead_briefs` apply it and add a dashboard assertion. Checks: pytest 1799 passed, web 685 passed, Playwright 24/24.
