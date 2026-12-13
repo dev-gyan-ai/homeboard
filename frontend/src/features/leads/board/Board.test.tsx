@@ -39,21 +39,29 @@ describe("Lead board (S1-004)", () => {
     expect(within(column("Won")).getByText("Lead 2")).toBeInTheDocument();
   });
 
-  it("AC2: the header shows the count and the server's exact total", async () => {
+  it("AC2: the header shows the server's count and exact total, not a sum of the cards", async () => {
     stubBoard(
       {
         new: [
           card(1, "new", { estimated_value: "0.10" }),
           card(2, "new", { estimated_value: "0.20" }),
         ],
+        contacted: [card(3, "contacted", { estimated_value: "1234567890123.45" })],
       },
-      { new: { value: "0.30" } },
+      {
+        // More leads than the two loaded cards; a client-side float sum would show $0.30.
+        new: { count: 150, value: "12345.67" },
+        contacted: { value: "1234567890123.45" },
+      },
     );
     await openBoard();
     await screen.findByText("Lead 1");
     const header = within(column("New")).getByRole("banner");
-    expect(within(header).getByText("2 leads")).toBeInTheDocument();
-    expect(within(header).getByText("$0.30")).toBeInTheDocument();
+    expect(within(header).getByText("150 leads")).toBeInTheDocument();
+    expect(within(header).getByText("$12,345.67")).toBeInTheDocument();
+    expect(within(header).queryByText("$0.30")).toBeNull();
+    const contacted = within(column("Contacted")).getByRole("banner");
+    expect(within(contacted).getByText("$1,234,567,890,123.45")).toBeInTheDocument();
     expect(within(column("Lost")).getByText("0 leads")).toBeInTheDocument();
     expect(within(column("Lost")).getByText("$0.00")).toBeInTheDocument();
   });
@@ -207,6 +215,50 @@ describe("Lead board (S1-004)", () => {
     expect(api.bodies[0]).toEqual({
       status: "lost",
       lost_reason: "Too pricey",
+    });
+  });
+
+  it("AC3: a second Lost move starts with an empty reason and saves its own", async () => {
+    const api = stubBoard({ new: [card(1, "new"), card(2, "new")] });
+    await openBoard();
+    await screen.findByText("Lead 2");
+    await userEvent.click(screen.getByRole("button", { name: "Move Lead 1 to another stage" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Move to Lost" }));
+    const first = await screen.findByRole("dialog");
+    await userEvent.type(within(first).getByRole("textbox"), "Went with a competitor");
+    await userEvent.click(within(first).getByRole("button", { name: "Mark as lost" }));
+    await waitFor(() => {
+      expect(within(column("Lost")).getByText("Lead 1")).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+
+    await userEvent.click(screen.getByRole("button", { name: "Move Lead 2 to another stage" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Move to Lost" }));
+    const second = await screen.findByRole("dialog");
+    expect(within(second).getByRole("textbox")).toHaveValue("");
+    await userEvent.click(within(second).getByRole("button", { name: "Mark as lost" }));
+    await waitFor(() => {
+      expect(within(column("Lost")).getByText("Lead 2")).toBeInTheDocument();
+    });
+    expect(api.bodies).toEqual([
+      { status: "lost", lost_reason: "Went with a competitor" },
+      { status: "lost", lost_reason: null },
+    ]);
+  });
+
+  it("A6: after Move to, keyboard focus returns to the moved card's Move button", async () => {
+    stubBoard({ new: [card(1, "new")] });
+    await openBoard();
+    await screen.findByText("Lead 1");
+    await userEvent.click(screen.getByRole("button", { name: "Move Lead 1 to another stage" }));
+    await userEvent.click(await screen.findByRole("menuitem", { name: "Move to Contacted" }));
+    await waitFor(() => {
+      expect(within(column("Contacted")).getByText("Lead 1")).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Move Lead 1 to another stage" })).toHaveFocus();
     });
   });
 });

@@ -37,6 +37,7 @@ export function BoardCard({
 
   return (
     <li
+      data-lead-id={lead.id}
       {...(draggable ? { draggable: true, onDragStart } : {})}
       className="flex min-w-0 flex-col gap-1 rounded-xl border bg-card p-3 text-card-foreground"
     >

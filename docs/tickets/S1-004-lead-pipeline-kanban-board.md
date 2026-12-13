@@ -115,6 +115,14 @@ Deviations:
 - **Pending totals:** columns touched by an in-flight move are dimmed (`useMutationState`); no money arithmetic in JavaScript.
 - AC2 backend case already existed (`test_leads_list.py::test_totals_cover_filtered_leads_and_open_excludes_won_and_lost`, 0.10 + 0.20 = `0.30` with a status filter), so no new test; AC9 test added.
 
+
+### Review round 1 fixes
+- **B1 fixed:** `Board.tsx` keys `LostReasonDialog` by the lead id (`key={lostFor?.id ?? "none"}`), so every Lost move starts with an empty reason. New test "a second Lost move starts with an empty reason and saves its own" (verified to fail without the key).
+- **A3:** the AC2 test now uses a server total that differs from the card sum (`150 leads`, `$12,345.67` over cards worth 0.10 + 0.20) and a `1234567890123.45` column total.
+- **A5:** the e2e spec waits for the status POST response before reloading.
+- **A6:** after a "Move to" or Lost-dialog move, focus returns to the moved card's Move button once the card remounts (`data-lead-id` on the card, effect in `Board.tsx`); drag and drop does not move focus. New test covers it. No live-region announcement.
+- A1, A2, A4, A7 not done (advisory, not simple); left for a follow-up.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
@@ -133,6 +141,9 @@ Deviations:
 | AC11 | `Board.test.tsx` AC11 tests ("No leads here", "Add your first lead") |
 
 Results (in Docker): backend ruff, ruff format, mypy app, mypy tests.tenancy clean; full pytest 1975 passed; web vitest 768 tests (new: 16 in `leads/board`), lint, typecheck, format:check clean, `gen:api` no diff and `check:api` up to date; e2e typecheck clean; `lead-board.spec.ts` passes on desktop and mobile. Full Playwright (`--workers=1`): 33 passed, 1 skipped, 2 failed (`public-lead-form.spec.ts` on `mobile-chromium`, a spec this ticket does not touch); the same spec passed 9 of 9 when rerun alone. One `FolderNav.test.tsx` phone test failed once in the full web run and passed on rerun (untouched by this ticket).
+
+
+Review round 1 fixes: `leads/board` tests 18 passed (2 new: second Lost move, focus return; AC2 test strengthened); full web run 77 files, 770 passed; lint, typecheck, format:check clean; e2e typecheck clean; `lead-board.spec.ts` passes on desktop and mobile (`--workers=1`, `rl:local:*` cleared).
 
 ---
 

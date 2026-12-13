@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
 import { TargetIcon } from "lucide-react";
 import { EmptyState } from "@/components/EmptyState";
@@ -25,9 +25,26 @@ export function Board({ filters, enabled }: { filters: BoardFilters; enabled: bo
   const pending = usePendingColumns();
   const [stage, setStage] = useState<LeadStatus>("new");
   const [lostFor, setLostFor] = useState<LeadListItem | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const focusLead = useRef<string | null>(null);
 
-  function requestMove(lead: LeadListItem, to: LeadStatus) {
+  // A moved card remounts in its new column, so keyboard focus would fall to <body>; put it back
+  // on the card's Move button as soon as the card is on the board again (A6).
+  useEffect(() => {
+    const id = focusLead.current;
+    if (!id) return;
+    const trigger = [...(root.current?.querySelectorAll("[data-lead-id]") ?? [])]
+      .find((el) => el.getAttribute("data-lead-id") === id)
+      ?.querySelector("button");
+    if (trigger instanceof HTMLElement) {
+      trigger.focus();
+      focusLead.current = null;
+    }
+  });
+
+  function requestMove(lead: LeadListItem, to: LeadStatus, keepFocus = true) {
     if (to === lead.status) return;
+    if (keepFocus) focusLead.current = lead.id;
     if (to === "lost") {
       setLostFor(lead);
       return;
@@ -39,7 +56,7 @@ export function Board({ filters, enabled }: { filters: BoardFilters; enabled: bo
     for (const column of board.columns) {
       const lead = column.page?.items.find((item) => item.id === leadId);
       if (lead) {
-        requestMove(lead, to);
+        requestMove(lead, to, false);
         return;
       }
     }
@@ -66,7 +83,7 @@ export function Board({ filters, enabled }: { filters: BoardFilters; enabled: bo
   const shown = desktop ? board.columns : board.columns.filter((c) => c.status === stage);
 
   return (
-    <div className="flex min-w-0 flex-col gap-3">
+    <div ref={root} className="flex min-w-0 flex-col gap-3">
       {desktop ? null : (
         <div role="group" aria-label="Stage" className="-mx-1 flex gap-2 overflow-x-auto px-1">
           {LEAD_STATUSES.map((status) => {
@@ -119,6 +136,7 @@ export function Board({ filters, enabled }: { filters: BoardFilters; enabled: bo
         ))}
       </div>
       <LostReasonDialog
+        key={lostFor?.id ?? "none"}
         open={lostFor !== null}
         saving={false}
         error={null}

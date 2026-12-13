@@ -96,7 +96,11 @@ test("a website lead shows New on the board and a card moves and stays moved", a
   await reopened
     .getByRole("button", { name: `Move ${manualName} to another stage` })
     .click();
+  const moved = page.waitForResponse(
+    (r) => r.url().endsWith("/status") && r.request().method() === "POST",
+  );
   await page.getByRole("menuitem", { name: "Move to Contacted" }).click();
+  expect((await moved).ok()).toBe(true);
   await page.reload();
   await expect(page.getByRole("heading", { name: "Leads", exact: true })).toBeVisible();
   const contacted = await column(page, "Contacted");
