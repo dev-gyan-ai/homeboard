@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Team, M3 Projects |
 | Size | S |
@@ -79,3 +79,7 @@ S1-009's review (A1–A3) found three gaps. The human decided them on 2026-12-12
 *(code-reviewer)*
 
 **Round 1 (2026-12-12): CHANGES REQUESTED.** 1 blocking, 5 advisory. See [`docs/reviews/S1-015-review-1.md`](../reviews/S1-015-review-1.md). Verified in Docker: pytest 1622 passed (full suite), ruff/format/mypy clean, web 637 passed + lint/typecheck clean, Playwright `contacts.spec.ts` + `project-people.spec.ts` 4 passed alone (the contacts timeout isn't caused by this ticket). Sole-manager guard, lock order, tenant scoping and the two-session race tests check out (a lock-removal mutation makes them fail). **B1:** `remove_member_from_all_teams` isn't race-safe against a concurrent S1-009 "add to team" on a project the person isn't on yet. A two-session probe left 1 team row after removal, and the re-added Field user could see that project again (AC4). Fix: take the membership lock (`FOR SHARE`) before the project lock in the add paths, and/or clear stale team rows when a membership is created; add a two-session test. AC6 deviation accepted.
+
+**Round 2 (2026-12-12): APPROVE.** 0 blocking, 5 advisory. See [`docs/reviews/S1-015-review-2.md`](../reviews/S1-015-review-2.md). **B1 is closed:** an adapted two-session probe shows the removal now waits for the add (0 leftover rows; the audit counts the row), and the new test fails under a mutation that drops the lock. Verified in Docker: pytest `tests/projects tests/orgs tests/tenancy` 437 passed, the concurrency files ×3 stable (5 passed each run), ruff/format/mypy clean, web vitest (contacts/orgs/projects) 199 passed, lint/typecheck clean. Advisory A1: adding an Owner together with a member who is being removed at the same moment can deadlock. Postgres aborts the removal and no data is damaged. The fix is to lock owners first in `lock_team_members`. A2: S6-013's invite acceptance must call `system_delete_team_rows`.
+
+- **After review round 2 (orchestrator):** A1 fixed: `orgs.lock_team_members` locks owner rows first, then by id, the same order as `remove_member`/`change_member_role`. The reviewer's deadlock probe now ends with the removal succeeding and the add getting 422, 0 rows left. `tests/projects tests/orgs` 265 passed; both concurrency files 3x 5 passed.

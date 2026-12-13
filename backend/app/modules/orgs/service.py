@@ -369,11 +369,13 @@ async def lock_team_members(
     db: AsyncSession, ctx: TenantContext, user_ids: Collection[UUID]
 ) -> set[UUID]:
     """Take `FOR SHARE` on the membership rows of those users that are current teammates of
-    `ctx`'s organization (in id order) and return their user ids. A concurrent `remove_member`
-    (which takes `FOR UPDATE` on the row) waits for the caller's transaction, and a caller that
-    arrives after a removal has started waits for it and no longer sees the row. Callers that
-    also lock projects must call this first (S1-015 lock order: owner rows, membership,
-    projects), and keep the transaction open until their insert commits."""
+    `ctx`'s organization (owners first, then by id: the same owner-rows-then-member order as
+    `remove_member` and `change_member_role`, so they can't deadlock) and return their user
+    ids. A concurrent `remove_member` (which takes `FOR UPDATE` on the row) waits for the
+    caller's transaction, and a caller that arrives after a removal has started waits for it
+    and no longer sees the row. Callers that also lock projects must call this first (S1-015
+    lock order: owner rows, membership, projects), and keep the transaction open until their
+    insert commits."""
     ctx.require(Perm.APP_ACCESS)
     if not user_ids:
         return set()
@@ -384,7 +386,7 @@ async def lock_team_members(
             Membership.role.in_([role.value for role in TEAM_ROLES]),
             Membership.user_id.in_(list(user_ids)),
         )
-        .order_by(Membership.id)
+        .order_by(Membership.role != Role.OWNER.value, Membership.id)
         .with_for_update(read=True)
     )
     return set((await db.execute(stmt)).scalars())
