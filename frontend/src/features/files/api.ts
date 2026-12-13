@@ -5,6 +5,7 @@ import { ApiError, unwrap, unwrapJson } from "@/api/errors";
 import type { components } from "@/api/schema";
 import { orgHeaders, orgKeys } from "@/features/orgs/queries";
 import { cursorPageParams } from "@/lib/pagination";
+import { pollWhilePending } from "./media/polling";
 import type { FileKind, FileOut } from "./types";
 
 export type UploadTicket = components["schemas"]["UploadTicketOut"];
@@ -53,6 +54,8 @@ export function useFileList(projectId: string, filters: FileListFilters, enabled
       ),
     ...cursorPageParams,
     enabled,
+    // S1-013: thumbnails are made in the background; poll while any is still pending.
+    refetchInterval: (query) => pollWhilePending(query.state.data),
   });
 }
 

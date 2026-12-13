@@ -51,7 +51,10 @@ test("default folders, move a file, share it and its folder, nest a folder", asy
 
   // AC1: the four default folders are there (a tree on a desktop, a list on a phone).
   for (const name of ["Plans", "Contracts", "Permits", "Photos"]) {
-    await expect(page.getByRole("button", { name: new RegExp(`^${name}`) })).toBeVisible();
+    // "Photos" is also the name of the List/Photos toggle (S1-013): match "Photos 0 files".
+    await expect(
+      page.getByRole("button", { name: new RegExp(`^${name} \\d+ file`) }),
+    ).toBeVisible();
   }
 
   // Upload one PDF (unfiled).

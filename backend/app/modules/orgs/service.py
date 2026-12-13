@@ -334,6 +334,13 @@ async def get_org_timezone(db: AsyncSession, ctx: TenantContext) -> ZoneInfo:
     return zone(_stored_timezone(stored))
 
 
+async def get_org_timezone_for_job(db: AsyncSession, organization_id: UUID) -> ZoneInfo:
+    """System function for background jobs (no TenantContext): the zone of one organization,
+    the default when it is missing. Never call it from a request."""
+    stored = await db.scalar(select(Organization.settings).where(_live_org(organization_id)))
+    return zone(_stored_timezone(stored))
+
+
 async def org_today(db: AsyncSession, ctx: TenantContext, *, now: datetime | None = None) -> date:
     """Today's date in the organization's zone. Pass `now` (timezone-aware) in tests to cross
     midnight deterministically; production callers leave it out."""

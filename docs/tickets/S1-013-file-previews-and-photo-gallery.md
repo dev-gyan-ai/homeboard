@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | in-review |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M9 Files and photos |
 | Size | M |
@@ -138,8 +138,40 @@ No retry endpoint: failed media shows "No preview" (AC1 allows either).
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+Built as designed; no migration (all columns exist since S1-011). Deviations and decisions:
+
+- **Dependencies:** `pillow` and `pillow-heif` added to the backend runtime group (`uv.lock` updated inside Docker); `pdfjs-dist` 6.5 added to the frontend (`package-lock.json`). Per DR-0004. `'wasm-unsafe-eval'` was not added to the CSP (human decision). In pdfjs-dist 6 there is no `isEvalSupported` option (eval is gone), so none is passed.
+- **Job queue in the hook:** `after_upload_committed(db, ctx, file_id)` has no `JobQueue` parameter and `service.py`/`router.py` are S1-011's, so the hook builds a `JobQueue(JobContext(db, sender, settings))` itself. The sender is a stub that raises if used (media jobs send no email), so no mail configuration is needed. Same behavior in `inline` (tests) and `qstash` (deployed) modes.
+- **`orgs.service.get_org_timezone_for_job(db, organization_id)`:** one small system function added to the orgs service, because `process_media` runs without a `TenantContext` and `get_org_timezone` needs one. It never takes a request value.
+- **Audience functions take a required `project_id`** (`list_photos_for_audience`, `get_view_links_for_audience`), like S1-012's `list_files_for_audience` / `get_download_link_for_audience`; the ticket's signature for the view function had none. Same caller duty (portal membership already checked).
+- **`PhotoOut`** carries a top-level `id` (= `file.id`) as the design asked; the `limit` of `GET /photos` is the shared `LimitParam` (1 to 100) with default 60.
+- **A failed job can still be retried** by a queue redelivery: `process_media` skips only `ready`, removed and non-image rows. On the third storage failure it marks `failed` and returns (no raise).
+- **Date headings** use the existing `formatDate` helper and `Intl` (organization zone for "Today"/"Yesterday"), not date-fns (not a dependency of the app).
+- **Folder filter** in the Photos view lists the whole folder tree (S1-012 `useFolders`) and filters to photos directly in that folder (the same rule as the Files list), not its sub-folders.
+- **S1-011 files touched (minimal):** `features/files/api.ts` (`useFileList` polls every 5 s while any file is `pending`); `FilesTab.test.tsx` (the two "opens in a new tab" tests became viewer tests; the PDF viewer is mocked there). `FilesTab.tsx`, `FileRow.tsx`, `FileCard.tsx`, `FilesToolbar.tsx`, `moveSheetStore` and `FolderNav` are untouched: the List/Photos toggle appears because `PHOTOS_VIEW_ENABLED` is now `true`.
+- **Viewer extras:** Zoom in/out buttons on images (keyboard users cannot pinch); the HEIC original is never shown inline (browsers can't decode it), so a HEIC without derivatives shows "Preview not ready yet" with Download. Tapping the dark area closes the viewer (ignored after a swipe/pan).
+- **Not done / limits:** the manual 375 px phone check (AC10) is covered by Playwright on a 375 px touch viewport (`mobile-chromium`), not by a physical phone. Scanned PDFs with JPEG 2000/JBIG2 images may render blank (no WebAssembly, by decision); Download still works.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+Backend (`docker compose run --rm api pytest`): see the report; media tests are `backend/tests/files/test_media.py`, `test_media_processing.py`, `test_media_audience.py` and the registry section `backend/tests/tenancy/sections/files_media.py` (`project_photo-*`). Frontend: `frontend/src/features/files/media/*.test.tsx` and `FilesTab.test.tsx`. E2E: `e2e/tests/file-previews.spec.ts` (desktop and 375 px touch).
+
+| AC | Tests |
+|---|---|
+| AC1 | `test_media.py::test_jpeg_png_webp_heic_get_thumbnails` (JPEG, PNG, WebP, HEIC), `::test_pending_until_the_job_runs`, `::test_corrupt_image_marks_failed_file_still_listed`, `::test_storage_error_retries_then_fails`, `::test_enqueue_failure_marks_failed`, `::test_non_image_no_job`, `::test_job_skips_removed_and_non_images`, `::test_oversized_image_is_failed_without_download`; FE `PhotosView.test.tsx` (pending placeholder and polling, failed "No preview", expired link refetched once); e2e thumbnail appears |
+| AC2 | `test_media_processing.py` (EXIF date, DateTime fallback, unset clock, org-local upload date in two zones, orientation 6 gives portrait, EXIF stripped); `test_media.py::test_photos_grouped_newest_first`, `::test_photo_group_date_uses_stored_taken_date` |
+| AC3 | `test_media.py::test_view_links_image_pdf_other`, `::test_view_of_removed_or_unknown_file_404`; FE `FileViewer.test.tsx` (previous/next, counter, arrow keys, Escape and focus return, Close, tap on the dark area, Download, PDF, other types, no preview yet), `PdfViewer.test.tsx` (paging, zoom, fit width, error); `FilesTab.test.tsx` (open and retry) |
+| AC4 | `test_media.py::test_photos_grouped_newest_first`, `::test_folder_filter`; FE `PhotosView.test.tsx` (headings Today/Yesterday/date, 3 columns, folder filter), `photoDays.test.ts` |
+| AC5 | `test_media.py::test_photo_cursor_pagination_500`, `::test_crafted_photo_cursor_is_422`, `::test_thumbnail_link_ttl` (15 min, signed, unsigned address refused); FE `PhotosView.test.tsx` (next page only when the end scrolls into view, limit 60) |
+| AC6 | FE `PhotosView.test.tsx` (camera input `capture="environment"`, upload through the S1-011 queue, grid refreshes, uploads into the open folder); e2e (Take photo button) |
+| AC7 | `test_media_audience.py` (unshared photo, photo in an unshared or removed folder, removed photo, other project excluded for client and sub; no thumbnail key or id in the output; `get_view_links_for_audience` 404; other organization) |
+| AC8 | `test_media.py::test_builder_roles_see_photos` (PM, Office), `::test_field_only_on_team_projects`, `::test_client_and_sub_get_403` |
+| AC9 | tenancy registry `project_photo-*` (get, list, mixed-parent); `test_media.py::test_thumbnail_link_never_issued_cross_org`, `::test_job_filters_by_organization`; `test_media_audience.py::test_audience_never_sees_another_organizations_photos` |
+| AC10 | FE `usePinchZoom.test.tsx` (swipe, pinch, pan, limits, cancel), `FileViewer.test.tsx` (swipe pages and does not close, 44 px targets, zoom buttons); e2e on a 375 px touch viewport (no horizontal scroll, 44 px Close and Download) |
+| AC11 | FE `PhotosView.test.tsx` ("No photos yet. Take the first one." with the camera button; "No photos in this folder") |
+| AC12 | FE `FileViewer.test.tsx` (alt text, Tab stays in the dialog and reaches every control, focus returns to the opener), `PhotosView.test.tsx` (alt text); e2e (Escape returns focus) |
+
 
 ---
 

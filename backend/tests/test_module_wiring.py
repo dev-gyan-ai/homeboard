@@ -55,7 +55,8 @@ def test_module_package_layout(module: str) -> None:
     for part in ("models", "schemas", "service", "router", "jobs"):
         importlib.import_module(f"app.modules.{module}.{part}")
     jobs = importlib.import_module(f"app.modules.{module}.jobs")
-    assert jobs.JOBS == {}
+    # S1-013: files declares its media job; every other module has none yet
+    assert set(jobs.JOBS) == ({"files.generate_media"} if module == "files" else set())
 
 
 def test_models_registry_imports_every_module() -> None:
