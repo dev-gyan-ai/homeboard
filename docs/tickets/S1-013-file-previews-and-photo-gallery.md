@@ -177,3 +177,7 @@ Backend (`docker compose run --rm api pytest`): see the report; media tests are 
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-12): CHANGES REQUESTED.** 2 blocking findings, 4 advisory. See [S1-013-review-1.md](../reviews/S1-013-review-1.md). Checks: pytest 1977 passed; web 764/765 (1 unrelated flake that passes on rerun); Playwright 30 passed (`--workers=1`).
+- B1: the pixel limit is effectively 240 MP (Pillow only raises above 2× `MAX_IMAGE_PIXELS`). An 800 KB 196 MP PNG decodes at about 3.2 GB RSS, so the job is OOM-killed on Vercel.
+- B2: a job that crashes, times out or raises an unexpected exception leaves `media_status='pending'` forever (`media_attempts` is only checked for storage errors). The UI never shows "No preview" and polls every 5 s indefinitely.
