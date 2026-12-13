@@ -254,6 +254,9 @@ services:
       # The browser maps this host to minio:9000 (see e2e/playwright.config.ts).
       S3_PUBLIC_ENDPOINT_URL: ${S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}
       MAILPIT_API_URL: http://mailpit:8025
+      # Tests that send the public lead form clear its per-IP rate limits (e2e/tests/rate-limits.ts).
+      REDIS_REST_URL: http://redis-http:80
+      REDIS_REST_TOKEN: ${UPSTASH_REDIS_REST_TOKEN:-local-redis-token}
       CI: ${CI:-}
     volumes:
       - "./e2e:/e2e"
@@ -264,6 +267,8 @@ services:
       api:
         condition: service_healthy
       mailpit:
+        condition: service_healthy
+      redis-http:
         condition: service_healthy
 
   tools:

@@ -1,4 +1,9 @@
 import { expect as baseExpect, test, type Page } from "@playwright/test";
+import { resetPublicFormLimits } from "./rate-limits";
+
+test.beforeEach(async () => {
+  await resetPublicFormLimits();
+});
 
 // S1-014: a brand-new company sees the getting-started prompt and empty cards; after adding a
 // lead the Leads card counts it and the prompt goes away (AC1, AC5, AC9); no sideways scroll

@@ -1,4 +1,9 @@
 import { expect as baseExpect, test, type Page } from "@playwright/test";
+import { resetPublicFormLimits } from "./rate-limits";
+
+test.beforeEach(async () => {
+  await resetPublicFormLimits();
+});
 
 // S1-004: the lead pipeline board. A lead from the public form shows in New with the "New" marker
 // until it is opened (AC5); a card moves with "Move to" and stays after a reload (AC3); at 375 px
