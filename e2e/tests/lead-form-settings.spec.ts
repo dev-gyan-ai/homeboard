@@ -1,4 +1,9 @@
 import { expect as baseExpect, test, type Browser, type Page } from "@playwright/test";
+import { resetPublicFormLimits } from "./rate-limits";
+
+test.beforeEach(async () => {
+  await resetPublicFormLimits();
+});
 
 // S1-007: the builder turns the website form on and off, copies its link and snippet, and
 // creates a new link (AC1-AC5, AC9). Runs on the desktop and the 375 px mobile project.

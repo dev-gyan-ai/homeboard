@@ -1,4 +1,9 @@
 import { expect as baseExpect, test, type Browser, type Page } from "@playwright/test";
+import { resetPublicFormLimits } from "./rate-limits";
+
+test.beforeEach(async () => {
+  await resetPublicFormLimits();
+});
 
 // S1-006: a visitor with no login or cookies sends the hosted form (AC1, AC2, AC4) and the builder
 // sees the lead in the pipeline with the "New" marker (AC9); the form also works inside an iframe

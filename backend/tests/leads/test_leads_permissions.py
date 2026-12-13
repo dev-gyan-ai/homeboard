@@ -183,3 +183,20 @@ async def test_former_salesperson_is_kept_on_unrelated_edits(
         assert picked.status_code == 422
         cleared = await c.patch(f"{LEADS}/{target.id}", json={"salesperson_user_id": None})
     assert cleared.json()["salesperson"] is None
+
+
+async def test_status_move_foreign_lead_404(
+    app: FastAPI, db_session: AsyncSession, settings: Settings
+) -> None:
+    """S1-004 AC9: moving another organization's lead (the board's move request) answers 404
+    and changes nothing, even though the caller may manage leads in their own organization."""
+    org = await new_org(db_session, settings)
+    other = await new_org(db_session, settings)
+    target = await lead(db_session, other.ctx)
+    async with await client_for(app, db_session, org.owner.id, org.id) as c:
+        for status in ("won", "lost"):
+            response = await c.post(f"{LEADS}/{target.id}/status", json={"status": status})
+            assert response.status_code == 404, response.text
+        listed = (await c.get(LEADS, params={"status": ["new"]})).json()
+    assert listed["total_count"] == 0
+    assert (await leads.get_lead(db_session, other.ctx, target.id)).status == "new"

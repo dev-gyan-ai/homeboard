@@ -289,9 +289,7 @@ describe("Leads view preference (S1-004 AC6 groundwork)", () => {
     stubList(() => jsonResponse(leadPage([dana])));
     setLeadsPrefs(testMe.user.id, orgA.id, { view: "board" });
     const { router } = renderRoute("/leads", signedInAs("owner"));
-    expect(
-      await screen.findByRole("heading", { level: 1, name: "Lead board" }),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "New" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/leads/board");
 
     await userEvent.click(screen.getByRole("link", { name: "List" }));
@@ -337,24 +335,20 @@ describe("Leads view preference (S1-004 AC6 groundwork)", () => {
   });
 });
 
-describe("Leads area tabs and placeholders (S1-003 slots)", () => {
-  it.each([["/leads/board", "Lead board"]])(
-    "%s shows its placeholder under the Leads tabs",
-    async (path, heading) => {
-      stubApi({});
-      renderRoute(path, signedInAs("project_manager"));
-      expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
-      expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
-      const tabs = screen.getByRole("navigation", { name: "Leads sections" });
-      for (const name of ["List", "Board", "Follow-ups", "Website form"]) {
-        expect(within(tabs).getByRole("link", { name })).toHaveClass("min-h-11");
-      }
-      expect(within(tabs).getByRole("link", { name: "List" })).toHaveAttribute(
-        "href",
-        "/leads?view=list",
-      );
-    },
-  );
+describe("Leads area tabs (S1-003)", () => {
+  it("/leads/board shows the Leads tabs with 44 px links", async () => {
+    stubList(() => jsonResponse(leadPage([dana])));
+    renderRoute("/leads/board", signedInAs("project_manager"));
+    expect(await screen.findByRole("heading", { level: 1, name: "Leads" })).toBeInTheDocument();
+    const tabs = screen.getByRole("navigation", { name: "Leads sections" });
+    for (const name of ["List", "Board", "Follow-ups", "Website form"]) {
+      expect(within(tabs).getByRole("link", { name })).toHaveClass("min-h-11");
+    }
+    expect(within(tabs).getByRole("link", { name: "List" })).toHaveAttribute(
+      "href",
+      "/leads?view=list",
+    );
+  });
 });
 
 describe("Leads permissions (S1-003 AC8)", () => {
