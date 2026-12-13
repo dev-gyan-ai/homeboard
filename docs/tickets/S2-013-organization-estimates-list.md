@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | S |
@@ -95,11 +95,28 @@ async def list_org_estimates(db, ctx, f: EstimateListFilters, *, cursor: str | N
 
 ## Build notes
 *(backend-dev / frontend-dev)*
+**Backend (backend-dev, S2-013).** Filled `estimates/listing/{schemas,service,router}.py`, `tests/tenancy/sections/estimates_listing.py` and `tests/estimates/listing/{conftest,test_list,test_visibility}.py`. No migration (uses S2-005 columns and indexes). API client regenerated (`frontend/src/api/schema.d.ts`).
+- `GET /api/v1/estimates` (`financials.view`): query `status` (repeatable, default draft/sent/accepted), `owner_type`, `q` (1..100, no control characters), `sort` (`updated_at|name|grand_total`), `order`, `cursor`, `limit` (1..100). Response `items`, `next_cursor`, `total_count`, `accepted_total` (aggregates share the page predicate and cover all pages).
+- Keyset on `(updated_at | lower(name) | grand_total, id)` with `decode_cursor(arity=2)` plus strict `cursor_datetime/cursor_decimal/cursor_uuid`; crafted cursors, NUL, bad `limit`, bad enums give 422.
+- Search: `search_text` LIKE (escaped) OR `leads.search_lead_ids` OR `projects.search_project_ids`.
+- No deviations. Note: the ticket's `EstimateListFilters.q` is validated in the schema (`SearchText`), and the router builds the filters from plain query params.
+**Frontend (frontend-dev, S2-013).** `features/estimates/list/`: `EstimatesListPage.tsx` (replaces the placeholder; keeps `EstimatesSubNav`), `EstimatesFilters.tsx`, `NewEstimateDialog.tsx`, `filters.ts` (URL state parsed with Zod; invalid values dropped), `queries.ts` (`estimatesInfiniteQuery` under `["org", orgId, "estimates", "list", filters]`, `ownerMatchesQuery`), `testData.ts`. Only the generated client; money shown with `formatMoney` from the API strings (rows and `accepted_total`), nothing parsed.
+- Filters live in the URL (status checkboxes with at least one kept, "Belongs to" select, 250 ms debounced search, sort select); below `md` they sit behind a "Filters" toggle (`aria-expanded`). Cards below `md` (stretched name link, separate owner link, `min-h-11`), table from `md`. Owner links go to `/leads/$leadId` or `/projects/$projectId` with "(archived)". Footer shows the count and "Total of accepted estimates". Load more uses the cursor.
+- "New estimate" only with `estimates.manage`: step 1 picks Lead/Project and searches `GET /leads?q=` or `GET /projects?q=` (44 px rows); step 2 is S2-005's `CreateEstimateDialog`, which creates and opens the editor. Empty states: "No estimates yet" (+ New estimate) and "No estimates match" + "Clear filters". Error state with "Try again".
+- Edited the shared `s2Placeholders.test.tsx` only to drop the `/estimates` "Coming soon" row (the page is no longer a placeholder). Office read-only landing (AC4) is decided by the editor from `editable`, not here.
+- Not checked in a real browser at 375 px (jsdom only; class-level checks in tests).
+
 
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+**Backend (S2-013):** all in Docker from the worktree. `ruff check .` clean, `ruff format .` clean, `mypy app` clean (179 files). `pytest` full suite: 2268 passed. `pytest tests/estimates/listing tests/tenancy`: 273 passed (includes the new `estimate_org_list` isolation resource). AC map: AC1 `test_list.py::test_latest_version_per_chain_newest_first/test_archived_hidden/test_owner_names_lead_and_project`; AC2 `::test_status_filter_default_and_superseded/test_owner_type_filter/test_search_estimate_lead_and_project_names/test_sorts_both_directions_with_cursor_complete (6 cases)/test_accepted_total_exact`; AC3 `test_visibility.py` (3 tests, 5 cases); AC5 section `estimates_listing.py` + `::test_other_org_absent_from_counts_and_total`; AC7 `::test_archived_owner_still_listed_and_marked/test_empty_org_lists_nothing`; input edge cases `::test_bad_input_is_422` (17 crafted cursors, NUL, limits, enums). API client regenerated with `npm run gen:api`.
+**Frontend (S2-013):** in Docker from the worktree: `npm run lint` clean, `npm run typecheck` clean, `npm test` 902 tests (full run before the last test fix: 901 passed; the one failure was my own duplicate-link query, fixed); `npm test -- src/features/estimates`: 45 passed. AC map: AC1/AC2 `EstimatesListPage.test.tsx` (columns, links, totals, default and changed filters sent to the API, sort, search, Load more cursor, at-least-one status, URL parse round trip); AC4 same file (New estimate for Owner/PM, not Office) and `NewEstimateDialog.test.tsx` (lead search, project pick, create, navigate to editor); AC6 cards, `aria-expanded` toggle, `min-h-11`; AC7 archived marker, "No estimates yet" (Owner has the action, Office does not), "No estimates match" with Clear filters resetting the URL; error with Try again.
 
 ---
 
 ## Review
 *(code-reviewer)*
+**Round 1 (2026-12-13): CHANGES REQUESTED.** 1 blocking and 5 advisory findings; see [S2-013-review-1.md](../reviews/S2-013-review-1.md).
+- B1: the name sort orders by SQL `lower(name)`, but the cursor is built with Python `str.lower()`, and the two differ for some names (for example `İ` and a final `Σ`). Rows get skipped or repeated across pages. Fix: sort on and build the cursor from `Estimate.search_text`, and add a non-ASCII cursor-walk test.
+- Tenancy, visibility, the `financials.view` checks, the Decimal/NUMERIC accepted total and cursor hardening all passed review.
+**Round 2 (2026-12-13): APPROVE.** No blocking findings; see [S2-013-review-2.md](../reviews/S2-013-review-2.md). B1 is fixed: the name sort and its cursor both use the stored `search_text`, and a non-ASCII `limit=1` page-walk test covers both directions. A2 through A5 are fixed. A1 (500-id cap in the search helpers) stays open as an accepted advisory.
