@@ -38,7 +38,7 @@ describe("project-detail frame (S1-001 AC3)", () => {
       within(nav)
         .getAllByRole("link")
         .map((link) => link.textContent),
-    ).toEqual(["Overview", "Files"]);
+    ).toEqual(["Overview", "Files", "Estimate"]);
     expect(overview).toHaveAttribute("aria-current", "page");
     expect(overview).toHaveAttribute("href", `/projects/${projectId}`);
     expect(files).not.toHaveAttribute("aria-current");
@@ -79,10 +79,49 @@ describe("project-detail frame (S1-001 AC3)", () => {
     expect(within(nav).getByRole("list")).toHaveClass("overflow-x-auto");
   });
 
-  it("defines Overview (exact) then Files", () => {
+  it("Owner sees Overview, Files, Estimate in order; Field sees Overview and Files (S2-001 AC3)", async () => {
+    stubProject();
+    const first = renderRoute(`/projects/${projectId}`, signedInAs("owner"));
+    await screen.findByRole("heading", { level: 1, name: "Oak Street kitchen" });
+    const names = () =>
+      within(tabs().nav)
+        .getAllByRole("link")
+        .map((link) => link.textContent);
+    expect(names()).toEqual(["Overview", "Files", "Estimate"]);
+    first.unmount();
+    renderRoute(`/projects/${projectId}`, signedInAs("field"));
+    await screen.findByRole("heading", { level: 1, name: "Oak Street kitchen" });
+    expect(names()).toEqual(["Overview", "Files"]);
+  });
+
+  it("the Estimate tab opens its placeholder; Field opening it directly is not allowed (S2-001 AC3)", async () => {
+    stubProject();
+    const first = renderRoute(`/projects/${projectId}/estimate`, signedInAs("project_manager"));
+    expect(await screen.findByText("Coming soon in this sprint")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Estimate" })).toHaveAttribute("aria-current", "page");
+    first.unmount();
+    renderRoute(`/projects/${projectId}/estimate`, signedInAs("field"));
+    expect(
+      await screen.findByRole("heading", { name: "You don't have access to this page" }),
+    ).toBeInTheDocument();
+  });
+
+  it("a tab without anyOf is always shown (S2-001 AC3)", () => {
+    expect(PROJECT_TABS.filter((tab) => !tab.anyOf).map((tab) => tab.label)).toEqual([
+      "Overview",
+      "Files",
+    ]);
+  });
+
+  it("defines Overview (exact), Files, then Estimate (S2-001 AC3)", () => {
     expect(PROJECT_TABS).toEqual([
       { label: "Overview", to: "/projects/$projectId", exact: true },
       { label: "Files", to: "/projects/$projectId/files" },
+      {
+        label: "Estimate",
+        to: "/projects/$projectId/estimate",
+        anyOf: ["estimates.manage", "financials.view"],
+      },
     ]);
   });
 });

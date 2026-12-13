@@ -1,4 +1,6 @@
 import { Link, Outlet } from "@tanstack/react-router";
+import { usePermissions } from "@/features/orgs/hooks";
+import { hasAnyPermission } from "@/features/orgs/perms";
 import { cn } from "@/lib/utils";
 import { ProjectFrameHeader } from "./ProjectFrameHeader";
 import { PROJECT_TABS } from "./projectTabs";
@@ -12,12 +14,14 @@ const tabClass =
  * The tab row scrolls sideways on its own, so the page never does at 375 px.
  */
 export function ProjectFrame({ projectId }: { projectId: string }) {
+  const permissions = usePermissions();
+  const tabs = PROJECT_TABS.filter((tab) => !tab.anyOf || hasAnyPermission(permissions, tab.anyOf));
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <ProjectFrameHeader projectId={projectId} />
       <nav aria-label="Project sections" className="min-w-0 border-b">
         <ul className="-mb-px flex overflow-x-auto">
-          {PROJECT_TABS.map((tab) => (
+          {tabs.map((tab) => (
             <li key={tab.to}>
               <Link
                 to={tab.to}

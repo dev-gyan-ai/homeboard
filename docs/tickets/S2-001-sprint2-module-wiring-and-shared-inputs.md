@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | Groundwork for M4 |
 | Size | S |
@@ -185,11 +185,37 @@ The exact functions Sprint 3 (proposals, lead-to-project conversion), Sprint 5 (
 
 ## Build notes
 *(backend-dev / frontend-dev)*
+**Backend (backend-dev, 2026-12-13)**
+- New packages `catalog` (cost_codes, items), `estimates` (header, lines, catalog_lines, versions, templates, listing) and `seeding` as laid out in `docs/architecture/sprint2-estimates-layout.md`: stub sub-packages, module routers including sub-routers in the layout order, `jobs.py` (empty `JOBS`), `enums.py` (CostType; EstimateStatus, LineType, OwnerType), model aggregators, `estimates/totals.py::refresh_totals` no-op. Registered in `modules/registry.py` (routers, tags, jobs) and `models_registry.py`; `main.py` untouched.
+- `app/core/numbers.py` (`round_half_up`, `PercentInput`, `QuantityInput`, `Percent`, `Quantity`, `PERCENT_SQL`, `QUANTITY_SQL`) and `app/core/seed_origin.py` (`SeedOrigin`).
+- `leads/service.py`: `LeadRef`, `get_lead_refs`, `require_active_lead`, `search_lead_ids`, `system_lead_in_org`. `projects/service.py`: `get_project_refs`, `search_project_ids`, `visible_project_ids_select`, `system_project_in_org` (visibility rule refactored into `_visibility_clause`; `visible_projects_clause` behaves as before); `ProjectRefOut` added to `projects/schemas.py`. Both modules define `_optional_perms` and `_REF_READ_PERMS`.
+- Nine empty tenancy section files under `backend/tests/tenancy/sections/`.
+- Decisions: `system_lead_in_org` counts archived leads (org check only; the design says archived returns False only for projects). `round_half_up` also turns negative zero into `0`. Percent input out-of-range messages are used for negatives too (design lists only one percent range message). No migration. OpenAPI changes are tags only, so `npm run gen:api` left `schema.d.ts` unchanged.
+
+
+**Frontend (frontend-dev, 2026-12-13)**
+- `features/estimates/perms.ts` (`ESTIMATES_AREA`, `CATALOG_AREA`); `nav.ts` adds Estimates and Catalog; `projectTabs.ts` gets optional `anyOf` and the Estimate tab, `ProjectFrame.tsx` filters tabs with `hasAnyPermission`; `LeadDetail.tsx` renders `LeadEstimatesSlot` above the timeline.
+- Nine thin routes under `routes/_builder/{catalog,estimates}` and `projects/$projectId/estimate.tsx` (`RequirePermission`); `/catalog` redirects to `/catalog/cost-codes`. Placeholder pages, `CatalogSubNav`, `EstimatesSubNav`, the editor frame and all slot stubs as in the design (slot props provisional `{estimateId}` or `{}`).
+- `lib/numbers.ts` (format helpers, `NUMBER_MESSAGES` copied verbatim from `backend/app/core/numbers.py`, Zod schemas) and `components/inputs/{DecimalInput,MoneyInput,PercentInput,QuantityInput}.tsx`. Inputs validate on blur and refuse bad text while typing or pasting.
+- ESLint `no-restricted-syntax` forbids `parseFloat`, `Number(` and `Number.parseFloat` in `src/features/{catalog,estimates,seeding}`.
+- Deviations: `PERM` keys are upper-case (`PERM.ESTIMATES_MANAGE`); the editor placeholder uses `EmptyState` instead of `PlaceholderPage`. 375 px was not checked in a browser (classes asserted in tests: `min-h-11`, `overflow-x-auto` on the tab rows only).
+
 
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+- `docker compose run --rm api ruff check .` and `ruff format --check .`: clean (361 files). `mypy app`: clean.
+- Full `pytest -q`: 2090 passed, 3 failed on the first run (bugs in my new tests: TenantContext is a slots dataclass, a search term that matched nothing); fixed, then re-ran `tests/projects/test_project_refs.py`, `tests/leads/test_lead_refs.py`, `tests/core/test_numbers.py`, `tests/test_module_wiring.py`, `tests/tenancy`: 298 passed.
+- AC5 -> `tests/test_module_wiring.py` (tags, routers, models registry, S2 package layout, jobs, enums, totals stub). AC6 -> `tests/tenancy` (registry coverage and section discovery pass with the nine empty sections). AC8 -> `tests/core/test_numbers.py` (valid/invalid values, messages, half-up rounding, serialization, real route 422, `SeedOrigin`). Helpers -> `tests/leads/test_lead_refs.py`, `tests/projects/test_project_refs.py` (including `::test_ref_helpers_accept_proposals_view_when_defined`).
+
+- Frontend: `npm run lint`, `npm run typecheck` clean; `npm test` 85 files, 870 tests passed.
+- AC1 -> `NavLinks.test.tsx` (Owner, PM, Office see Estimates and Catalog; Field neither; order and addresses). AC2, AC7 -> `features/estimates/s2Placeholders.test.tsx` (headings, Coming soon, sub-navs, editor frame, redirect, Field gets not-allowed). AC3 -> `projectFrame.test.tsx` (tab order per role, direct-open denial, tabs without `anyOf` always shown). AC4 -> `LeadDetail.test.tsx` (Owner and PM see Estimates; absent without both perms). AC9 -> `lib/numbers.test.ts` (formats, trimming, deltas, no `parseFloat`/`Number` calls, server messages) and `components/inputs/DecimalInput.test.tsx` (keypad, `h-11`, refused decimals and minus, string values, blur messages). AC10 -> class assertions above; manual 375 px check pending.
+
 
 ---
 
 ## Review
 *(code-reviewer)*
+**Round 1 (code-reviewer, 2026-12-13): CHANGES REQUESTED.** 1 blocking, 5 advisory. See [S2-001-review-1.md](../reviews/S2-001-review-1.md).
+- B1: the `Percent`/`Quantity` (and `*Input`) serializers in `core/numbers.py` format with `f"{d:.2f}"`, which uses banker's rounding (`Decimal("0.125")` gives `"0.12"`). Serialize through `round_half_up`, decide how negative values fit the response pattern, and add tests.
+
+**Round 2 (code-reviewer, 2026-12-13): APPROVE.** B1 is resolved: the serializers round half-up and refuse negative values, and both are tested. No blocking findings. New advisory A6: the browser's leading-zero messages in `lib/numbers.ts` no longer match the server's. A2 to A5 stay open as advisory, and the AC10 manual 375 px check is still pending. See [S2-001-review-2.md](../reviews/S2-001-review-2.md).

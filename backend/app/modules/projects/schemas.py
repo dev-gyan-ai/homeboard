@@ -216,3 +216,13 @@ class ProjectRef(BaseModel):
     name: str
     number: str
     status: ProjectStatus
+
+
+class ProjectRefOut(BaseModel):
+    """A project's name for another module's list (estimates, S2-001). `archived` projects are
+    still named."""
+
+    id: UUID
+    name: str
+    number: str
+    archived: bool

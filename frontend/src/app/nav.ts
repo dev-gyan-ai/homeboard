@@ -1,6 +1,8 @@
 import type { LinkProps } from "@tanstack/react-router";
 import {
+  BookOpenIcon,
   Building2Icon,
+  CalculatorIcon,
   ContactIcon,
   FolderKanbanIcon,
   LayoutDashboardIcon,
@@ -8,6 +10,7 @@ import {
   UserRoundIcon,
   type LucideIcon,
 } from "lucide-react";
+import { ESTIMATES_AREA, CATALOG_AREA } from "@/features/estimates/perms";
 import { PERM, type Perm } from "@/features/orgs/perms";
 
 export type NavItem = {
@@ -34,6 +37,8 @@ export const NAV_ITEMS: readonly NavItem[] = [
     icon: FolderKanbanIcon,
     anyOf: [PERM.PROJECTS_VIEW_ALL, PERM.PROJECTS_VIEW_ASSIGNED],
   },
+  { label: "Estimates", to: "/estimates", icon: CalculatorIcon, anyOf: ESTIMATES_AREA },
+  { label: "Catalog", to: "/catalog", icon: BookOpenIcon, anyOf: CATALOG_AREA },
 ];
 
 /**
