@@ -3,6 +3,7 @@
 from datetime import UTC, date, datetime, timedelta
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
@@ -11,6 +12,7 @@ from app.core.permissions import Role
 from app.modules.leads import service as leads
 from app.modules.leads.activity import service as activity
 from app.modules.leads.activity.schemas import FollowUpSet
+from app.modules.leads.models import Lead
 from tests.leads.activity.kit import set_timezone
 from tests.leads.leadkit import lead, member, new_org
 
@@ -83,3 +85,24 @@ async def test_counts_ignore_other_orgs(db_session: AsyncSession, settings: Sett
     )
     counts = await activity.count_follow_ups_due(db_session, a.ctx, scope="all", now=NOW)
     assert (counts.overdue, counts.due_today) == (0, 0)
+
+
+async def test_possible_spam_leads_are_not_in_list_or_counts(
+    db_session: AsyncSession, settings: Settings
+) -> None:
+    """S1-007 review A3 (decided 2026-12-12): a follow-up on a possible-spam lead is not listed
+    or counted; it comes back when the lead is marked "Not spam"."""
+    org = await new_org(db_session, settings)
+    await set_timezone(db_session, org.id, "America/Los_Angeles")
+    real = await lead(db_session, org.ctx)
+    flagged = await lead(db_session, org.ctx)
+    for target in (real, flagged):
+        await activity.set_follow_up(
+            db_session, org.ctx, target.id, FollowUpSet(due_on=TODAY), now=EARLIER
+        )
+    await db_session.execute(update(Lead).where(Lead.id == flagged.id).values(possible_spam=True))
+    await db_session.commit()
+    listed = await activity.list_follow_ups_due(db_session, org.ctx, scope="all", now=NOW)
+    assert [f.lead_id for f in listed] == [real.id]
+    counts = await activity.count_follow_ups_due(db_session, org.ctx, scope="all", now=NOW)
+    assert (counts.overdue, counts.due_today) == (0, 1)

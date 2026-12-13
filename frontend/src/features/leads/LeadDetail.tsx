@@ -16,6 +16,7 @@ import { SpamBadge, UnseenBadge } from "./LeadCard";
 import { selectClass } from "./LeadFilters";
 import { LeadLoadError } from "./LeadLoadError";
 import { LostReasonDialog } from "./LostReasonDialog";
+import { NotSpamButton } from "./NotSpamButton";
 import {
   LEAD_SOURCE_LABELS,
   LEAD_STATUSES,
@@ -186,6 +187,7 @@ function LeadView({ lead }: { lead: Lead }) {
           <UnseenBadge lead={lead} />
           <SpamBadge lead={lead} />
         </div>
+        {lead.possible_spam ? <NotSpamButton leadId={lead.id} title={lead.title} /> : null}
         <StatusControl lead={lead} />
         <LeadFollowUpSlot lead={lead} />
       </div>

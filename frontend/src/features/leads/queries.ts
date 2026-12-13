@@ -169,3 +169,37 @@ export function useAcknowledgeLead(leadId: string) {
     },
   });
 }
+
+/** How many possible-spam leads wait for an Owner or PM (one request for `total_count`). */
+export function spamCountQuery(orgId: string) {
+  return queryOptions({
+    queryKey: [...leadKeys.all(orgId), "spam-count"] as const,
+    queryFn: async (): Promise<number> => {
+      const page = unwrapJson(
+        await api.GET("/api/v1/leads", {
+          params: { query: { possible_spam: true, limit: 1 } },
+          headers: orgHeaders(orgId),
+        }),
+      );
+      return page.total_count;
+    },
+  });
+}
+
+/** "Not spam": the lead joins the pipeline as New and gets a contact from what was typed. */
+export function useMarkNotSpam() {
+  const { orgId, invalidate, queryClient } = useLeadsInvalidation();
+  return useMutation({
+    mutationFn: async (leadId: string): Promise<Lead> =>
+      unwrapJson(
+        await api.POST("/api/v1/leads/{lead_id}/not-spam", {
+          params: { path: { lead_id: leadId } },
+          headers: orgHeaders(orgId),
+        }),
+      ),
+    onSuccess: async (lead) => {
+      queryClient.setQueryData(leadKeys.detail(orgId, lead.id), lead);
+      await invalidate();
+    },
+  });
+}

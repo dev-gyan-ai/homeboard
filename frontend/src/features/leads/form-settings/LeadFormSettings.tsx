@@ -136,7 +136,7 @@ export function LeadFormSettingsView({ form }: { form: LeadFormSettings }) {
       </section>
 
       <section className="flex min-w-0 flex-col gap-2">
-        <Label htmlFor={`${id}-snippet`}>Embed snippet</Label>
+        <Label id={`${id}-snippet-label`}>Embed snippet</Label>
         <p className="text-sm text-muted-foreground">
           Paste this into your website where the form should appear. It needs no script.
         </p>
@@ -145,7 +145,7 @@ export function LeadFormSettingsView({ form }: { form: LeadFormSettings }) {
             id={`${id}-snippet`}
             ref={snippetRef}
             tabIndex={0}
-            aria-label="Embed snippet"
+            aria-labelledby={`${id}-snippet-label`}
             className={cn("w-max min-w-full p-3 font-mono text-xs whitespace-pre")}
           >
             {form.embed_snippet}

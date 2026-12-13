@@ -1,6 +1,7 @@
 """S1-007: the builder's lead form settings (AC1, AC3, AC4, AC7, AC8)."""
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import httpx
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.modules.audit.models import AuditLog
+from app.modules.leads.lead_forms import service as form_service
 from app.modules.leads.lead_forms.models import LeadForm
 from tests.factories import make_org, make_user
 from tests.leads.leadkit import client_for, new_org
@@ -232,3 +234,17 @@ async def test_foreign_form_404(
     assert (row.enabled, row.public_key, row.key_rotated_at) == (True, b_key, None)
     assert (await visitor.get(form_url(b_key))).status_code == 200
     assert await _audit(db_session, b.id) == []
+
+
+async def test_snippet_escapes_the_url_too() -> None:
+    """Review A6: the URL is escaped like the title, so a future odd base URL can't break out."""
+    form = LeadForm(
+        id=uuid4(),
+        public_key="abc",
+        company_name="Acme",
+        enabled=True,
+        updated_at=datetime.now(UTC),
+    )
+    out = form_service._out(form, 'https://x.example/"><script>')
+    assert '"><script>' not in out.embed_snippet
+    assert "&quot;&gt;&lt;script&gt;" in out.embed_snippet

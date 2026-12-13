@@ -39,7 +39,7 @@ SUBMIT_IP_LIMIT = 5
 SUBMIT_IP_WINDOW_S = 600
 SUBMIT_FORM_LIMIT = 100
 SUBMIT_FORM_WINDOW_S = 3600
-SPAM_FORM_LIMIT = 20  # flagged submissions kept per form and hour; the rest are dropped
+SPAM_FORM_LIMIT = 20  # flagged submissions saved per form and hour; over it: 429, nothing saved
 VIEW_IP_LIMIT = 120
 VIEW_IP_WINDOW_S = 600
 
@@ -48,9 +48,17 @@ _UNKNOWN_IP = "unknown"
 _CONTACT_FIELDS = {"name": "body.name", "email": "body.email", "phone": "body.phone"}
 
 
-async def _limit(rl: RateLimiter, name: str, identifier: str, limit: int, window_s: int) -> None:
+async def _limit(
+    rl: RateLimiter,
+    name: str,
+    identifier: str,
+    limit: int,
+    window_s: int,
+    *,
+    event: str = "lead_form_rate_limited",
+) -> None:
     if await rl.hit(name, identifier, window_s) > limit:
-        _log.info("lead_form_rate_limited", limit=name)
+        _log.info(event, limit=name)
         raise RateLimitedError(TRY_LATER, retry_after=await rl.ttl(name, identifier, window_s))
 
 
@@ -115,22 +123,19 @@ async def submit_public_form(
     """Create one contact (or reuse the oldest active one with this email) and one New lead in
     the form's organization, in one transaction. A repeated `submission_id` returns the same success
     result and writes nothing. A filled honeypot also returns that result, but saves a lead flagged
-    as possible spam (no contact record; only Owners and PMs can list it)."""
+    as possible spam (no contact record; only Owners and PMs can list it), up to a per-form cap,
+    then the standard 429."""
     # 1. per-IP limit, before the lookup, so guessing keys is throttled too
     await _limit(rl, "lead_form_submit_ip", ip or _UNKNOWN_IP, SUBMIT_IP_LIMIT, SUBMIT_IP_WINDOW_S)
     # 2. resolve: the only source of the organization
     form = await _resolve(db, public_key)
     # 3. honeypot: the visitor still sees a success; the submission is saved as possible spam (a
     # real person whose browser filled the hidden field is not lost), under its own per-form cap
-    # so a bot can't use up the budget real visitors share. Over that cap: success, nothing saved.
+    # (counted below, after the duplicate check) so a bot can't use up the budget real visitors
+    # share. Over that cap the visitor gets the standard 429, never a silent success.
     possible_spam = bool(data.hp_k3x9)
     if possible_spam:
         _log.info("lead_form_honeypot", lead_form_id=str(form.id))
-        if (
-            await rl.hit("lead_form_spam_form", str(form.id), SUBMIT_FORM_WINDOW_S)
-            > SPAM_FORM_LIMIT
-        ):
-            return _thanks(form)
     else:
         # 4. per-form cap: one organization's pipeline can't be flooded from many addresses
         await _limit(
@@ -161,6 +166,16 @@ async def submit_public_form(
             await db.commit()  # nothing was written; ends the transaction
             _log.info("lead_form_duplicate", lead_form_id=str(lead_form_id))
             return result
+        if possible_spam:
+            # Over the cap: 429 and the ledger row rolls back, so a retry later is not a duplicate.
+            await _limit(
+                rl,
+                "lead_form_spam_form",
+                str(lead_form_id),
+                SPAM_FORM_LIMIT,
+                SUBMIT_FORM_WINDOW_S,
+                event="lead_form_spam_dropped_over_cap",
+            )
         contact_id: UUID | None = None  # no contact record is created for possible spam
         if not possible_spam:
             try:

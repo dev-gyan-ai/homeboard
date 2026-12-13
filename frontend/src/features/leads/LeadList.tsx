@@ -11,6 +11,7 @@ import {
 import { formatMoney } from "@/lib/money";
 import { formatCalendarDate } from "./format";
 import { LeadCard, SpamBadge, UnseenBadge, leadTitleLinkClass } from "./LeadCard";
+import { NotSpamButton } from "./NotSpamButton";
 import { LEAD_STATUS_LABELS } from "./options";
 import type { LeadListItem, LeadPage } from "./queries";
 import { LeadCardBadgeSlot } from "./slots/LeadCardBadgeSlot";
@@ -63,6 +64,9 @@ export function LeadList({
                     <SpamBadge lead={lead} />
                     <LeadCardBadgeSlot leadId={lead.id} />
                   </div>
+                  {lead.possible_spam ? (
+                    <NotSpamButton leadId={lead.id} title={lead.title} />
+                  ) : null}
                 </TableCell>
                 <TableCell>
                   <Badge variant="secondary">{LEAD_STATUS_LABELS[lead.status]}</Badge>

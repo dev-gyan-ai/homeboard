@@ -7,11 +7,13 @@ declares the `/leads...` routes. Every route requires `leads.manage` (the servic
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Response
+from fastapi import APIRouter, Depends, Query, Request, Response
 
+from app.core.config import Settings, get_settings
 from app.core.db import DbSession
 from app.core.pagination import DEFAULT_LIMIT, CursorParam, LimitParam
 from app.core.permissions import Perm, require_permission
+from app.core.security import client_ip
 from app.core.tenancy import TenantContext
 from app.modules.leads import service
 from app.modules.leads.activity.router import router as activity_router
@@ -34,6 +36,7 @@ router.include_router(activity_router)
 router.include_router(lead_forms_router)
 
 LeadsManager = Annotated[TenantContext, require_permission(Perm.LEADS_MANAGE)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 # No control characters in the search text (a NUL would otherwise reach Postgres as a 500).
 _SEARCH_PATTERN = r"^[^\x00-\x1f\x7f]*$"
@@ -114,3 +117,19 @@ async def acknowledge_lead(lead_id: UUID, ctx: LeadsManager, db: DbSession) -> N
 async def archive_lead(lead_id: UUID, ctx: LeadsManager, db: DbSession) -> None:
     """Archive the lead: it leaves every list; nothing is deleted."""
     await service.archive_lead(db, ctx, lead_id)
+
+
+@router.post("/leads/{lead_id}/not-spam")
+async def mark_lead_not_spam(
+    lead_id: UUID, request: Request, ctx: LeadsManager, db: DbSession, settings: SettingsDep
+) -> LeadOut:
+    """Owner/PM: a possible-spam lead is real. Clears the flag, creates or links its contact from
+    the saved details and returns it to New. 422 if it isn't flagged. Audited."""
+    agent = request.headers.get("user-agent")
+    return await service.mark_not_spam(
+        db,
+        ctx,
+        lead_id,
+        ip=client_ip(request, settings),
+        user_agent=agent[:300] if agent else None,
+    )

@@ -517,7 +517,7 @@ async def _open_due_rows(
     db: AsyncSession, ctx: TenantContext, *, scope: FollowUpScope, through: date
 ) -> tuple[list[LeadFollowUp], dict[UUID, LeadBrief]]:
     """Open follow-ups due on or before `through` (scope `mine`: assigned to the caller), on
-    non-archived leads only, sorted by due date then creation."""
+    non-archived, non-spam leads only, sorted by due date then creation."""
     stmt = select(LeadFollowUp).where(
         LeadFollowUp.organization_id == ctx.organization_id,
         LeadFollowUp.status == FollowUpStatus.OPEN.value,

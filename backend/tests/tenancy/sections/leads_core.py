@@ -243,4 +243,9 @@ SCOPED_ROUTES: list[ScopedRoute] = [
         "POST /api/v1/leads",
         proof="tests/leads/test_leads_api.py::test_foreign_contact_rejected",
     ),
+    ScopedRoute(
+        # Needs a flagged lead, which the harness's own leads are not (it would 422 on its own org).
+        "POST /api/v1/leads/{lead_id}/not-spam",
+        proof="tests/leads/test_lead_not_spam.py::test_other_organization_gets_404",
+    ),
 ]

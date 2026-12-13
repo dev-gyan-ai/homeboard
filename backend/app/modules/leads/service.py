@@ -43,6 +43,7 @@ from app.core.pagination import (
 )
 from app.core.permissions import Perm
 from app.core.tenancy import TenantContext
+from app.modules.audit import service as audit
 from app.modules.contacts import service as contacts
 from app.modules.contacts.schemas import ContactSummary
 from app.modules.leads.models import Lead, LeadContact, LeadStatusChange
@@ -495,12 +496,16 @@ async def get_lead_brief(db: AsyncSession, ctx: TenantContext, lead_id: UUID) ->
 async def get_lead_briefs(
     db: AsyncSession, ctx: TenantContext, ids: Collection[UUID]
 ) -> dict[UUID, LeadBrief]:
-    """Briefs for the non-archived leads among `ids` in ctx's org; others are simply absent."""
+    """Briefs for the non-archived leads among `ids` in ctx's org; others are simply absent.
+    Possible-spam leads are absent too: this bulk read feeds lists and counts (follow-ups due, the
+    home dashboard), which must not include them. By-id reads (`get_lead`, `get_lead_brief`) still
+    reach a flagged lead so an Owner or PM can review it."""
     ctx.require(Perm.LEADS_MANAGE)
     wanted = set(ids)
     if not wanted:
         return {}
-    rows = (await db.execute(select(Lead).where(Lead.id.in_(wanted), *_scoped(ctx)))).scalars()
+    stmt = select(Lead).where(Lead.id.in_(wanted), Lead.possible_spam.is_(False), *_scoped(ctx))
+    rows = (await db.execute(stmt)).scalars()
     return {lead.id: _brief(lead) for lead in rows}
 
 
@@ -689,6 +694,113 @@ async def _list_items(db: AsyncSession, ctx: TenantContext, page: list[Lead]) ->
             )
         )
     return items
+
+
+# --- Not spam ---------------------------------------------------------------------------------
+
+NOT_POSSIBLE_SPAM = "This lead isn't marked as possible spam."
+_SUBMISSION_PREFIXES = {"Name: ": "name", "Email: ": "email", "Phone: ": "phone"}
+
+
+def _submission_details(lead: Lead) -> dict[str, str]:
+    """Name, email and phone the visitor typed, read from the header block of the notes written
+    by the public form (`compose_notes`, which stops at the first blank line)."""
+    found: dict[str, str] = {}
+    for line in (lead.notes or "").split("\n"):
+        if not line.strip():
+            break
+        for prefix, key in _SUBMISSION_PREFIXES.items():
+            if line.startswith(prefix) and key not in found:
+                found[key] = line[len(prefix) :].strip()
+    return found
+
+
+async def mark_not_spam(
+    db: AsyncSession,
+    ctx: TenantContext,
+    lead_id: UUID,
+    *,
+    ip: str | None = None,
+    user_agent: str | None = None,
+) -> LeadOut:
+    """Owner/PM decision that a possible-spam lead is real: clears the flag, creates or links the
+    contact from the details the visitor typed (the oldest active contact with that email is
+    reused, never modified), returns the lead to the first stage (New) and audits it, in one
+    transaction. The row is locked, so concurrent calls serialize and the second gets a 422, as
+    does a lead that isn't flagged."""
+    ctx.require(Perm.LEADS_MANAGE)
+    try:
+        lead = await _load(db, ctx, lead_id, lock=True)
+        if not lead.possible_spam:
+            raise BusinessRuleError(
+                NOT_POSSIBLE_SPAM,
+                details=[
+                    ErrorDetail(
+                        field="lead_id", message=NOT_POSSIBLE_SPAM, code="not_possible_spam"
+                    )
+                ],
+            )
+        details = _submission_details(lead)
+        email = details.get("email")
+        if not email:
+            raise BusinessRuleError(
+                "This lead has no email address to create a contact from.",
+                details=[
+                    ErrorDetail(
+                        field="notes",
+                        message="No email address was saved with this lead.",
+                        code="missing_email",
+                    )
+                ],
+            )
+        contact, created = await contacts.get_or_create_by_email(
+            db,
+            ctx,
+            email=email,
+            name=details.get("name") or lead.title,
+            phone=details.get("phone") or None,
+            commit=False,
+        )
+        db.add(
+            LeadContact(
+                organization_id=ctx.organization_id,
+                lead_id=lead.id,
+                contact_id=contact.id,
+                is_primary=True,
+                position=0,
+            )
+        )
+        if lead.status != LeadStatus.NEW.value:
+            db.add(
+                LeadStatusChange(
+                    organization_id=ctx.organization_id,
+                    lead_id=lead.id,
+                    from_status=lead.status,
+                    to_status=LeadStatus.NEW.value,
+                    changed_by_user_id=ctx.user_id,
+                    origin=LeadOrigin.USER.value,
+                )
+            )
+            lead.status = LeadStatus.NEW.value
+            lead.lost_reason = None
+        lead.possible_spam = False
+        lead.updated_by_user_id = ctx.user_id
+        await audit.record(
+            db,
+            action="lead.marked_not_spam",
+            actor_user_id=ctx.user_id,
+            organization_id=ctx.organization_id,
+            entity_type="lead",
+            entity_id=lead.id,
+            ip=ip,
+            user_agent=user_agent,
+            metadata={"contact_id": str(contact.id), "contact_created": created},
+        )
+        await db.commit()
+    except Exception:
+        await db.rollback()
+        raise
+    return await _lead_out(db, ctx, lead)
 
 
 # --- System function (no user) ----------------------------------------------------------------

@@ -1,9 +1,11 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { toast } from "sonner";
+import { vi } from "vitest";
 import { errorResponse, stubApi } from "@/test/api";
 import { orgA, signedInAs, type BuilderRole } from "@/test/orgs";
 import { jsonResponse, renderRoute, testMe } from "@/test/render";
-import { LEADS, TEAM, leadPage, makeLeadItem, sam, team } from "./testData";
+import { LEADS, TEAM, leadPage, makeLead, makeLeadItem, sam, team } from "./testData";
 import { getLeadsPrefs, leadsPrefsKey, setLeadsPrefs } from "./viewPreference";
 
 const dana = makeLeadItem();
@@ -25,7 +27,11 @@ function paramsOf(call: { request: Request }) {
 }
 
 function listCalls(api: ReturnType<typeof stubApi>) {
-  return api.calls.filter((c) => c.key === LEADS).map(paramsOf);
+  // The "possible spam to review" hint asks for one row (limit=1); the list never does.
+  return api.calls
+    .filter((c) => c.key === LEADS)
+    .map(paramsOf)
+    .filter((p) => p.get("limit") !== "1");
 }
 
 function lastListCall(api: ReturnType<typeof stubApi>) {
@@ -203,7 +209,7 @@ describe("Lead list (S1-003 AC4, AC11)", () => {
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     expect(await screen.findAllByRole("link", { name: "Lee addition" })).not.toHaveLength(0);
     expect(screen.getAllByRole("link", { name: "Dana kitchen" })).not.toHaveLength(0);
-    expect(api.count(LEADS)).toBe(2);
+    expect(listCalls(api)).toHaveLength(2);
   });
 
   it("shows an error with a retry button", async () => {
@@ -332,22 +338,23 @@ describe("Leads view preference (S1-004 AC6 groundwork)", () => {
 });
 
 describe("Leads area tabs and placeholders (S1-003 slots)", () => {
-  it.each([
-    ["/leads/board", "Lead board"],
-  ])("%s shows its placeholder under the Leads tabs", async (path, heading) => {
-    stubApi({});
-    renderRoute(path, signedInAs("project_manager"));
-    expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
-    expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
-    const tabs = screen.getByRole("navigation", { name: "Leads sections" });
-    for (const name of ["List", "Board", "Follow-ups", "Website form"]) {
-      expect(within(tabs).getByRole("link", { name })).toHaveClass("min-h-11");
-    }
-    expect(within(tabs).getByRole("link", { name: "List" })).toHaveAttribute(
-      "href",
-      "/leads?view=list",
-    );
-  });
+  it.each([["/leads/board", "Lead board"]])(
+    "%s shows its placeholder under the Leads tabs",
+    async (path, heading) => {
+      stubApi({});
+      renderRoute(path, signedInAs("project_manager"));
+      expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
+      expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
+      const tabs = screen.getByRole("navigation", { name: "Leads sections" });
+      for (const name of ["List", "Board", "Follow-ups", "Website form"]) {
+        expect(within(tabs).getByRole("link", { name })).toHaveClass("min-h-11");
+      }
+      expect(within(tabs).getByRole("link", { name: "List" })).toHaveAttribute(
+        "href",
+        "/leads?view=list",
+      );
+    },
+  );
 });
 
 describe("Leads permissions (S1-003 AC8)", () => {
@@ -389,4 +396,63 @@ it("a server error is an error, never an empty list", async () => {
   await openList();
   expect(await screen.findByText("We couldn't load your leads.")).toBeInTheDocument();
   expect(screen.queryByText("No leads yet")).not.toBeInTheDocument();
+});
+
+describe("Possible spam to review (S1-007 review A1, Not spam)", () => {
+  const flagged = makeLeadItem({
+    id: "0198f0a0-0000-7000-8000-00000000d003",
+    title: "Bot inquiry",
+    possible_spam: true,
+    primary_contact: null,
+  });
+
+  it("hints how many wait, opens the spam list, and Not spam moves a lead out of it", async () => {
+    const notSpam = `POST /api/v1/leads/${flagged.id}/not-spam`;
+    let moved = false;
+    const api = stubApi({
+      [LEADS]: (request) => {
+        const params = new URL(request.url).searchParams;
+        if (params.get("possible_spam") === "true") {
+          return jsonResponse(leadPage(moved ? [] : [flagged], { total_count: moved ? 0 : 3 }));
+        }
+        return jsonResponse(leadPage([dana]));
+      },
+      [TEAM]: () => jsonResponse(team),
+      [notSpam]: () => {
+        moved = true;
+        return jsonResponse(makeLead({ id: flagged.id, title: flagged.title }));
+      },
+    });
+    const success = vi.spyOn(toast, "success");
+    const { router } = await openList();
+    const hint = await screen.findByRole("button", { name: "3 possible spam leads to review" });
+    await userEvent.click(hint);
+    expect(router.state.location.search).toEqual({ spam: true });
+    expect(await screen.findAllByRole("link", { name: "Bot inquiry" })).not.toHaveLength(0);
+    // The hint is for the pipeline view; it goes away on the spam list itself.
+    expect(screen.queryByRole("button", { name: /possible spam leads? to review/ })).toBeNull();
+
+    const [button] = await screen.findAllByRole("button", { name: "Not spam: Bot inquiry" });
+    await userEvent.click(button as HTMLElement);
+    await waitFor(() => {
+      expect(api.count(notSpam)).toBe(1);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("link", { name: "Bot inquiry" })).toBeNull();
+    });
+    expect(success).toHaveBeenCalledWith("Moved to your pipeline as a new lead.");
+  });
+
+  it("shows no hint when nothing waits", async () => {
+    stubList((params) =>
+      jsonResponse(
+        params.get("possible_spam") === "true"
+          ? leadPage([], { total_count: 0 })
+          : leadPage([dana]),
+      ),
+    );
+    await openList();
+    expect(await screen.findAllByRole("link", { name: "Dana kitchen" })).not.toHaveLength(0);
+    expect(screen.queryByRole("button", { name: /possible spam/ })).toBeNull();
+  });
 });

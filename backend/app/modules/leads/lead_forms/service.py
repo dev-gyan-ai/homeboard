@@ -28,10 +28,11 @@ def _out(form: LeadForm, base_url: str | None) -> LeadFormOut:
     base = (base_url if base_url is not None else get_settings().app_base_url).rstrip("/")
     public_url = f"{base}/f/{form.public_key}"
     title = html.escape(f"Contact {form.company_name}", quote=True)
+    url = html.escape(public_url, quote=True)
     snippet = (
-        f'<iframe src="{public_url}" title="{title}" '
+        f'<iframe src="{url}" title="{title}" '
         'style="width:100%;max-width:640px;height:820px;border:0" loading="lazy"></iframe>\n'
-        f'<p><a href="{public_url}" target="_blank" rel="noopener">'
+        f'<p><a href="{url}" target="_blank" rel="noopener">'
         "Can't see the form? Open it here.</a></p>"
     )
     return LeadFormOut(

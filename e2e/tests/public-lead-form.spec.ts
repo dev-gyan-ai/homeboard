@@ -285,6 +285,7 @@ test.describe("honeypot (S1-006 review A2, S1-007)", () => {
     await expect(page.getByRole("heading", { name: "Leads", exact: true })).toBeVisible();
     await expect(page.getByText("No leads yet")).toBeVisible();
     await expect(page.getByText(botName)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "1 possible spam lead to review" })).toBeVisible();
 
     // ...but an Owner can review it, flagged.
     await page.goto("/leads?spam=true");
@@ -292,5 +293,21 @@ test.describe("honeypot (S1-006 review A2, S1-007)", () => {
     const row = page.locator("tr, li").filter({ hasText: botName }).filter({ visible: true });
     await expect(row.getByRole("link", { name: botName, exact: true })).toBeVisible();
     await expect(row.getByText("Possible spam")).toBeVisible();
+
+    // "Not spam": the Owner decides it is real; it joins the pipeline with its contact.
+    await row.getByRole("button", { name: `Not spam: ${botName}` }).click();
+    await expect(row).toHaveCount(0);
+    await page.goto("/leads");
+    await expect(
+      page.locator("tr, li").filter({ hasText: botName }).filter({ visible: true }).getByRole("link", {
+        name: botName,
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /possible spam lead/ })).toHaveCount(0);
+    await page.goto("/contacts");
+    await expect(
+      page.getByRole("link", { name: botName }).filter({ visible: true }).first(),
+    ).toBeVisible();
   });
 });

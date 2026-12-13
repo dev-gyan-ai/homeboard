@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { Badge } from "@/components/ui/badge";
 import { formatMoney } from "@/lib/money";
 import { formatCalendarDate } from "./format";
+import { NotSpamButton } from "./NotSpamButton";
 import { LEAD_STATUS_LABELS, PROJECT_TYPE_LABELS } from "./options";
 import type { LeadListItem } from "./queries";
 import { LeadCardBadgeSlot } from "./slots/LeadCardBadgeSlot";
@@ -42,6 +43,7 @@ export function LeadCard({ lead }: { lead: LeadListItem }) {
           <LeadCardBadgeSlot leadId={lead.id} />
         </div>
       </div>
+      {lead.possible_spam ? <NotSpamButton leadId={lead.id} title={lead.title} /> : null}
       {facts.map((fact) => (
         <p key={fact} className="text-sm [overflow-wrap:anywhere] text-muted-foreground">
           {fact}

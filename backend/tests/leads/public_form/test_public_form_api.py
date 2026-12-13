@@ -293,13 +293,18 @@ async def test_honeypot_spam_has_its_own_form_cap(
     visitor: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
 ) -> None:
     org, form = await _org_with_form(db_session, settings)
+    key = form.public_key  # a 429 rolls back and expires ORM objects shared with the test session
     for n in range(public_service.SPAM_FORM_LIMIT + 3):
         response = await visitor.post(
-            submit_url(form.public_key),
+            submit_url(key),
             json=body(hp_k3x9="x"),
             headers=from_ip(f"10.9.{n // 200}.{n % 200 + 1}"),
         )
-        assert response.status_code == 200  # always the same thank-you, even over the cap
+        expected = 200 if n < public_service.SPAM_FORM_LIMIT else 429
+        assert response.status_code == expected  # over the cap: the standard 429, never a thank-you
+        if expected == 429:
+            assert response.json()["error"]["code"] == "rate_limited"
+            assert response.headers["retry-after"]
     spam_saved = (
         await db_session.scalar(
             select(func.count()).select_from(Lead).where(Lead.possible_spam.is_(True))
@@ -307,8 +312,10 @@ async def test_honeypot_spam_has_its_own_form_cap(
         or 0
     )
     assert spam_saved == public_service.SPAM_FORM_LIMIT
+    # The 429s saved nothing: no ledger row either, so a later retry is not taken as a duplicate.
+    assert (await counts(db_session, org.id))["submissions"] == public_service.SPAM_FORM_LIMIT
     # Real visitors keep their own budget.
-    real = await visitor.post(submit_url(form.public_key), json=body(), headers=from_ip("10.8.0.1"))
+    real = await visitor.post(submit_url(key), json=body(), headers=from_ip("10.8.0.1"))
     assert real.status_code == 200
     assert (await counts(db_session, org.id))["contacts"] == 1
 
@@ -628,3 +635,22 @@ async def test_lead_visible_in_list_unseen(
     assert [(h.from_status, h.to_status, h.origin, h.changed_by) for h in history] == [
         (None, LeadStatus.NEW, "public_form", None)
     ]
+
+
+async def test_spam_cap_counts_after_the_duplicate_check(
+    visitor: httpx.AsyncClient, db_session: AsyncSession, settings: Settings
+) -> None:
+    """A retried `submission_id` is answered before the cap, so it doesn't use a second slot."""
+    _, form = await _org_with_form(db_session, settings)
+    key = form.public_key
+    first = body(hp_k3x9="x")
+    for n in range(public_service.SPAM_FORM_LIMIT - 1):
+        ok = await visitor.post(
+            submit_url(key), json=body(hp_k3x9="x"), headers=from_ip(f"10.6.0.{n + 1}")
+        )
+        assert ok.status_code == 200
+    for _ in range(3):  # one slot used, however many times it is retried
+        retry = await visitor.post(submit_url(key), json=first, headers=from_ip("10.6.1.1"))
+        assert retry.status_code == 200
+    last = await visitor.post(submit_url(key), json=body(hp_k3x9="x"), headers=from_ip("10.6.1.2"))
+    assert last.status_code == 429  # slot 20 was used by `first`; this one is the 21st

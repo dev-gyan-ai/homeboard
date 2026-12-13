@@ -19,7 +19,7 @@ import {
 import { LeadFilters } from "./LeadFilters";
 import { LeadList } from "./LeadList";
 import { LeadsSubNav } from "./LeadsSubNav";
-import { leadsInfiniteQuery } from "./queries";
+import { leadsInfiniteQuery, spamCountQuery } from "./queries";
 import { getLeadsPrefs, setLeadsPrefs, type LeadsPrefs } from "./viewPreference";
 
 type Startup = { kind: "ready" } | { kind: "board" } | { kind: "restore"; search: LeadsSearch };
@@ -95,6 +95,7 @@ export function LeadsPage() {
   const leads = flattenPages(query.data);
   const firstPage = query.data?.pages[0];
   const filtered = hasActiveFilters(filters);
+  const spamCount = useQuery({ ...spamCountQuery(orgId), enabled: ready }).data ?? 0;
 
   function clearFilters() {
     applyFilters({ ...DEFAULT_LEAD_FILTERS, sort: filters.sort, order: filters.order });
@@ -184,6 +185,20 @@ export function LeadsPage() {
       </div>
       <LeadsSubNav />
       {ready ? <LeadFilters filters={filters} onChange={applyFilters} /> : null}
+      {ready && !filters.possibleSpam && spamCount > 0 ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-11 self-start whitespace-normal"
+          onClick={() => {
+            applyFilters({ ...filters, possibleSpam: true });
+          }}
+        >
+          {spamCount === 1
+            ? "1 possible spam lead to review"
+            : `${String(spamCount)} possible spam leads to review`}
+        </Button>
+      ) : null}
       {body}
     </div>
   );
