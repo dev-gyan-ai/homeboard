@@ -192,10 +192,17 @@ async def test_concurrent_demotions_keep_one_owner(
         ):
             by_user[row.user_id] = row.id
 
+    # Both owners' contexts are built before either acts. Building them inside `act` let one
+    # demotion commit before the other owner's context was read, so that owner was already Field
+    # and got a 403 instead of reaching the owner-row lock (a flaky CI failure, 2026-12-13).
+    contexts = {}
+    for actor in user_ids:
+        async with AsyncSession(test_engine, expire_on_commit=False) as db:
+            contexts[actor] = await tenant_context(db, actor, org_id)
+
     async def act(actor: UUID, target: UUID) -> str:
         async with AsyncSession(test_engine, expire_on_commit=False) as db:
-            ctx = await tenant_context(db, actor, org_id)
-            await db.commit()  # end the read transaction before the locked one starts
+            ctx = contexts[actor]
             try:
                 if operation == "demote":
                     await service.change_member_role(db, ctx, membership_id=target, role=Role.FIELD)
