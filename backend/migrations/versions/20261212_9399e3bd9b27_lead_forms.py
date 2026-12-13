@@ -1,7 +1,7 @@
 """lead_forms: lead_forms, lead_form_submissions (S1-006)
 
 Revision ID: 9399e3bd9b27
-Revises: bf61fe995742
+Revises: 315e1a773b1c
 Create Date: 2026-12-12 23:08:59.196993
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "9399e3bd9b27"
-down_revision: str | None = "bf61fe995742"
+down_revision: str | None = "315e1a773b1c"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

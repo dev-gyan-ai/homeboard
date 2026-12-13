@@ -141,3 +141,5 @@ async def rotate_lead_form_key(db, ctx, lead_form_id: UUID, *, ip, user_agent) -
 
 ## Review
 *(code-reviewer)*
+
+- **Carried from S1-006 review (A2), decided 2026-12-12:** no real lead may be silently lost to the honeypot. (1) Harden the honeypot field against autofill: non-semantic name, `autocomplete="off"`, `tabindex="-1"`, `aria-hidden`, positioned off-screen (not `display:none`). (2) When it trips, save the submission as a lead flagged "possible spam" (rate limits still apply) that only Owners and PMs can see, excluded from pipeline counts and totals. (3) One Playwright check that browser autofill of name, email and phone does not trip it.
