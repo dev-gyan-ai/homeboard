@@ -129,3 +129,5 @@ Every figure comes from a service that scopes by `ctx.organization_id` and appli
 
 ## Review
 *(code-reviewer)*
+
+- **From S1-005 review (A6):** `activity.service.count_follow_ups_due` raises for users without `leads.manage`; check the permission before calling it.

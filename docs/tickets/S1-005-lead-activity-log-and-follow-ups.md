@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | in-review |
+| Status | done |
 | Sprint / Phase | S1 / Phase 1 MVP build ("Sell") |
 | MVP module | M2 Leads / CRM |
 | Size | M |
@@ -238,3 +238,5 @@ Runs (Docker, worktree `hb-s1005`): ruff check, ruff format --check, `mypy app`,
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-12, commit 03c7963): APPROVE.** 0 blocking, 9 advisory. See [`docs/reviews/S1-005-review-1.md`](../reviews/S1-005-review-1.md). Tenancy (both tables registered, cross-org ids → 404), `leads.manage` on all routes and service functions, advisory-lock correctness, org-time-zone "today", crafted inputs → 422, and tombstone text were all verified. Docker: pytest 1411 passed + 1 unrelated timing flake (passes on rerun); vitest 543 passed; Playwright 12 passed. **Merge precondition:** rebase onto main and re-point the migration's `down_revision` to `d4c8e2f6a1b3` (S1-011), otherwise there are two Alembic heads; regenerate `schema.d.ts`.
