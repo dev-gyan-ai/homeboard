@@ -3,6 +3,9 @@ import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GlobalLoadingBar, LOADING_BAR_DELAY_MS } from "./GlobalLoadingBar";
 
+// src/test/setup.ts replaces the bar with a no-op for every other test file.
+vi.unmock("./GlobalLoadingBar");
+
 const routerState = vi.hoisted(() => ({ status: "idle", isLoading: false }));
 
 vi.mock("@tanstack/react-router", () => ({

@@ -5,6 +5,10 @@ import { setSignedInUserId } from "@/features/auth/signedInUser";
 import { setActiveOrgId } from "@/features/orgs/activeOrg";
 import { consoleIssues } from "./console";
 
+// The global loading bar shows after a 200 ms timer; in other tests that state update would
+// land outside act() and trip the console check below. Its own test unmocks it (S2-015).
+vi.mock("@/components/GlobalLoadingBar", () => ({ GlobalLoadingBar: () => null }));
+
 // jsdom does not implement scrollTo; the router calls it on navigation.
 window.scrollTo = () => undefined;
 
