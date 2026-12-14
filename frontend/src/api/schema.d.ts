@@ -1624,6 +1624,172 @@ export interface paths {
         patch: operations["estimates_estimates_update_header"];
         trace?: never;
     };
+    "/api/v1/estimates/{estimate_id}/sheet": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Sheet Get
+         * @description Header, groups, lines and totals of one estimate (404 when not visible).
+         */
+        get: operations["estimates_sheet_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/estimates/{estimate_id}/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sheet Add Group
+         * @description Add a group at the end, by name or by cost code. 409 when not Draft or stale.
+         */
+        post: operations["estimates_sheet_add_group"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/estimates/{estimate_id}/groups/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sheet Reorder Groups
+         * @description Set the group order; the list must hold every group of the estimate exactly once.
+         */
+        post: operations["estimates_sheet_reorder_groups"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/estimate-groups/{group_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Sheet Delete Group
+         * @description Delete a group and all its lines (a Draft's rows are really deleted).
+         */
+        delete: operations["estimates_sheet_delete_group"];
+        options?: never;
+        head?: never;
+        /**
+         * Sheet Update Group
+         * @description Rename a group.
+         */
+        patch: operations["estimates_sheet_update_group"];
+        trace?: never;
+    };
+    "/api/v1/estimates/{estimate_id}/lines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sheet Add Line
+         * @description Add a line. Without `group_id` it goes to the group "General" (created when missing).
+         */
+        post: operations["estimates_sheet_add_line"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/estimate-lines/{line_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Sheet Delete Line */
+        delete: operations["estimates_sheet_delete_line"];
+        options?: never;
+        head?: never;
+        /**
+         * Sheet Update Line
+         * @description Change the fields that are sent; `markup_pct: null` makes the line inherit the global
+         *     markup again.
+         */
+        patch: operations["estimates_sheet_update_line"];
+        trace?: never;
+    };
+    "/api/v1/estimate-lines/{line_id}/duplicate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sheet Duplicate Line
+         * @description A copy placed right after the line.
+         */
+        post: operations["estimates_sheet_duplicate_line"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/estimate-lines/{line_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sheet Move Line
+         * @description Move to a slot in the same or another group of the same estimate.
+         */
+        post: operations["estimates_sheet_move_line"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/dev-login/users": {
         parameters: {
             query?: never;
@@ -1802,6 +1968,11 @@ export interface components {
              * @default false
              */
             dev_login: boolean;
+        };
+        /** BaseVersionIn */
+        BaseVersionIn: {
+            /** Base Version */
+            base_version?: number | null;
         };
         /** CatalogItemCreate */
         CatalogItemCreate: {
@@ -2355,6 +2526,15 @@ export interface components {
             /** Archived */
             archived: boolean;
         };
+        /** EstimateSheetOut */
+        EstimateSheetOut: {
+            estimate: components["schemas"]["EstimateOut"];
+            /** Groups */
+            groups: components["schemas"]["SheetGroupOut"][];
+            /** Lines */
+            lines: components["schemas"]["SheetLineOut"][];
+            totals: components["schemas"]["EstimateTotalsOut"];
+        };
         /**
          * EstimateStatus
          * @enum {string}
@@ -2389,6 +2569,64 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** EstimateTotalsOut */
+        EstimateTotalsOut: {
+            /**
+             * Cost Total
+             * Format: decimal
+             */
+            cost_total: string;
+            /**
+             * Markup Total
+             * Format: decimal
+             */
+            markup_total: string;
+            /**
+             * Markup Pct
+             * Format: decimal
+             */
+            markup_pct: string;
+            /**
+             * Margin Pct
+             * Format: decimal
+             */
+            margin_pct: string;
+            /**
+             * Price Subtotal
+             * Format: decimal
+             */
+            price_subtotal: string;
+            /**
+             * Allowance Subtotal
+             * Format: decimal
+             */
+            allowance_subtotal: string;
+            /**
+             * Optional Total
+             * Format: decimal
+             */
+            optional_total: string;
+            /**
+             * Alternates Total
+             * Format: decimal
+             */
+            alternates_total: string;
+            /**
+             * Taxable Subtotal
+             * Format: decimal
+             */
+            taxable_subtotal: string;
+            /**
+             * Tax
+             * Format: decimal
+             */
+            tax: string;
+            /**
+             * Grand Total
+             * Format: decimal
+             */
+            grand_total: string;
         };
         /**
          * FileKind
@@ -2580,6 +2818,44 @@ export interface components {
         GettingStartedOut: {
             /** Show */
             show: boolean;
+        };
+        /**
+         * GroupCreate
+         * @description `name` is required unless `cost_code_id` is given ("by cost code": the name defaults to
+         *     `"<code> <name>"` of that code).
+         */
+        GroupCreate: {
+            /** Cost Code Id */
+            cost_code_id?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+        };
+        /** GroupTotalsOut */
+        GroupTotalsOut: {
+            /**
+             * Cost
+             * Format: decimal
+             */
+            cost: string;
+            /**
+             * Markup
+             * Format: decimal
+             */
+            markup: string;
+            /**
+             * Price
+             * Format: decimal
+             */
+            price: string;
+        };
+        /** GroupUpdate */
+        GroupUpdate: {
+            /** Name */
+            name: string;
+            /** Base Version */
+            base_version?: number | null;
         };
         /** HealthResponse */
         HealthResponse: {
@@ -2911,6 +3187,78 @@ export interface components {
              */
             open_value: string;
         };
+        /** LineCreate */
+        LineCreate: {
+            /** Group Id */
+            group_id?: string | null;
+            /** Description */
+            description: string;
+            /**
+             * Cost Code Id
+             * Format: uuid
+             */
+            cost_code_id: string;
+            /**
+             * Quantity
+             * Format: decimal
+             */
+            quantity: string;
+            /** Unit */
+            unit: string;
+            /**
+             * Unit Cost
+             * Format: decimal
+             */
+            unit_cost: string;
+            /** Markup Pct */
+            markup_pct?: string | null;
+            /** @default standard */
+            line_type: components["schemas"]["LineType"];
+            /**
+             * Is Included
+             * @default false
+             */
+            is_included: boolean;
+            /** Is Taxable */
+            is_taxable?: boolean | null;
+            /** Alternate To */
+            alternate_to?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+        };
+        /**
+         * LineType
+         * @enum {string}
+         */
+        LineType: "standard" | "allowance" | "optional" | "alternate";
+        /**
+         * LineUpdate
+         * @description PATCH: only the fields that are sent change (`model_fields_set`). `markup_pct: null`
+         *     clears the override (the line inherits the global markup again).
+         */
+        LineUpdate: {
+            /** Description */
+            description?: string | null;
+            /** Cost Code Id */
+            cost_code_id?: string | null;
+            /** Quantity */
+            quantity?: string | null;
+            /** Unit */
+            unit?: string | null;
+            /** Unit Cost */
+            unit_cost?: string | null;
+            /** Markup Pct */
+            markup_pct?: string | null;
+            line_type?: components["schemas"]["LineType"] | null;
+            /** Is Included */
+            is_included?: boolean | null;
+            /** Is Taxable */
+            is_taxable?: boolean | null;
+            /** Alternate To */
+            alternate_to?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+        };
         /** MagicLinkConsumeRequest */
         MagicLinkConsumeRequest: {
             /** Token */
@@ -2967,6 +3315,18 @@ export interface components {
         MoveFileIn: {
             /** Folder Id */
             folder_id: string | null;
+        };
+        /** MoveLineIn */
+        MoveLineIn: {
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Position */
+            position: number;
+            /** Base Version */
+            base_version?: number | null;
         };
         /**
          * NewContactIn
@@ -3215,6 +3575,13 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** ReorderGroupsIn */
+        ReorderGroupsIn: {
+            /** Group Ids */
+            group_ids: string[];
+            /** Base Version */
+            base_version?: number | null;
+        };
         /** ResetPasswordRequest */
         ResetPasswordRequest: {
             /** Token */
@@ -3243,6 +3610,87 @@ export interface components {
             file_count: number;
             /** Shared File Count */
             shared_file_count: number;
+        };
+        /** SheetGroupOut */
+        SheetGroupOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Position */
+            position: number;
+            /** Cost Code Id */
+            cost_code_id: string | null;
+            totals: components["schemas"]["GroupTotalsOut"];
+        };
+        /** SheetLineOut */
+        SheetLineOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Group Id
+             * Format: uuid
+             */
+            group_id: string;
+            /** Position */
+            position: number;
+            /** Description */
+            description: string;
+            cost_code: components["schemas"]["CostCodeRef"] | null;
+            /**
+             * Quantity
+             * Format: decimal
+             */
+            quantity: string;
+            /** Unit */
+            unit: string;
+            /**
+             * Unit Cost
+             * Format: decimal
+             */
+            unit_cost: string;
+            /** Markup Pct */
+            markup_pct: string | null;
+            /**
+             * Markup Pct Applied
+             * Format: decimal
+             */
+            markup_pct_applied: string;
+            /** Is Custom Markup */
+            is_custom_markup: boolean;
+            line_type: components["schemas"]["LineType"];
+            /** Is Included */
+            is_included: boolean;
+            /** Is Taxable */
+            is_taxable: boolean;
+            /** Alternate To */
+            alternate_to: string | null;
+            cost_type: components["schemas"]["CostType"] | null;
+            /** Catalog Item Id */
+            catalog_item_id: string | null;
+            /**
+             * Cost
+             * Format: decimal
+             */
+            cost: string;
+            /**
+             * Markup
+             * Format: decimal
+             */
+            markup: string;
+            /**
+             * Price
+             * Format: decimal
+             */
+            price: string;
+            /** Counted */
+            counted: boolean;
         };
         /** SignInMethodsResponse */
         SignInMethodsResponse: {
@@ -11582,6 +12030,798 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EstimateOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                estimate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_add_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                estimate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_reorder_groups: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                estimate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderGroupsIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_delete_group: {
+        parameters: {
+            query?: {
+                base_version?: number | null;
+            };
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_update_group: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                group_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GroupUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_add_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                estimate_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_delete_line: {
+        parameters: {
+            query?: {
+                base_version?: number | null;
+            };
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_update_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LineUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_duplicate_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BaseVersionIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    estimates_sheet_move_line: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveLineIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EstimateSheetOut"];
                 };
             };
             /** @description Authentication required */

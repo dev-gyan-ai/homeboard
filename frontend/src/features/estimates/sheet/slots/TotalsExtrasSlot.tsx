@@ -1,4 +1,8 @@
 import type { ReactNode } from "react";
+import type { SheetTotals } from "../types";
 
-/** Totals extras slot on the estimate sheet (S2-001 stub, filled by S2-008). Props are provisional until S2-006. */
-export const TotalsExtrasSlot: (props: { estimateId: string }) => ReactNode = () => null;
+/** Extra totals rows slot (S2-001 stub, filled by S2-008): allowances, optional, alternates, tax. Rendered before the grand total. */
+export const TotalsExtrasSlot: (props: {
+  totals: SheetTotals;
+  taxRatePct: string;
+}) => ReactNode = () => null;

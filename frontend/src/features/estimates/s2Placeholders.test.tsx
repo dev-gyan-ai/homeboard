@@ -1,3 +1,4 @@
+import { makeSheet } from "./sheet/testData";
 import { screen, within } from "@testing-library/react";
 import { stubApi } from "@/test/api";
 import { signedInAs } from "@/test/orgs";
@@ -39,10 +40,12 @@ describe("Sprint 2 placeholder screens (S2-001 AC2)", () => {
     },
   );
 
-  it("the estimate editor frame has a back link, heading, body and totals area", async () => {
+  it("the estimate editor has a back link, heading, sheet body and totals area (S2-006)", async () => {
     stubApi({
       [`GET /api/v1/estimates/${ID}`]: () =>
         jsonResponse(makeEstimate({ id: ID, name: "Estimate" })),
+      [`GET /api/v1/estimates/${ID}/sheet`]: () =>
+        jsonResponse(makeSheet({}, { id: ID, name: "Estimate" })),
     });
     renderRoute(`/estimates/${ID}`, signedInAs("project_manager"));
     expect(await screen.findByRole("heading", { level: 1, name: "Estimate" })).toBeInTheDocument();
@@ -50,9 +53,8 @@ describe("Sprint 2 placeholder screens (S2-001 AC2)", () => {
       "href",
       "/estimates",
     );
-    expect(screen.getByTestId("estimate-body")).toBeInTheDocument();
+    expect(await screen.findByTestId("estimate-body")).toBeInTheDocument();
     expect(screen.getByRole("complementary", { name: "Estimate totals" })).toBeInTheDocument();
-    expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
   });
 
   it("/catalog redirects to /catalog/cost-codes", async () => {

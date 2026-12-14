@@ -1,4 +1,9 @@
 import type { ReactNode } from "react";
+import type { SheetGroup } from "../../sheet/types";
 
-/** Add from catalog slot on the estimate editor (S2-001 stub, filled by S2-007). Props are provisional until S2-006. */
-export const CatalogPickerSlot: (props: { estimateId: string }) => ReactNode = () => null;
+/** Add from catalog slot in the sheet toolbar (S2-001 stub, filled by S2-007). */
+export const CatalogPickerSlot: (props: {
+  estimateId: string;
+  groups: SheetGroup[];
+  editable: boolean;
+}) => ReactNode = () => null;

@@ -35,7 +35,7 @@ export function OwnerEstimatesList({ owner }: { owner: EstimateOwner }) {
       >
         Create estimate
       </Button>
-      <StartFromTemplateSlot />
+      <StartFromTemplateSlot owner={owner} />
     </div>
   ) : null;
 
