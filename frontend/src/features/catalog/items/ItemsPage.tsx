@@ -245,7 +245,7 @@ export function ItemsPage() {
     ) : (
       <EmptyState icon={PackageIcon} title="No catalog items yet" action={addButton}>
         Catalog items hold the cost type, unit, unit cost and markup you use again and again.
-        <LoadStarterSetSlot />
+        <LoadStarterSetSlot context="items" />
       </EmptyState>
     );
   } else {

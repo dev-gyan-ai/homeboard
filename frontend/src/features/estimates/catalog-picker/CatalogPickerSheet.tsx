@@ -181,7 +181,7 @@ function PickerBody({
             Go to Items
           </Link>
         </Button>
-        <LoadStarterSetSlot />
+        <LoadStarterSetSlot context="catalog" />
       </div>
     );
   } else if (items.length === 0) {

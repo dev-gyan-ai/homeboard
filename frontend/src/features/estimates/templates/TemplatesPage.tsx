@@ -120,7 +120,7 @@ export function TemplatesPage() {
       <EmptyState
         icon={LayoutTemplateIcon}
         title="No templates yet. Save an estimate as a template to reuse it"
-        action={<LoadStarterSetSlot />}
+        action={<LoadStarterSetSlot context="templates" />}
       >
         Open an estimate and choose Save as template.
       </EmptyState>

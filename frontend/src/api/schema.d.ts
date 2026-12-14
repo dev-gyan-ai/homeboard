@@ -2206,6 +2206,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/starter-packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Seeding List Packs
+         * @description The starter sets with what each one contains (static; no organization data).
+         */
+        get: operations["seeding_seeding_list_packs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/starter-packs/applied": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Seeding List Applied
+         * @description Every application of a starter set in this organization, newest first.
+         */
+        get: operations["seeding_seeding_list_applied"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/starter-packs/{pack_id}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Seeding Apply Pack
+         * @description Add the pack's missing cost codes, items and templates in one all-or-nothing step.
+         *     Safe to repeat: anything the organization already has is skipped and reported.
+         */
+        post: operations["seeding_seeding_apply_pack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/dev-login/users": {
         parameters: {
             query?: never;
@@ -2380,6 +2441,30 @@ export interface components {
             state?: string | null;
             /** Postal Code */
             postal_code?: string | null;
+        };
+        /** AppliedPackCounts */
+        AppliedPackCounts: {
+            cost_codes: components["schemas"]["KindResult"];
+            items: components["schemas"]["KindResult"];
+            templates: components["schemas"]["KindResult"];
+        };
+        /** AppliedPackOut */
+        AppliedPackOut: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            pack_id: components["schemas"]["PackId"];
+            /** Pack Version */
+            pack_version: number;
+            applied_by: components["schemas"]["app__modules__estimates__header__schemas__PersonRef"] | null;
+            /**
+             * Applied At
+             * Format: date-time
+             */
+            applied_at: string;
+            counts: components["schemas"]["AppliedPackCounts"];
         };
         /**
          * Audience
@@ -3394,6 +3479,13 @@ export interface components {
              */
             created_at: string;
         };
+        /** KindResult */
+        KindResult: {
+            /** Added */
+            added: number;
+            /** Skipped */
+            skipped: number;
+        };
         /**
          * LeadContactIn
          * @description Exactly one of `contact_id` (an existing contact) or `new_contact`.
@@ -3880,6 +3972,36 @@ export interface components {
          * @enum {string}
          */
         OwnerType: "lead" | "project";
+        /** PackApplyResult */
+        PackApplyResult: {
+            /**
+             * Applied Pack Id
+             * Format: uuid
+             */
+            applied_pack_id: string;
+            pack_id: components["schemas"]["PackId"];
+            /** Pack Version */
+            pack_version: number;
+            cost_codes: components["schemas"]["KindResult"];
+            items: components["schemas"]["KindResult"];
+            templates: components["schemas"]["KindResult"];
+            /** Skipped */
+            skipped: components["schemas"]["SkippedPackRow"][];
+        };
+        /** PackCounts */
+        PackCounts: {
+            /** Cost Codes */
+            cost_codes: number;
+            /** Items */
+            items: number;
+            /** Templates */
+            templates: number;
+        };
+        /**
+         * PackId
+         * @enum {string}
+         */
+        PackId: "home_builder" | "remodeler" | "specialty";
         /** PhotoOut */
         PhotoOut: {
             /**
@@ -4264,6 +4386,24 @@ export interface components {
             expires_at: string;
         };
         /**
+         * SkippedPackRow
+         * @description One thing a pack application left alone. `key` is the pack's stable key.
+         */
+        SkippedPackRow: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "cost_code" | "catalog_item" | "estimate_template";
+            /** Key */
+            key: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "exists" | "archived" | "parent_unavailable" | "cost_code_unavailable" | "name_taken" | "line_cost_code_unavailable";
+        };
+        /**
          * StartFromTemplateIn
          * @description Exactly one of `lead_id` / `project_id` (checked by the estimate service: 422).
          */
@@ -4274,6 +4414,17 @@ export interface components {
             project_id?: string | null;
             /** Name */
             name?: string | null;
+        };
+        /** StarterPackOut */
+        StarterPackOut: {
+            id: components["schemas"]["PackId"];
+            /** Version */
+            version: number;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            counts: components["schemas"]["PackCounts"];
         };
         /** TeamMemberOnProject */
         TeamMemberOnProject: {
@@ -15421,6 +15572,230 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TemplateSheetOut"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    seeding_seeding_list_packs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarterPackOut"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    seeding_seeding_list_applied: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppliedPackOut"][];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Permission denied */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Rate limited */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unexpected error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    seeding_seeding_apply_pack: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                pack_id: components["schemas"]["PackId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackApplyResult"];
                 };
             };
             /** @description Authentication required */
