@@ -141,6 +141,7 @@ GLOBAL_ROUTES: dict[str, str] = {
     # Mounted only when APP_ENV=local (app/main.py); never served in a deployed env.
     "POST /api/jobs/_smoke": "local-only QStash smoke test; no tenant data",
     "GET /api/cron/_smoke": "local-only cron smoke test (CRON_SECRET bearer); no tenant data",
+    "POST /api/v1/dev/e2e/organization": "dev-only fixture, 404 unless DEV_LOGIN in local",
 }
 
 SCOPED_ROUTES: list[ScopedRoute] = []

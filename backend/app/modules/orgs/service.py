@@ -584,7 +584,9 @@ async def system_add_member(
     db: AsyncSession, *, organization_id: UUID, user_id: UUID, role: Role
 ) -> UUID:
     """SYSTEM FUNCTION for seed scripts and tests only: adds a membership with no permission
-    check and no audit row. Never call it from a request path. Flushes; the caller commits.
+    check and no audit row. Never call it from a request path, except the local-only e2e fixture
+    (app/dev/e2e_fixtures.py, 404 outside APP_ENV=local with DEV_LOGIN).
+    Flushes; the caller commits.
     Also deletes any project-team rows left for this (organization, user), so a membership
     that is created again never inherits an old project team (S1-015 AC4 safeguard)."""
     from app.modules.projects import service as projects  # lazy: it imports this module
