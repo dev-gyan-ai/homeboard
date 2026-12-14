@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -137,11 +137,75 @@ async def is_template_name_available(db, ctx, name: str) -> bool
 
 ## Build notes
 *(backend-dev / frontend-dev)*
+**Backend (backend-dev, 2026-12-13)**
+
+- **Migration** `backend/migrations/versions/20261213_062651eda1ca_estimate_templates.py` (revision `062651eda1ca`, down_revision `e1c508a9d9f3`, add-only; upgrade, downgrade and upgrade again verified): tables `estimate_templates`, `estimate_template_groups`, `estimate_template_lines`, with the unique `(organization_id, lower(name)) WHERE deleted_at IS NULL`, unique `(organization_id, seed_key) WHERE seed_key IS NOT NULL`, the list index and the line CHECKs copied from `estimate_lines`.
+- **Files**: `backend/app/modules/estimates/templates/{models,schemas,service,router}.py` (filled), `backend/tests/tenancy/sections/estimates_templates.py`, `backend/tests/estimates/templates/` (new), `frontend/src/api/schema.d.ts` (regenerated).
+- **Endpoints** (tag `estimates`, function names `templates_*`): `GET /estimate-templates` (`q`, `cursor`, `limit`), `POST /estimate-templates/from-estimate` (201), `GET|PATCH|DELETE /estimate-templates/{id}` (PATCH returns the sheet, DELETE archives, 204), `GET /estimate-templates/{id}/sheet`, `POST /estimate-templates/{id}/start` (201, `EstimateOut`), `POST /estimate-templates/{id}/groups|groups/reorder|lines`, `PATCH|DELETE /estimate-template-groups/{id}`, `PATCH|DELETE /estimate-template-lines/{id}`, `POST /estimate-template-lines/{id}/duplicate|move`. Content routes return `TemplateSheetOut` (`template`, `groups`, `lines`, `totals`) built by S2-006's `build_sheet_body`.
+- **Errors**: 422 `template_name_taken` (field `body.name`), 409 `template_stale` (template `lock_version`), 409 `template_seed_key_taken` (service only), plus S2-006's `too_many_groups`, `too_many_lines`, `invalid_group_order`, `cost_code_archived`.
+- **Service interface** (AC6): `create_template_from_data(db, ctx, TemplateData, *, seed_key, origin, commit)`, `start_estimate_from_template(...)`, `find_templates_by_seed_keys`, `is_template_name_available`; `TemplateData/TemplateGroupData/TemplateLineData` are frozen dataclasses (`TemplateLineData` fields are exactly `LINE_VALUE_FIELDS`, tested).
+- **Start**: one `create_estimate(commit=False)` plus bulk `insert()` of groups and lines (chunks of 500), one `get_cost_code_refs` call; archived codes are kept (the sheet shows `cost_code.archived`), codes not in the org become NULL; percents copied; `estimate.created` and `estimate_template.started` audit rows; one commit.
+- **Deviations / choices**:
+  1. Reuses S2-006 private helpers (`_line_values`, `_normalise`, `_text`, `_check_text`, `_renumber`) and `pricing._check_decimal` through the module (`sheet._x`), because S2-006's files are not mine to edit; template rows are passed to `build_sheet_body`, `ordered_lines` and `pricing_line` with `cast(Any, ...)` (they only read attributes both row kinds share).
+  2. `create_template_from_data(commit=False)` runs in a savepoint, so a duplicate-name error does not abort the caller's transaction (seeding can detect it and go on). `start_estimate_from_template(commit=False)` rolls back the caller's whole transaction on failure, like `header.create_estimate`.
+  3. `DELETE /estimate-templates/{id}` has no `base_version` (archiving is not a content edit). `TemplateOut.archived` is always false on the API (archived templates are 404).
+  4. `TemplateUpdate.description` of `null` or empty clears the description.
+  5. Seed keys are not shown in any API output.
+- **Review round 1 fixes**: A3 start locks the template row (`_load(lock=True)`) and save-as-template takes `FOR SHARE` on the estimate row, so groups and lines are one consistent snapshot (test `test_start.py::test_start_and_save_lock_their_source`); A8 `TemplateOut.archived` is documented in the schema (always false, archived are 404) and the API client regenerated.
+- **Frontend note**: `lock_version` of the template is the `base_version` token for every template edit; `editable` is false for Office and for users without `estimates.manage`. Starting needs exactly one of `lead_id` / `project_id`; owner errors are 404 (not yours) or 422 `owner_required`.
+
+**Frontend (frontend-dev, 2026-12-13)**
+
+- **Files**: `frontend/src/features/estimates/templates/` (`queries.ts`, `useTemplateSheetActions.ts` with its own per-template serialised queue and `template_stale` toast, `schema.ts`, `types.ts`, `TemplatesPage.tsx`, `TemplateEditorPage.tsx`, `TemplateHeaderForm.tsx`, `EditTemplateDialog.tsx`, `ArchiveTemplateButton.tsx`, `SaveAsTemplateDialog.tsx`, `StartFromTemplateSheet.tsx`, `testData.ts`, 4 test files), `editor/slots/TemplateActionsSlot.tsx`, `owner/slots/StartFromTemplateSlot.tsx`.
+- The template editor reuses S2-006's `SheetEditor` unchanged, with template actions and a `SheetView` built from `TemplateSheetOut`. Edits send the template `lock_version` as `base_version`; `editable` comes from the server (false for Office).
+- Start from template: Sheet (full screen below `md`), search, card tap shows the prefilled name and "Create estimate" (3 taps after choosing the owner), then navigates to the new estimate.
+- Errors are mapped to plain wording (`template_name_taken` shown on the name field, `template_stale`, 403, 404).
+- **Deviations (outside S2-010-owned files, minimal)**: (1) `sheet/LineItem.tsx` (S2-006) now shows "Cost code archived. Choose an active one." when `cost_code.archived` is true, in read-only and editable lines, so AC4 holds in estimates and templates. (2) `s2Placeholders.test.tsx` (S2-001): removed the two template placeholder entries, because those screens are no longer placeholders.
+- `LoadStarterSetSlot` is rendered without a `context` prop (the stub's props type is `Record<string, never>`); S2-012 can add it.
+- Review round 1 fixes: A6 (server 422 on `body.name` is shown inline under "Estimate name" in `StartFromTemplateSheet`), A7 (`useUpdateTemplateDetails` now lives in `useTemplateSheetActions.ts` and runs through the per-template queue with the current `lock_version`); tests added for both. No frontend use of `TemplateOut.archived` (A8).
+- No API gaps found.
+
 
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+**Backend (backend-dev, 2026-12-13)**, all in Docker (`docker compose -p hb-s2010 ...`):
+- `ruff check --extend-select RUF100 .`: pass. `ruff format --check .`: pass. `mypy app`: pass (179 files). `mypy --explicit-package-bases -p tests.tenancy`: pass (33 files). `npm run format:check` (web): pass.
+- `alembic upgrade head`, `downgrade -1`, `upgrade head`: pass (head `062651eda1ca`).
+- `pytest` (full backend): 2598 passed, 1 failed. The one failure, `tests/estimates/lines/test_sheet_api.py::test_300_lines_sheet_under_500ms` (S2-006, 0.61 s against 0.5 s), is load-sensitive (six worktrees were running suites on the same machine); it passes alone (re-run: 2 passed together with the 300-line start test). `tests/estimates/templates/`: 49 tests, all pass; tenancy suite passes with the three new resources and six scoped routes.
+- `docker compose run --rm web npm run gen:api`: `frontend/src/api/schema.d.ts` regenerated (8 template path entries).
+
+AC to test map (`backend/tests/estimates/templates/` unless noted):
+
+| AC | Tests |
+|---|---|
+| AC1 | `test_templates_api.py::test_save_as_template_copies_everything`, `::test_from_accepted_estimate`, `::test_no_owner_status_version_columns`, `::test_template_line_columns_mirror_estimate_lines`, `::test_name_unique_case_insensitive_active_only`, `::test_save_input_edge_cases_are_422` |
+| AC2 | `::test_list_sorted_search_total`, `::test_list_input_edge_cases_are_422`, `::test_rename_describe_archive`, `test_permissions.py::test_office_reads_but_cannot_write` |
+| AC3 | `test_start.py::test_start_creates_v1_draft_exact_copy` (enumerates `LINE_VALUE_FIELDS` and `GROUP_VALUE_FIELDS`), `::test_on_project_and_on_lead`, `::test_start_owner_rules`, `::test_start_archived_template_404` |
+| AC4 | `::test_archived_cost_code_kept_and_flagged`, `::test_unresolvable_code_becomes_null`, `::test_start_foreign_template_or_owner_404` |
+| AC5 | `test_template_sheet.py::test_add_update_delete_duplicate_move_reorder_with_totals`, `::test_money_rounding_half_up`, `::test_no_op_edits_do_not_bump_version_or_audit`, `::test_template_edit_does_not_change_started_estimates`, `::test_stale_409`, `::test_content_validation_is_422_never_500`, `::test_archived_cost_code_rules`, `::test_group_and_line_limits`; `test_concurrency.py` (two sessions serialised, concurrent adds keep total and positions, rename race) |
+| AC6 | `test_interface.py::test_create_from_data_and_start`, `::test_duplicate_name_raises_clean_error_no_rows`, `::test_find_by_seed_keys`, `::test_commit_false`, `::test_invalid_data_is_422_or_404_with_no_rows`, `::test_interface_permissions`, `::test_template_line_data_has_exactly_the_line_value_fields` |
+| AC7 | `test_permissions.py` (Owner and PM on every route, Office reads and gets 403 on writes, Field/Client/Sub 403 on every route, unauthenticated) |
+| AC8 | `backend/tests/tenancy/sections/estimates_templates.py` (resources `estimate_template`, `estimate_template_group`, `estimate_template_line` with get/list/update/delete; scoped routes `from-estimate` -> `test_save_foreign_estimate_404`, `/start` -> `test_start_foreign_template_or_owner_404`, groups, reorder, lines and line move -> `test_template_sheet.py::test_foreign_ids_404`) |
+| AC9 | `test_template_audit.py::test_create_edit_archive_start_each_write_a_row`, `::test_failed_requests_write_no_audit_row`, `test_start.py::test_start_writes_audit_rows` |
+| AC10 | frontend ticket part |
+| AC11 | `test_templates_api.py::test_save_empty_estimate_total_zero`, `test_start.py::test_start_300_lines_under_3s`, `test_templates_api.py::test_duplicate_name_422_field`; empty-state text is frontend |
+
+**Frontend (frontend-dev, 2026-12-13)**, in Docker (`-p hb-s2010`): `npm run lint`, `typecheck`, `format:check` pass; full `npm test`: 100 files, 991 tests pass.
+
+| AC | Tests (`frontend/src/features/estimates/templates/`) |
+|---|---|
+| AC1 | `SaveAsTemplateDialog.test.tsx` (name prefilled and posted with description, offered on Accepted, hidden for Office, name required and description max 500, taken name shown on the field) |
+| AC2 | `TemplatesPage.test.tsx` (name, description, line count, server total, search `q`, Office has no edit or archive, rename with `base_version`, archive after confirmation) |
+| AC3 | `StartFromTemplateSheet.test.tsx` (open, pick, create posts `project_id` and name, editable name, blank name refused, failure wording, Office hidden) |
+| AC4 | `TemplateEditorPage.test.tsx` (archived cost code keeps its code and shows "Cost code archived") |
+| AC5 | `TemplateEditorPage.test.tsx` (sheet layout without status or version, line save with template `lock_version`, stale toast, header save, Office read-only, not found) |
+| AC7 | Office/Office-hidden cases above; route guard is the existing `ESTIMATES_AREA` |
+| AC10 | `StartFromTemplateSheet.test.tsx` (three taps, full-screen classes, search), `TemplatesPage.test.tsx` (44 px targets), `SaveAsTemplateDialog.test.tsx` |
+| AC11 | `TemplatesPage.test.tsx` (empty state text with the starter slot, error with Try again), taken-name test above |
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (code-reviewer, 2026-12-13): APPROVE.** 0 blocking, 9 advisory. See [`docs/reviews/S2-010-review-1.md`](../reviews/S2-010-review-1.md). Tenancy, the template write protocol (lock, `template_stale`, audit), copy fidelity both ways (tests iterate `LINE_VALUE_FIELDS`/`GROUP_VALUE_FIELDS`), Decimal money and permissions verified; 435 backend tests (templates, tenancy, lines), ruff, mypy, 97 estimate FE tests, typecheck and lint pass in Docker. Deviation 1 (S2-006 private helpers and `cast(Any, ...)`) accepted for now with a follow-up chore to expose public helpers and row Protocols (A1); deviation 2 (savepoint vs full rollback with `commit=False`) accepted, S2-012 must note that a failed start discards the caller's transaction (A2). Recommended before merge: lock the template in start / the estimate in save so a concurrent edit cannot cause a 500 (A3).
