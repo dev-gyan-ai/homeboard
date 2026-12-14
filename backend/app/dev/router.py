@@ -11,8 +11,10 @@ from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
 from app.core.errors import UnauthenticatedError
+from app.dev.e2e_fixtures import router as e2e_router
 
 router = APIRouter(tags=["dev"], include_in_schema=False)
+router.include_router(e2e_router)  # S2-014 e2e fixture: POST /api/v1/dev/e2e/organization
 
 
 def _redis(settings: Settings, *command: str) -> Any:

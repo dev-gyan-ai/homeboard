@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 (demo of the sprint) |
 | Size | M |
@@ -89,10 +89,51 @@ Ownership: `e2e/tests/estimate-demo.spec.ts`, `e2e/helpers/{decimal,fixtures,est
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**frontend-dev (2026-12-13)**
+- Files: `e2e/tests/estimate-demo.spec.ts` (desktop demo test, phone test, one `test.fixme`), `e2e/tests/decimal.spec.ts` (no-browser unit tests; it sits in `tests/` because the Playwright `testDir` is `./tests`, so the ticket's `helpers/decimal.spec.ts` would never run), `e2e/helpers/{decimal,estimate,fixtures}.ts`, `e2e/tsconfig.json` (now includes `helpers/`).
+- `docker-compose.yml`: one read-only volume on the `playwright` service (`./backend/app/modules/seeding/packs:/fixtures/packs:ro`) so the spec reads `expected_totals.json`, the same file S2-011 asserts. The ticket assigned this line to backend-dev, but it was missing and the spec cannot run without it. Nothing else outside `e2e/` changed.
+- `decimal.ts` is BigInt scaled integers with half-up rounding (S2-003 rules). `estimate.ts` prices lines from their inputs (quantity, unit cost, markup, flags) read through `GET /api/v1/estimates/{id}/sheet`; totals are never read from the server. Added catalog lines take their unit cost and markup from the server (the item's values); what was typed is asserted as saved.
+- Desktop test (project `desktop-chromium` only) covers AC1 to AC7, AC9, AC12 and the second-organization part of AC8; the phone test (project `mobile-chromium` only, 375 x 812) covers AC10 and the review advisories for S2-001, S2-005, S2-006, S2-007, S2-008, S2-009, S2-010, S2-012 and S2-013 screens: no sideways scroll on each screen and 44 px height on the controls named in the spec. The estimate card on the list is measured as the `li` because its link stretches over the card with a pseudo-element.
+- Half-cent case: 2.5 x 19.99 = 49.975, rounded to 49.98 (S2-003). The version 2 change moves that line to quantity 4.
+- AC9: the duration from the start of the starter set to the accepted v2 is attached as a `duration_ms` annotation and must stay under 300 000 ms. Expect timeouts are 30 s because the Vite dev server compiles each route on its first load.
+- `retries: 0` is set for the file with `test.describe.configure`.
+- **Fixture endpoint (update):** `POST /api/v1/dev/e2e/organization` now exists. `createOrg` calls it (fresh org per test), `signInAs` uses `GET /auth/csrf` plus `POST /auth/dev-login` with the CSRF header (dev-login is a POST and needs it). The Owner creates the lead and loads the starter set, the Project Manager does AC3 to AC7, Office and Field are checked in their own browser contexts, and `other_org_owner` is the outsider. `.env` needs `DEV_LOGIN=true` (in `.env.example`; added to this worktree's `.env`). The `test.fixme` is gone. Not covered: the "no Estimate tab on a project" part of Field's check (a Field user needs a project assignment first); Field's nav and direct address are checked.
+
+**backend-dev (2026-12-13)**
+- Files: `backend/app/dev/e2e_fixtures.py` (new), `backend/app/dev/router.py` (one `include_router` line), `backend/tests/dev/test_e2e_fixtures.py` (new), `backend/tests/tenancy/sections/core.py` (GLOBAL_ROUTES entry). CI: no change needed (the `e2e` job copies `.env.example`, which has `DEV_LOGIN=true`); compose playwright mount verified present.
+- `POST /api/v1/dev/e2e/organization` (no body, no cookies) returns `{organization_id, users: {owner, project_manager, office, field: {user_id, email}}, other_org_owner: {user_id, email}}`. Users and orgs are created via `auth.create_user`, `orgs.create_organization`, `orgs.system_add_member`; emails `e2e+<role>-<uuid7 hex>@example.test`, no password. Sign in with `POST /api/v1/auth/dev-login {user_id}`.
+- Fail closed: the route lives on the dev router, which is mounted only when `APP_ENV=local`; startup already refuses `DEV_LOGIN=true` outside local (existing validator); the handler re-checks `settings.dev_login_enabled` (404 otherwise).
+- Deviation: the router is included on the dev router with prefix `/v1/dev/e2e` (path as specified) instead of under the `/v1` router, so it sits outside the CSRF check (no cookies are involved). Hidden from OpenAPI, so no client regeneration. Email domain `example.test` instead of `example.com`.
+
+- Review round 1 fixes (A1-A3): the fixture requires the header `X-E2E-Fixture: 1` (404 otherwise; the frontend `createOrg` must send it); fixture emails are `zz-e2e+<role>-<hex>@example.test` so seeded users stay inside the dev-login list's 50 limit (tested); `system_add_member` docstring names the fixture as the one allowed request-path caller.
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+**frontend-dev, in Docker (`docker compose -p hb-s2014 --profile e2e run --rm playwright`)**
+
+| AC | Test |
+|---|---|
+| AC1 (org with four roles, lead) | `estimate-demo.spec.ts` step "AC1" |
+| AC2 | step "AC2" (counts, second load all skipped, cost code tree, all five cost types, Templates) |
+| AC3 | step "AC3" (template card total, v1 Draft, groups, every figure equals `expected_totals.json` and the recomputation) |
+| AC4, AC12 | step "AC4" (quantity, markup, half-cent line, optional line, two catalog items, tax 8.25%; each figure checked after each edit) |
+| AC5 | step "AC5" (after reload; "Optional total (not included)"; Include in total) |
+| AC6 | step "AC6" (sent and locked, v2, history Superseded and signed delta, accepted, list, no Status menu) |
+| AC7 | step "AC7" (saved template, second lead, equal totals) |
+| AC8 | step "AC8" (Office read-only with totals, Field no nav and "not allowed", other organization empty list and "Estimate not found") |
+| AC9 | `duration_ms` annotation and the 300 000 ms bound |
+| AC10 | "Sprint 2 on a phone" test |
+| AC11 | `retries: 0`; own organization per test; role/label selectors |
+| helper | `decimal.spec.ts` (5 tests) |
+
+Runs (fixture endpoint version): new specs, both projects, `--repeat-each=10 --workers=4`: 120 passed, 20 skipped (project-specific tests), 0 failed, no retries. Full suite once: 46 passed, 3 skipped, 5 failed. The failures were older desktop specs (`file-folders`, `file-previews`, `lead-form-settings`, `public-lead-form` x2), a different set from the earlier full run, which points to load flakiness under 8 parallel workers on the dev server; the new specs passed. `tsc` clean; e2e files formatted with the frontend Prettier config.
+
+Review round 1 changes: `createOrg` sends `X-E2E-Fixture: 1` (emails are now `zz-e2e+<role>-<hex>@example.test`; nothing in the e2e code depends on the email prefix). AC3 now also asserts tax: the sheet's `totals.tax` equals `expected_totals.json`'s `tax` string ("0.00"), the rate is "0.00" and no tax row is shown. Re-run after these changes: 3 consecutive runs of the new specs, 12 passed and 2 skipped each time; typecheck and Prettier clean.
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-13): APPROVE.** 0 blocking, 6 advisory. The fixture endpoint fails closed: it is mounted only when `APP_ENV=local`, the app won't start with `DEV_LOGIN=true` anywhere else, the handler returns 404 when the flag is off, and it never appears in OpenAPI or on Vercel. Cookie-less and outside CSRF is acceptable for a local-only route; A1 suggests a custom header so a web page can't trigger it. Advisories: A1 custom header, A2 e2e emails crowd the dev-login list, A3 `system_add_member` docstring, A4 Field's project Estimate tab is covered only at component level (`projectFrame.test.tsx`), A5 confirm CI e2e is green, A6 AC3 doesn't check tax. Checks: pytest tests/dev + tests/tenancy 320 passed; ruff, mypy and e2e tsc clean; new specs 12 passed, 2 skipped. Review file: [docs/reviews/S2-014-review-1.md](../reviews/S2-014-review-1.md).

@@ -260,6 +260,8 @@ services:
       CI: ${CI:-}
     volumes:
       - "./e2e:/e2e"
+      # S2-014: the starter packs' expected totals, read-only (the file S2-011's test asserts)
+      - "./backend/app/modules/seeding/packs:/fixtures/packs:ro"
       - "e2e-node-modules:/e2e/node_modules"
     depends_on:
       web:
