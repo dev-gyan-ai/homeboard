@@ -233,6 +233,7 @@ export function LineItem({
           {`${formatQuantity(line.quantity)} ${line.unit} × ${formatMoney(line.unit_cost)}`}
           {line.cost_code ? ` · ${line.cost_code.code} ${line.cost_code.name}` : ""}
         </p>
+        {line.cost_code?.archived ? <CostCodeArchivedNote /> : null}
         <p className="text-sm text-muted-foreground">
           {line.is_custom_markup
             ? `Custom markup ${formatPercent(line.markup_pct_applied)}`
@@ -433,6 +434,7 @@ export function LineItem({
               if (id !== null && id !== line.cost_code?.id) void send({ cost_code_id: id });
             }}
           />
+          {line.cost_code?.archived ? <CostCodeArchivedNote /> : null}
         </div>
       </div>
 
@@ -451,5 +453,14 @@ export function LineItem({
         </p>
       ) : null}
     </li>
+  );
+}
+
+/** The line keeps its archived cost code but asks the user to fix it (S2-010 AC4). */
+function CostCodeArchivedNote() {
+  return (
+    <p className="text-sm font-medium text-amber-700 dark:text-amber-400">
+      Cost code archived. Choose an active one.
+    </p>
   );
 }
