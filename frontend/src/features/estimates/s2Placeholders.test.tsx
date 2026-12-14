@@ -1,5 +1,5 @@
 import { makeSheet } from "./sheet/testData";
-import { screen, within } from "@testing-library/react";
+import { screen } from "@testing-library/react";
 import { stubApi } from "@/test/api";
 import { signedInAs } from "@/test/orgs";
 import { jsonResponse, renderRoute } from "@/test/render";
@@ -10,34 +10,7 @@ const ID = "0198f0a0-0000-7000-8000-000000000042";
 beforeEach(() => {
   stubApi({});
 });
-
-const PAGES: [path: string, heading: string, subnav: string, tabs: string[]][] = [
-  [
-    "/catalog/starter-sets",
-    "Starter sets",
-    "Catalog sections",
-    ["Cost codes", "Items", "Starter sets"],
-  ],
-];
-
 describe("Sprint 2 placeholder screens (S2-001 AC2)", () => {
-  it.each(PAGES)(
-    "%s shows its heading, sub-navigation and Coming soon",
-    async (path, heading, subnav, tabs) => {
-      renderRoute(path, signedInAs("owner"));
-      expect(await screen.findByRole("heading", { level: 1, name: heading })).toBeInTheDocument();
-      expect(screen.getByText("Coming soon in this sprint")).toBeInTheDocument();
-      const nav = screen.getByRole("navigation", { name: subnav });
-      expect(
-        within(nav)
-          .getAllByRole("link")
-          .map((link) => link.textContent),
-      ).toEqual(tabs);
-      expect(within(nav).getAllByRole("link")[0]).toHaveClass("min-h-11");
-      expect(within(nav).getByRole("list")).toHaveClass("overflow-x-auto");
-    },
-  );
-
   it("the estimate editor has a back link, heading, sheet body and totals area (S2-006)", async () => {
     stubApi({
       [`GET /api/v1/estimates/${ID}`]: () =>

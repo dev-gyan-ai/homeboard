@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 (seed data for M1 onboarding) |
 | Size | M |
@@ -118,10 +118,37 @@ Performance (AC8): ~70 codes + ~40 items + 1 template of ~30 lines = a few bulk 
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+**Backend (backend-dev)**
+- Migration `29a736916ad2_applied_starter_packs` (down revision `062651eda1ca`): table `applied_starter_packs`, index `(organization_id, applied_at DESC)`, CHECKs on pack id and version. Add-only; downgrade drops it.
+- Files: `backend/app/modules/seeding/{models,schemas,service,router}.py`, migration, `backend/tests/seeding/apply/*`, `backend/tests/tenancy/sections/seeding.py`, regenerated API client.
+- Service as designed: `list_starter_packs`, `apply_starter_pack`, `apply_pack_for_new_organization` (accepts `PackId` or a plain string; unknown value gives 422 code `unknown_business_type`, nothing applied), `list_applied_packs`, `get_applied_pack`. Per-organization advisory lock `starter_pack:<org_id>` first, then `import_cost_codes`, `import_items`, templates, one `applied_starter_packs` row, one `starter_pack.applied` audit row, one commit.
+- Transaction handling (S2-010 review A2): `commit=True` rolls back the whole caller transaction on any failure; `commit=False` runs everything inside one savepoint of the apply function, so the caller's earlier work survives a failure. A non-`AppError` failure becomes 503 "Couldn't load the starter set. Nothing was changed." (logged); `AppError`s (e.g. 422) pass through unchanged.
+- Skipped rows (response `skipped`, stored capped at 500): `{kind: cost_code|catalog_item|estimate_template, key, reason}` with reasons `exists`, `archived`, `parent_unavailable`, `cost_code_unavailable`, `name_taken`, `line_cost_code_unavailable`. Per-kind `skipped` counts count whole records; `line_cost_code_unavailable` is a note on a template that was still created and is not counted as a skipped template. Archived templates are reported as `exists` (the template service does not say they are archived).
+- Deviation: the response row type is named `SkippedPackRow` (the ticket said `SkippedSeedRow`) because catalog's `SkippedSeedRow` already exists as another OpenAPI schema with a different shape.
+- Deviation: template lines whose catalog item was skipped keep `catalog_item_id = NULL` silently (only the missing cost code case is reported, as designed).
+- Org-creation hook is not wired into any flow (per the ticket); Sprint 6 calls `apply_pack_for_new_organization` with the new Owner's context.
+
+**Frontend (frontend-dev)**
+- `frontend/src/features/seeding/`: `queries.ts` (starter packs, applied history, `useApplyPack` which invalidates catalog, estimate-templates and applied queries), `messages.ts` (plain wording for every skip reason and the apply error; the server's own text is never shown), `StarterSetsPage.tsx` (owner: stacked pack cards with counts, "Loaded: <name>, version n" badge, history with who and when; others: "Ask the owner to load the starter set." and no API calls), `ApplyPackSheet.tsx` (full-screen below `md`; "Existing items are never changed"; button disabled with spinner while running; result view with added/skipped per kind and the skipped reasons), `LoadStarterSetSlot.tsx` (optional `context`: catalog, cost-codes, templates, settings; owner link, explanation for roles that see the catalog, nothing for others).
+- Callers now pass a context (cost codes, items, catalog picker, templates). The S2-001 "Coming soon" placeholder test for `/catalog/starter-sets` was removed from `s2Placeholders.test.tsx` since the screen is real.
+- Existing `SkippedItemRow` is not reused (it models S2-004 import rows with different fields); the pack rows have their own list.
+- Review round 1 fixes: skip wording now depends on kind and reason (an item `name_taken` reads "You already have an item with this name under the same cost code."); skipped rows show readable labels derived from the pack key (the response carries no names; adding names would need a backend change); the sheet cannot be closed while the load runs (mutation lifted into the sheet; Escape, overlay and X are ignored until it finishes); added tests for the Items empty state, Field and sub-navigation; slot has an `items` context.
+- Unchecked: real-browser 375 px pass (layout uses stacked cards, `min-h-11` controls, full-width sheet; not viewed in a browser).
+- Review round 1 fixes: A3 documented in the `apply_starter_pack` docstring (the S2-002 cost code rollback on a lost race is outside this ticket's files); A4 test now uses uncommitted earlier work (`import_cost_codes(commit=False)`); A5 a lost template name or seed key race is now a `name_taken` / `exists` skip (new test `test_template_name_race_is_a_skip`).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
 
+**Backend:** full suite (run once, tenancy suite separately): `pytest tests/tenancy` 308 passed (13 min); `pytest --ignore=tests/tenancy` 2452 passed, 1 failed (`test_db_isolation`, caused by my concurrency fixture leaving committed rows; fixed by adding cleanup, then `tests/seeding` + `tests/test_db_isolation.py` 67 passed). Lint: `ruff check`, `ruff check --extend-select RUF100`, `ruff format --check`, `mypy app` (181 files), `mypy --explicit-package-bases -p tests.tenancy` (33 files) all clean. Migration upgrade, downgrade -1 and upgrade verified. `gen:api` run (frontend `src/api/schema.d.ts` updated). `pytest tests/seeding/apply`: 32 passed. AC mapping: AC1 `test_list_packs_with_counts`, `test_apply_returns_added_and_skipped`; AC2 `test_creates_tree_items_and_templates_linked`, `test_all_or_nothing`, `test_failure_with_commit_false_keeps_callers_earlier_work`; AC3 `test_second_apply_all_skipped`, `test_edited_records_untouched`, `test_archived_template_not_recreated`, `test_second_pack_adds_only_missing_shared_key_once`; AC4 `test_applied_history_recorded`, `test_list_applied`; AC5 `test_apply_permissions.py`; AC6 tenancy section `seeding.py` plus `test_apply_leaves_other_org_untouched`, `test_list_packs_has_no_org_data`, `test_non_member_is_404`; AC7 `test_onboarding_hook.py`; AC8 `test_performance.py` (500 records); AC9 `test_single_applied_audit_row_and_records_marked_seeded`; AC12 `test_org_with_200_own_codes_collisions_skipped`, `test_archived_existing_code_not_restored_reason`, `test_template_name_taken_is_skipped`, `test_concurrency.py::test_two_simultaneous_applies_one_set`.
+
 ---
 
+**Frontend:** full `npm test` 109 files / 1060 tests passed; `npm run lint`, `typecheck`, `format:check` clean. AC mapping: AC1 `StarterSetsPage.test.tsx` (cards with counts; confirm, apply, result with reasons); AC2 (apply failure shows plain error and no success, retry works); AC4 (badge and history); AC5 (PM and Office explanation, no starter-pack calls); AC8 (button disabled with progress, one POST, cache refresh after apply); AC10 `LoadStarterSetSlot.test.tsx` (owner link on cost codes and templates; PM and Office text); AC11 44 px controls asserted, 375 px visual check not done.
 ## Review
 *(code-reviewer)*
+
+**Round 1 (2026-12-13): CHANGES REQUESTED** ([review](../reviews/S2-012-review-1.md)). 1 blocking, 8 advisory.
+- B1: the frontend skip-reason text for `name_taken` always says "Another template already uses this name.", but items are skipped with `name_taken` too, so a skipped item shows a false reason. Choose the label by kind and reason, and add a test.
+- Backend verified: all-or-nothing (503 path rolls back), idempotence, layering (services only), per-org advisory lock with the concurrency test, tenancy registry and proofs, permissions, audit, Decimal totals (265,170.00), and the concurrency fixture cleanup (`test_db_isolation` passes). Deviations (`SkippedPackRow` name, silent item-link drop) accepted.
+
+**Round 2 (2026-12-13): APPROVE** ([review](../reviews/S2-012-review-2.md)). B1 resolved: skip text is chosen by kind and reason. A2, A4, A5, A6 and A7 are fixed. A3 is accepted as documented (follow-up: savepoint in S2-002 `import_cost_codes`). A8 is open: the 375 px browser check. New advisory items A9 and A10 are test-strength only. 0 blocking.

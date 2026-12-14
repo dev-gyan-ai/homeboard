@@ -153,7 +153,7 @@ export function CostCodesPage() {
           {isEmpty ? (
             <EmptyState icon={ListTreeIcon} title="No cost codes yet" action={addButton}>
               Cost codes classify every estimate line and cost.
-              <LoadStarterSetSlot />
+              <LoadStarterSetSlot context="cost-codes" />
             </EmptyState>
           ) : filtered.nodes.length === 0 ? (
             <p className="text-sm text-muted-foreground">No cost codes match your search.</p>
