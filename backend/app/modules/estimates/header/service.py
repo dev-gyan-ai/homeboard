@@ -500,6 +500,26 @@ async def _attach(
             row.lead_id = None
             row.origin_lead_id = lead_id
         await db.flush()
+        # A version committed while we waited on the row locks above is not in `rows` (READ
+        # COMMITTED only re-checks rows of the first snapshot): sweep the chains by chain_id.
+        stragglers = (
+            await db.execute(
+                select(Estimate)
+                .where(
+                    Estimate.organization_id == organization_id,
+                    Estimate.chain_id.in_({r.chain_id for r in rows}),
+                    Estimate.lead_id == lead_id,
+                )
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+        ).scalars()
+        for row in stragglers:
+            row.project_id = project_id
+            row.lead_id = None
+            row.origin_lead_id = lead_id
+            rows.append(row)
+        await db.flush()
         for chain_id in dict.fromkeys(r.chain_id for r in rows):
             await audit.record(
                 db,

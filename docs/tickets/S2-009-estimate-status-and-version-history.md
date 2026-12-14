@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | approved |
+| Status | done |
 | Sprint / Phase | S2 / Phase 1 MVP build ("Estimate") |
 | MVP module | M4 Cost catalog and estimates |
 | Size | M |
@@ -143,10 +143,63 @@ No pagination on versions (≤ 999 per chain, ~100 bytes each); AC12's 50 versio
 ## Build notes
 *(backend-dev / frontend-dev)*
 
+### Backend (backend-dev)
+
+**What changed**
+- New table `estimate_status_changes` (append-only; org, estimate, from/to status, actor_kind user|system, changed_by, changed_at; index `(organization_id, estimate_id, changed_at)`), migration `20261217_3c372d941b91_estimate_status_changes.py` (down_revision `e1c508a9d9f3`; the orchestrator re-points it; downgrade checked).
+- `estimates/versions/service.py`: one `_transition` function used by `mark_sent`, `mark_accepted`, `reopen_as_draft`, `create_new_version` and the `system_*` variants (tolerant outcomes as designed: `TransitionOutcome`, `TransitionResult`), `list_versions` (whole chain, oldest first, signed `delta_from_previous` computed in Decimal), `list_status_history` (whole chain, newest first). Writes follow the estimate write protocol (`lock_estimate_for_update`, `lock_version += 1`, status-change row, audit row, one commit). New version: source row superseded and `is_latest=false` flushed first, new row inserted, contents copied with `lines.service.copy_estimate_contents` (which refreshes totals).
+- Routes (`versions/router.py`, tag `estimates`): `POST /api/v1/estimates/{id}/mark-sent|mark-accepted|reopen` (200 `EstimateOut`), `POST .../new-version` (201, the new Draft), all with body `TransitionIn{base_version}` and `ESTIMATES_MANAGE`; `GET .../versions` (`list[EstimateVersionOut]`) and `GET .../status-history` (`list[EstimateStatusChangeOut]`) with `FINANCIALS_VIEW`. Reopen of an Accepted/Superseded estimate maps the `not_sent` / `newer_version_exists` outcomes to 409 `invalid_transition`.
+- Tenancy section `tests/tenancy/sections/estimates_versions.py` (resources per action so each sample starts in the status it needs).
+- API client regenerated (`frontend/src/api/schema.d.ts`).
+
+**Deviations / choices**
+- Audit: a new version writes `estimate.version_created` on the new row plus an `estimate.status_changed` row for the superseded source; accepting writes one `estimate.status_changed` (stray draft/sent rows of the chain, normally none, get their own rows).
+- Reopen clears `sent_at` (the estimate is a Draft again); `status_changed_at/by` always holds the last change.
+- `IntegrityError` from the unique indexes (backstop) and the 999-version limit are 409 `invalid_transition`.
+- `changed_at` is set in Python (`now(UTC)`) per row so rows of one transaction sort deterministically; the DB default stays as a fallback.
+- `header._load` (same-module private helper) is used for the visible/non-archived lookup in the two history reads.
+
+### Frontend (frontend-dev)
+
+**What changed** (under `frontend/src/features/estimates/`)
+- `versions/queries.ts`: `versionsQuery`/`useVersions` (fetched only with `financials.view`), `useStatusAction` (runs the POST through `useEnqueueSheetMutation`, so it waits for pending sheet edits, sends the newest `lock_version` as `base_version`, then refetches the sheet so the sheet, header, lists and versions refresh; "new-version" navigates to the new Draft; one action at a time), `statusErrorMessage` (409 `invalid_transition` becomes plain wording).
+- `editor/slots/VersionBarSlot.tsx`: "v2 of 3 · Draft", a History button (needs `financials.view`) and one "Status" menu (same on mobile and desktop, one tap) for `estimates.manage` on the latest row only. Draft: Mark as sent. Sent: Mark as accepted (confirm), Reopen as draft, Create new version (confirm, says the source becomes Superseded). Older rows: "Viewing vN (Superseded). Go to latest".
+- `versions/VersionHistorySheet.tsx`: card list, newest first, 44 px link cards (version, status chip, `formatMoney(grand_total)`, `formatMoneyDelta(delta_from_previous)` from the server string, creator, date). `versions/StatusConfirmDialog.tsx`: shared alert dialog. The S2-006 read-only banner is reused unchanged.
+- No float math; no hand-written fetches.
+- Review round 1 fixes: A3 a failed sheet refetch after a saved status change is treated as done (caches refreshed, no error shown); A4 test for a viewer without `financials.view` (no History, no versions request).
+
 ## Test evidence
 *(backend-dev / frontend-dev / orchestrator)*
+
+### Frontend (frontend-dev)
+Docker: lint, typecheck, format:check clean; `npm test` 982 tests, 2 unrelated `files` tests flaked under load and passed alone. New: `versions/VersionBarSlot.test.tsx` (12) and `versions/VersionHistorySheet.test.tsx` (3).
+- AC5: "v2 of 3 · Draft", "v1 of 1", old version shows "Go to latest", history cards with totals.
+- AC6: `+$4,250.00`, `-$120.00`, no delta on v1.
+- AC8: Office sees status and History but no Status menu; Accepted offers no actions.
+- AC10 (UI): `invalid_transition` shows plain wording; `base_version` is sent.
+- AC11: Status menu per status, 44 px items, Accept and New version confirmations, Cancel sends nothing, new version opens the new Draft.
+- AC12: 50 versions listed, error state with Try again.
+- Mobile 375 px not checked in a browser.
+
+### Backend (backend-dev)
+Commands run in Docker (`docker compose -p hb-s2009 ...`):
+- `alembic upgrade head`, `downgrade -1`, `upgrade head`: clean.
+- `ruff check .` (and `--extend-select RUF100`), `ruff format --check .`, `mypy app` (179 files), `mypy --explicit-package-bases -p tests.tenancy`: clean. Frontend `npm run format:check` and `typecheck` after `gen:api`: clean.
+- `pytest tests/estimates/versions`: 60 passed. Full suite: 2406 passed; the one failure (route registry used `{id}` instead of `{estimate_id}`) was fixed and `pytest tests/tenancy -k "estimate_ or registry"` then gave 95 passed.
+
+AC to test: AC1 `test_transitions.py::test_every_status_action_pair` (16 pairs), `::test_transition_records_who_when_and_audit`, `::test_reopen_returns_to_draft_and_is_editable`; AC2 `::test_sent_accepted_superseded_reject_sheet_and_header_edits`, `::test_accepted_cannot_reopen_archive_or_revise`; AC3 `test_new_version.py::test_copies_header_groups_order_and_every_line_field` (iterates `LINE_VALUE_FIELDS`/`GROUP_VALUE_FIELDS`, fails if a field has no sample value), `::test_snapshot_totals_equal_live_totals`, `::test_source_superseded_same_transaction`, `::test_not_from_draft_or_accepted`; AC4 `::test_accept_supersedes_others_in_chain`, `::test_accept_supersedes_stray_draft_and_sent_rows`, `::test_second_separate_estimate_can_be_accepted`, `::test_get_accepted_estimates_returns_both`; AC5 `test_history.py::test_past_version_totals_unchanged_after_editing_the_new_draft` (plus `::test_past_version_totals_unchanged_after_catalog_price_change`: catalog price change leaves both versions unchanged; apply-catalog-price changes only the Draft, 409 on the locked version); AC6 `::test_versions_delta_signed`; AC7 `test_interface.py` (proposal path ctx and system, invalid jump, wrong org 404, mark-sent twice, reopen outcomes, system reopen commit=False, system accept superseded); AC8 `test_permissions.py`; AC9 `tests/tenancy/sections/estimates_versions.py` (status-change list, four action resources, versions read); AC10 `test_concurrency.py` (two new-version requests: one 201, one 409, one v2 row; stale status change; accept/new-version race); AC12 `test_history.py::test_single_version_label_v1`, `test_new_version.py::test_new_version_from_empty_estimate`, `::test_transition_on_archived_404`, `test_history.py::test_50_versions_listed`. AC11 and the UI parts of AC5/AC6 are frontend.
 
 ---
 
 ## Review
 *(code-reviewer)*
+
+### Round 1 (2026-12-13): APPROVE
+Full review: [docs/reviews/S2-009-review-1.md](../reviews/S2-009-review-1.md). 0 blocking, 5 advisory (A1 narrow the `IntegrityError` → 409 mapping to the chain unique indexes; A2 narrow lead-to-project attach vs new-version race; A3 FE shows an error if the post-transition sheet refetch fails; A4 FE test for a viewer without `financials.view`; A5 AC2 test could call the remaining line routes). Deviations (reopen clears `sent_at`, `changed_at` in Python, two audit rows on new version) accepted. AC5 catalog-price variant deferred until S2-007 is on the base (not blocking).
+
+### Review round 1 fixes (backend-dev)
+- A1: `_run` maps only `IntegrityError`s naming `uq_estimates_chain_version/latest/accepted` to 409; others re-raise (with `commit=False` the caller rolls back).
+- A2: the new version copies the owner re-read under the source row lock (test: new version after lead-to-project conversion lands on the project). The reverse ordering (attach waiting while v2 commits) needs a fix in S2-005's `_attach` (re-point by `chain_id`); not in this ticket's files, left for the orchestrator.
+- A5: AC2 test now also covers add-line, move-line and reorder-groups. Versions plus tenancy `estimate_`: 156 passed; ruff, format, mypy clean.
+- A2 (reverse case): edit outside S2-009's files, `header/service.py::_attach` (S2-005): after re-pointing the locked rows it sweeps the same chains by `chain_id` (new statement, so it sees a version committed while attach waited) and re-points those too. Test: `test_new_version.py::test_attach_moves_a_version_committed_while_it_waited`. Versions + header + tenancy `estimate_`: 199 passed; ruff, format, mypy clean.
+- A2 proof: with the chain_id sweep removed the test FAILED (1 failed); with it restored it passes (1 passed).
